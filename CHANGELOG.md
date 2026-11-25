@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Fixed
+
+- `vapi router usage` no longer reads as a free daily allowance when the owner account has no Compute. It shows the Compute left today, names the agent's figure as a cap, and says to stake or buy Router balance when neither exists. A chat refused in that state says the same instead of "used up". `docs/router.md` explains each usage field.
+
 ## 0.16.2 - 2026-11-30
 
 `vapi setup` works on Android in Termux and on other platforms without an OS secret store, keeping the device key in the encrypted secrets file.
