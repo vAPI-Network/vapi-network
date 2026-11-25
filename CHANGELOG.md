@@ -18,6 +18,10 @@ sentence under it is the summary shown on the
 - `vapi login`, `vapi logout`, `vapi whoami`, `vapi router`, `vapi stake`, `vapi task`, `vapi code`, `vapi agent`, `vapi docs` and cloud backup honor `allowPrivateNetwork` in the config. Before, they kept the address check on, so on a machine whose DNS answers with proxy addresses such as `198.18.0.0/15` they failed with `api.vapinetwork.ai is not a public address.` even with the flag set. With the flag unset nothing changes.
 - Router model, usage and chat errors say why the request never reached vAPI, the way `vapi login` does: `The vAPI Router usage request failed: api.vapinetwork.ai is not a public address.` Before, they printed `The vAPI Router usage request failed.` with no reason.
 
+### Added
+
+- `vapi claim <origin> --well-known` claims indexed listings by control of the origin, for a payee that cannot sign such as a payment processor's deposit address. The origin serves `/.well-known/vapi.json` naming the vAPI account's wallet address; nothing is signed and the wallet stays locked. A missing or mismatched file prints the URL and the JSON to serve, and `--json` returns them as `code` and `file`. The payee refusal of a signed claim now names this option.
+
 ## 0.16.2 - 2026-11-30
 
 `vapi setup` works on Android in Termux and on other platforms without an OS secret store, keeping the device key in the encrypted secrets file.
