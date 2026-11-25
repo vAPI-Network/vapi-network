@@ -15,6 +15,8 @@ sentence under it is the summary shown on the
 ### Fixed
 
 - `vapi router usage` no longer reads as a free daily allowance when the owner account has no Compute. It shows the Compute left today, names the agent's figure as a cap, and says to stake or buy Router balance when neither exists. A chat refused in that state says the same instead of "used up". `docs/router.md` explains each usage field.
+- `vapi login`, `vapi logout`, `vapi whoami`, `vapi router`, `vapi stake`, `vapi task`, `vapi code`, `vapi agent`, `vapi docs` and cloud backup honor `allowPrivateNetwork` in the config. Before, they kept the address check on, so on a machine whose DNS answers with proxy addresses such as `198.18.0.0/15` they failed with `api.vapinetwork.ai is not a public address.` even with the flag set. With the flag unset nothing changes.
+- Router model, usage and chat errors say why the request never reached vAPI, the way `vapi login` does: `The vAPI Router usage request failed: api.vapinetwork.ai is not a public address.` Before, they printed `The vAPI Router usage request failed.` with no reason.
 
 ## 0.16.2 - 2026-11-30
 

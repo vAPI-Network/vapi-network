@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 
@@ -52,6 +52,7 @@ import {
   getPrompts,
   isInteractive,
   isStdinInteractive,
+  loadCommandFetch,
   type CliDependencies,
   type CliIo,
 } from "./cli-context.js";
@@ -194,7 +195,7 @@ export async function accountsListCommand(
           account: linked.name,
           secrets: getSecretStore(dependencies),
           wallets: store,
-          fetchImpl: await siblingsFetchImpl(dependencies),
+          fetchImpl: await loadCommandFetch(dependencies),
           signal: controller.signal,
           ...(dependencies.now === undefined ? {} : { now: () => dependencies.now!().getTime() }),
         }),
@@ -277,20 +278,6 @@ function outputSiblingsError(
   }
   printLocalAccounts(accounts, io);
   io.stderr(message);
-}
-
-async function siblingsFetchImpl(dependencies: CliDependencies): Promise<typeof fetch> {
-  if (dependencies.fetchImpl !== undefined) return dependencies.fetchImpl;
-  const configPath = getVapiPaths().config;
-  let config;
-  try {
-    await stat(configPath);
-    config = await loadConfig(configPath, process.env);
-  } catch (error) {
-    if (!isMissingFile(error)) throw error;
-    config = getDefaultConfig(process.env);
-  }
-  return createPublicFetch({ allowPrivateNetwork: config.allowPrivateNetwork ?? false });
 }
 
 function shortAddress(address: string): string {
