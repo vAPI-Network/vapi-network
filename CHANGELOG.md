@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Fixed
+
+- `vapi setup` failed on Android in Termux, FreeBSD and other platforms without an OS secret store with "No OS secret store on this platform yet", even with `VAPI_VAULT_PASSWORD` set. Setup now keeps the device key and agent link in the encrypted `~/.vapi/secrets.json` there, as on Linux without a keyring. If an earlier setup failed there, setup says to delete `~/.vapi/secret-store.json` and run it again.
+
 ## 0.16.1 - 2026-11-26
 
 Signed Tasks steps on Base mainnet are no longer refused because of vAPI's readiness answer, a sent transaction is no longer reported as failed, and funding and hiring stop with a clear message while vAPI reports Tasks as unavailable.

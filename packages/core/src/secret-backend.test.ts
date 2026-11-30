@@ -12,7 +12,7 @@ import {
   secretBackendPath,
   secretsFilePath,
 } from "./secret-backend.js";
-import { memorySecretStore, type SecretStore } from "./secret-store.js";
+import { memorySecretStore, osSecretStore, secretStore, type SecretStore } from "./secret-store.js";
 import { loadOrCreateDeviceKey } from "./vault-key.js";
 import { createVault, openVault } from "./vault.js";
 
@@ -200,7 +200,7 @@ describe("secret backend", () => {
     expect(await os.has("setup-probe")).toBe(false);
   });
 
-  it.each(["darwin", "win32", "freebsd"] as const)(
+  it.each(["darwin", "win32"] as const)(
     "pins os on %s without inspecting availability or calling the store",
     async (platform) => {
       const dir = await home();
@@ -228,6 +228,69 @@ describe("secret backend", () => {
         v: 1,
         backend: "os",
       });
+      await expect(stat(secretsFilePath(dir))).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
+
+  // Node under Termux reports "android"; FreeBSD and the rest have no OS store either.
+  it.each(["android", "freebsd", "openbsd"] as const)(
+    "pins file on %s, which has no OS store, without calling it",
+    async (platform) => {
+      const dir = await home();
+      const fail = async () => {
+        throw new Error("A platform without an OS store must not be probed.");
+      };
+      const os = {
+        ...osSecretStore({ platform }),
+        set: vi.fn(fail),
+        get: vi.fn(fail),
+        remove: vi.fn(fail),
+      };
+      const env = { VAPI_VAULT_PASSWORD: "correct horse battery" };
+
+      expect(await chooseSecretBackend({ home: dir, os, env })).toBe("file");
+      expect(readSecretBackend(dir)).toBe("file");
+      expect(os.set).not.toHaveBeenCalled();
+      expect(os.get).not.toHaveBeenCalled();
+      expect(os.remove).not.toHaveBeenCalled();
+      const secrets = secretStore({ home: dir, platform, env });
+      expect(secrets.available).toBe(true);
+      await secrets.set("vault-key", "stored");
+      expect(await secrets.get("vault-key")).toBe("stored");
+    },
+  );
+
+  it("explains the way out on Android when no password is set", async () => {
+    const dir = await home();
+    const result = chooseSecretBackend({
+      home: dir,
+      os: osSecretStore({ platform: "android" }),
+      env: {},
+    });
+    await expect(result).rejects.toBeInstanceOf(KeystoreError);
+    await expect(result).rejects.toThrow(/no working keyring[\s\S]*VAPI_VAULT_PASSWORD/u);
+    await expect(stat(secretBackendPath(dir))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it.each([false, true])(
+    "keeps an os pin that an earlier setup left on Android and says how to clear it (vault %s)",
+    async (withVault) => {
+      const dir = await home();
+      const pin = JSON.stringify({ v: 1, backend: "os" });
+      await writeFile(secretBackendPath(dir), pin);
+      if (withVault) await writeFile(join(dir, "vault.json"), "{}");
+      const env = { VAPI_VAULT_PASSWORD: "correct horse battery" };
+
+      const result = chooseSecretBackend({
+        home: dir,
+        os: osSecretStore({ platform: "android" }),
+        env,
+      });
+      await expect(result).rejects.toBeInstanceOf(KeystoreError);
+      await expect(result).rejects.toThrow(
+        /android does not have[\s\S]*delete [\s\S]*secret-store\.json[\s\S]*VAPI_VAULT_PASSWORD/u,
+      );
+      expect(await readFile(secretBackendPath(dir), "utf8")).toBe(pin);
       await expect(stat(secretsFilePath(dir))).rejects.toMatchObject({ code: "ENOENT" });
     },
   );

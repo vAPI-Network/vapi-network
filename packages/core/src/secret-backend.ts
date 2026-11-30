@@ -43,18 +43,36 @@ export function readSecretBackend(home = getVapiPaths().directory): SecretBacken
   throw new KeystoreError(`The vAPI secret-store pin at ${path} is damaged.`);
 }
 
-/** Chooses and pins a new vault's backend, probing the OS store only on Linux. */
+/**
+ * Chooses and pins a new vault's backend. macOS and Windows always use their
+ * OS store, Linux uses its keyring when a probe round-trips, and every other
+ * platform (Node under Termux reports "android") has no OS store at all.
+ */
 export async function chooseSecretBackend(options: {
   home: string;
   os: SecretStore;
   env?: NodeJS.ProcessEnv;
 }): Promise<SecretBackend> {
   const env = options.env ?? process.env;
-  const osWorks = options.os.platform !== "linux" || (await osStoreWorks(options.os));
+  const osWorks = await osStoreUsable(options.os);
   const path = secretBackendPath(options.home);
   return await withVaultLock(path, async () => {
     // Another setup may have finished while the OS probe was waiting.
-    if (await fileExists(path)) return readSecretBackend(options.home);
+    if (await fileExists(path)) {
+      const pinned = readSecretBackend(options.home);
+      if (pinned === "os" && !hasOsStore(options.os.platform)) {
+        // Releases up to 0.16.1 pinned the OS store on platforms that have
+        // none. Rewriting the pin here could race a setup on another platform
+        // sharing this home, so the owner removes it.
+        throw new KeystoreError(
+          [
+            `This vAPI home is set to use the OS secret store, which ${options.os.platform} does not have.`,
+            `If vapi setup never finished here, delete ${path}, set ${FILE_SECRET_STORE_PASSWORD_ENV} (at least ${FILE_SECRET_STORE_MIN_PASSWORD} characters) and run vapi setup again.`,
+          ].join(" "),
+        );
+      }
+      return pinned;
+    }
     if (await fileExists(join(options.home, "vault.json"))) return "os";
 
     let backend: SecretBackend;
@@ -85,6 +103,15 @@ async function fileExists(path: string): Promise<boolean> {
     if (isMissingFile(error)) return false;
     throw error;
   }
+}
+
+function hasOsStore(platform: NodeJS.Platform): boolean {
+  return platform === "darwin" || platform === "win32" || platform === "linux";
+}
+
+async function osStoreUsable(store: SecretStore): Promise<boolean> {
+  if (store.platform === "linux") return await osStoreWorks(store);
+  return hasOsStore(store.platform);
 }
 
 async function osStoreWorks(store: SecretStore): Promise<boolean> {
