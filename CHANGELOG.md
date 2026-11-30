@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+## 0.16.2 - 2026-11-30
+
+`vapi setup` works on Android in Termux and on other platforms without an OS secret store, keeping the device key in the encrypted secrets file.
+
 ### Fixed
 
 - `vapi setup` failed on Android in Termux, FreeBSD and other platforms without an OS secret store with "No OS secret store on this platform yet", even with `VAPI_VAULT_PASSWORD` set. Setup now keeps the device key and agent link in the encrypted `~/.vapi/secrets.json` there, as on Linux without a keyring. If an earlier setup failed there, setup says to delete `~/.vapi/secret-store.json` and run it again.
