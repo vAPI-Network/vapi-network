@@ -10,7 +10,7 @@ import { normalizeTaskV2Outcomes } from "./v2-events.js";
 import { TasksClientError } from "./client.js";
 import { TaskInputError, TaskOperationError } from "./operation-support.js";
 import { disputeResolverV3Abi } from "./v2-abi.js";
-import type { TaskLifecycle, TaskNextAction } from "./v2.js";
+import { nextActionSchema, type TaskLifecycle, type TaskNextAction } from "./v2.js";
 import type { TaskV2Action, TaskV2Consent, TaskV2Operation } from "./v2-write.js";
 
 /** Reveal calldata carries the vote and its salt; it is signed and broadcast, never echoed. */
@@ -135,15 +135,6 @@ const milestoneStatus = z.enum([
   "disputed",
   "split",
 ]);
-const nextActionKind = z.enum([
-  "award",
-  "release",
-  "deliver",
-  "counter-evidence",
-  "checkin",
-  "judge",
-  "none",
-]);
 const baseUnits = z.string().regex(/^[0-9]{1,78}$/u);
 const shownInstant = z.iso.datetime();
 const milestoneId = z.string().max(128);
@@ -209,7 +200,7 @@ export function publicTaskNextAction(value: unknown): TaskNextAction | null {
   const source = record(value);
   if (!source) return null;
   return {
-    ...pick(source, "action", nextActionKind),
+    ...pick(source, "action", nextActionSchema.shape.action),
     ...pick(source, "amountBaseUnits", baseUnits),
     ...pick(source, "dueAt", shownInstant),
   } as unknown as TaskNextAction;

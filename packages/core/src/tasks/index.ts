@@ -22,6 +22,8 @@ export type {
   TasksMutationOptions,
 } from "./client.js";
 export {
+  answerTaskInputSchema,
+  askTaskInputSchema,
   boardNumbersSchema,
   boardQuerySchema,
   boardResponseSchema,
@@ -35,12 +37,16 @@ export {
   feedQuerySchema,
   feedResponseSchema,
   feedRowSchema,
+  newTaskQuestionIdSchema,
   partyBadgeSchema,
   publicReceiptSchema,
   publicTaskCardSchema,
   publicTaskDetailSchema,
+  replyTaskInputSchema,
   submissionProofSchema,
   submitInputSchema,
+  taskQuestionAnswerBodySchema,
+  taskQuestionBodySchema,
   taskReadResponseSchema,
   taskPostResponseSchema,
 } from "./types.js";

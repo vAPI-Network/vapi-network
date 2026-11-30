@@ -244,6 +244,26 @@ export const listOrdersQuerySchema = z.object({
   cursor: uuidSchema.optional(),
 });
 export const listMessagesQuerySchema = z.object({ beforeSeq: z.number().int().min(1).optional() });
+function questionText(min: number, max: number) {
+  return z.string().refine(
+    (body) => {
+      const length = Array.from(body).length;
+      return length >= min && length <= max;
+    },
+    { message: `Text must be between ${min} and ${max} Unicode code points.` },
+  );
+}
+export const taskQuestionBodySchema = questionText(10, 500);
+export const taskQuestionAnswerBodySchema = questionText(1, 1000);
+export const newTaskQuestionIdSchema = z.uuidv4({ error: "questionId must be a UUID v4." });
+export const askTaskInputSchema = z.object({
+  questionId: newTaskQuestionIdSchema.optional(),
+  body: taskQuestionBodySchema,
+});
+export const answerTaskInputSchema = z.object({ body: taskQuestionAnswerBodySchema });
+export const replyTaskInputSchema = answerTaskInputSchema.extend({
+  parentId: z.string().min(1).optional(),
+});
 export const sendMessageInputSchema = z.object({
   body: z
     .string()
@@ -965,6 +985,31 @@ export const eventsResponseSchema = z.looseObject({
 const proposalMutationResponseSchema = z.looseObject({ proposal: proposalResponseSchema });
 
 // Mirrors the server response boundaries in Tasks while allowing additive fields.
+const taskQuestionReplySchema = z.looseObject({
+  id: z.string(),
+  parentId: z.string(),
+  body: z.string(),
+  createdAt: z.string(),
+  hidden: z.boolean(),
+  author: z.looseObject({
+    address: z.string(),
+    name: z.string().nullable(),
+    isPoster: z.boolean(),
+  }),
+});
+const taskQuestionSchema = z.looseObject({
+  id: z.string(),
+  asker: z.looseObject({
+    address: z.string(),
+    name: z.string().nullable(),
+    vapiId: z.boolean(),
+  }),
+  body: z.string(),
+  askedAt: z.string(),
+  answer: z.looseObject({ body: z.string(), answeredAt: z.string() }).nullable(),
+  replies: z.array(taskQuestionReplySchema).default([]),
+});
+
 export const tasksResponseSchemas = {
   listOrders: z.looseObject({ workOrders: z.array(orderSchema), page: pageSchema }),
   getOrder: z.looseObject({
@@ -1007,6 +1052,16 @@ export const tasksResponseSchemas = {
     page: z.looseObject({ nextBeforeSeq: z.number().int().positive().nullable() }),
   }),
   sendMessage: z.looseObject({ message: messageSchema }),
+  questions: z.looseObject({
+    questions: z.array(taskQuestionSchema),
+    realtime: z
+      .looseObject({ topic: z.string(), token: z.string(), expiresAt: z.string() })
+      .nullable()
+      .default(null),
+  }),
+  ask: z.looseObject({ question: taskQuestionSchema }),
+  answer: z.looseObject({ question: taskQuestionSchema }),
+  reply: z.looseObject({ reply: taskQuestionReplySchema }),
   createEscrow: escrowActionResponseSchema,
   fundEscrow: escrowActionResponseSchema,
   deliverEscrow: escrowActionResponseSchema.extend({ delivery: deliveryResponseSchema }),
@@ -1087,6 +1142,10 @@ export const tasksResponseSchemas = {
 export type ListOrdersQuery = z.input<typeof listOrdersQuerySchema>;
 export type ListMessagesQuery = z.input<typeof listMessagesQuerySchema>;
 export type SendMessageInput = z.input<typeof sendMessageInputSchema>;
+export type AskTaskInput = z.input<typeof askTaskInputSchema>;
+export type AnswerTaskInput = z.input<typeof answerTaskInputSchema>;
+export type ReplyTaskInput = z.input<typeof replyTaskInputSchema>;
+export type TaskQuestion = z.infer<typeof taskQuestionSchema>;
 /** Shared interface boundaries; protocol adapters live outside core. */
 export const taskReadResponseSchema = tasksResponseSchemas.getOrder;
 export const taskPostResponseSchema = z.union([

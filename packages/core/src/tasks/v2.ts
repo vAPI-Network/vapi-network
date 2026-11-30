@@ -128,7 +128,16 @@ export const checkinResponseSchema = z.looseObject({
   stalledAt: instant.optional(),
 });
 export const nextActionSchema = z.looseObject({
-  action: z.enum(["award", "release", "deliver", "counter-evidence", "checkin", "judge", "none"]),
+  action: z.enum([
+    "award",
+    "release",
+    "deliver",
+    "counter-evidence",
+    "checkin",
+    "judge",
+    "none",
+    "answer",
+  ]),
   amountBaseUnits: amount.optional(),
   dueAt: instant.optional(),
 });
@@ -166,16 +175,25 @@ export const taskViewFields = {
   lifecycle: taskLifecycleSchema.nullable().optional(),
   nextAction: nextActionSchema.optional(),
 };
-export const pendingActionsResponseSchema = z.looseObject({
-  pendingActions: z.array(
-    nextActionSchema.extend({
-      orderId: z.string().min(1),
-      title: z.string(),
-      role: z.enum(["poster", "worker"]),
-      clientVerb: z.string(),
-      deepLink: z.string().startsWith("/orders/"),
+const pendingActionSchema = nextActionSchema.extend({
+  orderId: z.string().min(1),
+  title: z.string(),
+  role: z.enum(["poster", "worker"]),
+  clientVerb: z.string(),
+  deepLink: z
+    .string()
+    .startsWith("/")
+    .refine((link) => !link.startsWith("//") && !/[\\\t\r\n]/u.test(link), {
+      message: "Expected a same-origin relative path",
     }),
-  ),
+});
+export const pendingActionsResponseSchema = z.looseObject({
+  pendingActions: z
+    .array(z.looseObject({ action: z.string() }))
+    .transform((items) =>
+      items.filter(({ action }) => nextActionSchema.shape.action.safeParse(action).success),
+    )
+    .pipe(z.array(pendingActionSchema)),
 });
 export type TaskTerms = z.infer<typeof taskTermsSchema>;
 export type TaskShape = z.infer<typeof taskShapeSchema>;
@@ -198,4 +216,9 @@ export type TasksV2Event =
       payload: { taskId: string; status: CheckinInput["status"]; note?: string; link?: string };
     }
   | { type: "task.stalled"; payload: { taskId: string; reason?: string } }
+  | { type: "task.question" | "task.answer"; payload: { taskId: string; questionId?: string } }
+  | {
+      type: "task.reply";
+      payload: { taskId: string; questionId?: string; replyId?: string };
+    }
   | { type: "task.milestone" | "task.released"; payload: { taskId: string; milestoneId?: string } };

@@ -133,6 +133,121 @@ async function watchServer(
   return { server, store, secrets, home };
 }
 
+describe("public task questions tools", () => {
+  const questionId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const address = privateKeyToAccount(PRIVATE_KEY).address;
+  const text = "Is a sample available?";
+  const question = {
+    id: questionId,
+    asker: { address, name: null, vapiId: true },
+    body: text,
+    askedAt: NOW,
+    answer: null,
+    replies: [],
+  };
+  const answered = { ...question, answer: { body: "Yes.", answeredAt: NOW } };
+  const reply = {
+    id: "reply-id",
+    parentId: "parent-id",
+    body: "Thanks!",
+    createdAt: NOW,
+    hidden: false,
+    author: { address, name: null, isPoster: false },
+  };
+
+  it("reads public questions and writes each action as the linked wallet without unlocking", async () => {
+    const responses = [
+      {
+        questions: [question],
+        realtime: { topic: "topic", token: "browser-token", expiresAt: NOW },
+      },
+      { question },
+      { question: answered },
+      { reply },
+    ];
+    const requests: Request[] = [];
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push(new Request(input, init));
+      return Response.json(responses.shift());
+    });
+    const { server, store } = await watchServer({ now: () => new Date(NOW) }, fetch);
+    const unlock = vi.spyOn(store, "unlock");
+
+    const calls = [
+      ["questions", { id: ID }, { questions: [question] }],
+      ["ask", { id: ID, wallet: "main", text, questionId }, { question, questionId }],
+      ["answer", { id: ID, wallet: "main", text: "Yes.", questionId }, { question: answered }],
+      [
+        "reply",
+        { id: ID, wallet: "main", text: "Thanks!", questionId, parentId: "parent-id" },
+        { reply },
+      ],
+    ] as const;
+    for (const [verb, args, expected] of calls) {
+      const result = await server.callTool({ name: `tasks.${verb}`, arguments: args });
+      expect(result.isError, JSON.stringify(result)).toBeUndefined();
+      expect(result.structuredContent).toEqual(expected);
+      expect(JSON.parse(result.content[0]!.text)).toEqual(expected);
+    }
+    const base = `/api/tasks/${ID}/questions`;
+    expect(
+      requests.map((request) => [
+        request.method,
+        new URL(request.url).pathname,
+        request.headers.get("authorization"),
+      ]),
+    ).toEqual([
+      ["GET", base, null],
+      ["POST", base, "Bearer main-token"],
+      ["POST", `${base}/${questionId}/answer`, "Bearer main-token"],
+      ["POST", `${base}/${questionId}/replies`, "Bearer main-token"],
+    ]);
+    expect(await Promise.all(requests.slice(1).map((request) => request.json()))).toEqual([
+      { body: text, questionId },
+      { body: "Yes." },
+      { body: "Thanks!", parentId: "parent-id" },
+    ]);
+    expect(unlock).not.toHaveBeenCalled();
+  });
+
+  it("returns the ask ID in a timeout tool error for replay", async () => {
+    const fetch = vi.fn(async () => {
+      throw new DOMException("Timed out", "TimeoutError");
+    });
+    const { server } = await watchServer(
+      {
+        now: () => new Date(NOW),
+        randomUUID: () => questionId,
+      },
+      fetch,
+    );
+    const result = await server.callTool({ name: "tasks.ask", arguments: { id: ID, text } });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+      code: "timeout",
+      questionId,
+      message: expect.stringContaining(questionId),
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces pending answers for the poster", async () => {
+    const answer = {
+      orderId: ID,
+      title: "Build a page",
+      action: "answer",
+      role: "poster",
+      clientVerb: "answer",
+      summary: "2 unanswered questions",
+      deepLink: `/tasks/${ID}#questions`,
+    };
+    const fetch = vi.fn(async () => Response.json({ pendingActions: [answer] }));
+    const { server } = await watchServer({ now: () => new Date(NOW) }, fetch);
+    const result = await server.callTool({ name: "tasks.pending", arguments: { role: "poster" } });
+    expect(result.structuredContent).toEqual({ pendingActions: [answer] });
+  });
+});
+
 describe("V2 task fee interfaces", () => {
   it.each(["dispute", "counter-evidence"])("refuses %s fee approval through MCP", async (verb) => {
     const client = {

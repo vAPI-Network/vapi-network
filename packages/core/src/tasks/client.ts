@@ -8,6 +8,8 @@ import {
 } from "./v2.js";
 import { createPublicFetch } from "../net-guard.js";
 import {
+  answerTaskInputSchema,
+  askTaskInputSchema,
   boardQuerySchema,
   configureWebhookInputSchema,
   eventsQuerySchema,
@@ -15,11 +17,14 @@ import {
   operationMutationInputSchema,
   operationStepInputSchema,
   proposeInputSchema,
+  replyTaskInputSchema,
   submitInputSchema,
   tasksResponseSchemas,
 } from "./types.js";
 import type {
   AcceptProposalInput,
+  AnswerTaskInput,
+  AskTaskInput,
   BoardQuery,
   CounterEvidenceEscrowInput,
   ConfigureWebhookInput,
@@ -37,6 +42,7 @@ import type {
   OperationStepInput,
   ProposeInput,
   ProposeScopeInput,
+  ReplyTaskInput,
   SendMessageInput,
   SignScopeInput,
   TaskSubmissionInput,
@@ -95,6 +101,8 @@ export class TasksClientError extends Error {
     readonly serverCode?: string,
     /** Raw Retry-After header; only hinted HTTP 409 responses are retryable. */
     readonly retryAfter?: string,
+    /** For a failed ask, reuse this ID and the same body to replay the request. */
+    readonly questionId?: string,
   ) {
     super(message);
     this.name = "TasksClientError";
@@ -538,6 +546,61 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
         { ...call, body: input },
       );
     },
+    async questions(id: string, call: TasksRequestOptions = {}) {
+      return request(`/api/tasks/${segment(id)}/questions`, "GET", tasksResponseSchemas.questions, {
+        ...call,
+        publicRead: true,
+      });
+    },
+    async ask(id: string, values: AskTaskInput, call: TasksRequestOptions = {}) {
+      const body = input(askTaskInputSchema, values);
+      const questionId = body.questionId ?? crypto.randomUUID();
+      try {
+        const result = await request(
+          `/api/tasks/${segment(id)}/questions`,
+          "POST",
+          tasksResponseSchemas.ask,
+          { ...call, body: { body: body.body, questionId } },
+        );
+        return { ...result, questionId };
+      } catch (error) {
+        if (!(error instanceof TasksClientError)) throw error;
+        throw new TasksClientError(
+          error.code,
+          error.message,
+          error.status,
+          error.serverCode,
+          error.retryAfter,
+          questionId,
+        );
+      }
+    },
+    async answer(
+      id: string,
+      questionId: string,
+      values: AnswerTaskInput,
+      call: TasksRequestOptions = {},
+    ) {
+      return request(
+        `/api/tasks/${segment(id)}/questions/${segment(questionId)}/answer`,
+        "POST",
+        tasksResponseSchemas.answer,
+        { ...call, body: input(answerTaskInputSchema, values) },
+      );
+    },
+    async reply(
+      id: string,
+      questionId: string,
+      values: ReplyTaskInput,
+      call: TasksRequestOptions = {},
+    ) {
+      return request(
+        `/api/tasks/${segment(id)}/questions/${segment(questionId)}/replies`,
+        "POST",
+        tasksResponseSchemas.reply,
+        { ...call, body: input(replyTaskInputSchema, values) },
+      );
+    },
     /** Prepares a transaction operation.
      */
     createEscrow(id: string, call: TasksMutationOptions) {
@@ -908,6 +971,24 @@ export type TasksClient = {
     input: SendMessageInput,
     call: TasksMutationOptions,
   ): Promise<TaskResponse<"sendMessage">>;
+  questions?(id: string, call?: TasksRequestOptions): Promise<TaskResponse<"questions">>;
+  ask?(
+    id: string,
+    input: AskTaskInput,
+    call?: TasksRequestOptions,
+  ): Promise<TaskResponse<"ask"> & { questionId: string }>;
+  answer?(
+    id: string,
+    questionId: string,
+    input: AnswerTaskInput,
+    call?: TasksRequestOptions,
+  ): Promise<TaskResponse<"answer">>;
+  reply?(
+    id: string,
+    questionId: string,
+    input: ReplyTaskInput,
+    call?: TasksRequestOptions,
+  ): Promise<TaskResponse<"reply">>;
   createEscrow(id: string, call: TasksMutationOptions): Promise<TaskResponse<"createEscrow">>;
   fundEscrow(
     id: string,
@@ -997,6 +1078,10 @@ export type TasksClientV2 = TasksClient &
       | "post"
       | "checkin"
       | "pending"
+      | "questions"
+      | "ask"
+      | "answer"
+      | "reply"
       | "prepareV2"
       | "signV2"
       | "confirmV2Signature"

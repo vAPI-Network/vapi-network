@@ -333,6 +333,21 @@ describe("tasks client public reads", () => {
 });
 
 describe("tasks client events", () => {
+  it("parses question, answer and reply events", async () => {
+    const questionEvents = {
+      events: ["task.question", "task.answer", "task.reply"].map((type, index) => ({
+        sequence: index + 1,
+        type,
+        at: NOW,
+        actor: ADDRESS,
+        payload: { taskId: ID },
+      })),
+      nextAfter: 3,
+    };
+    const recorder = recordedFetch(json(questionEvents));
+    const client = createTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch });
+    await expect(client.events(ID)).resolves.toEqual(questionEvents);
+  });
   it("encodes queries, omits undefined values, keeps bearer auth, and parses events", async () => {
     const recorder = recordedFetch(json(events), json(events));
     const client = createTasksClient({

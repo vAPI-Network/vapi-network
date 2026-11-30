@@ -20,6 +20,7 @@ const readOnlyTools = [
   "tasks.show",
   "tasks.pending",
   "tasks.thread",
+  "tasks.questions",
   "tasks.status",
   "tasks.watch",
   "tasks.reviewer-status",
@@ -49,6 +50,7 @@ const destructiveTools = [
   "accounts.send",
   "wallet.fund",
   "tasks.post",
+  "tasks.answer",
   "tasks.milestone",
   "tasks.cancel",
   "tasks.claim",
@@ -91,6 +93,10 @@ describe("MCP tool presentation", () => {
     try {
       const { tools } = await server.listTools();
       expect(Object.keys(TOOL_PRESENTATION).sort()).toEqual(tools.map((tool) => tool.name).sort());
+      expect(tools.find((tool) => tool.name === "tasks.answer")?.annotations).toMatchObject({
+        destructiveHint: true,
+        idempotentHint: false,
+      });
     } finally {
       await server.close();
     }

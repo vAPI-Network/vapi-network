@@ -47,6 +47,13 @@ import {
   requireTaskMethod,
   taskMoneySnapshot,
   messageTask,
+  questionsTask,
+  askTask,
+  answerTask,
+  replyTask,
+  taskQuestionBodySchema,
+  taskQuestionAnswerBodySchema,
+  newTaskQuestionIdSchema,
   missingTasksChain,
   nextTaskEvents,
   parseTaskDuration,
@@ -458,6 +465,22 @@ export const tasksMessageTool = descriptor(
 export const tasksThreadTool = descriptor(
   "Does not move money. Read task messages; after is the previous page's nextBeforeSeq and reads older messages.",
   { ...participant, after: cursor.min(1).optional() },
+);
+export const tasksQuestionsTool = descriptor(
+  "Does not move money. Read public task questions, answers and replies without sign-in.",
+  { id },
+);
+export const tasksAskTool = descriptor(
+  "Does not move money. Post a public question as the acting wallet. Reuse the returned questionId and the same text to retry.",
+  { ...participant, text: taskQuestionBodySchema, questionId: newTaskQuestionIdSchema.optional() },
+);
+export const tasksAnswerTool = descriptor(
+  "Does not move money. Post or replace the answer to a public question as the task poster.",
+  { ...participant, questionId: z.string().min(1), text: taskQuestionAnswerBodySchema },
+);
+export const tasksReplyTool = descriptor(
+  "Does not move money. Reply to a public question or another reply as the acting wallet.",
+  { ...tasksAnswerTool.inputSchema, parentId: z.string().min(1).optional() },
 );
 export const tasksWatchTool = descriptor(
   "Does not move money. Poll task events for one bounded window of at most 25 seconds; a zero-second window returns immediately. It never moves money or releases escrow.",
@@ -1354,6 +1377,32 @@ export function createTasksTools(options: TasksToolsOptions) {
         await threadTask(await acting(input.wallet), {
           id: input.id,
           ...(input.after === undefined ? {} : { cursor: input.after }),
+        }),
+      );
+    },
+    async questions(input: Input<typeof tasksQuestionsTool>) {
+      return taskResult(await questionsTask(await context(undefined, true), input.id));
+    },
+    async ask(input: Input<typeof tasksAskTool>) {
+      return taskResult(
+        await askTask(await acting(input.wallet), input.id, {
+          body: input.text,
+          ...(input.questionId === undefined ? {} : { questionId: input.questionId }),
+        }),
+      );
+    },
+    async answer(input: Input<typeof tasksAnswerTool>) {
+      return taskResult(
+        await answerTask(await acting(input.wallet), input.id, input.questionId, {
+          body: input.text,
+        }),
+      );
+    },
+    async reply(input: Input<typeof tasksReplyTool>) {
+      return taskResult(
+        await replyTask(await acting(input.wallet), input.id, input.questionId, {
+          body: input.text,
+          ...(input.parentId === undefined ? {} : { parentId: input.parentId }),
         }),
       );
     },

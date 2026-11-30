@@ -131,6 +131,10 @@ import {
   tasksReviewerStatusTool,
   tasksMessageTool,
   tasksThreadTool,
+  tasksQuestionsTool,
+  tasksAskTool,
+  tasksAnswerTool,
+  tasksReplyTool,
   tasksWatchTool,
   tasksStatusTool,
   tasksErrorResult,
@@ -770,6 +774,10 @@ export function createVapiServer(options: VapiServerOptions = {}) {
   server.registerTool("tasks.reviewer-status", tasksReviewerStatusTool, tasks.reviewerStatus);
   server.registerTool("tasks.message", tasksMessageTool, tasks.message);
   server.registerTool("tasks.thread", tasksThreadTool, tasks.thread);
+  server.registerTool("tasks.questions", tasksQuestionsTool, tasks.questions);
+  server.registerTool("tasks.ask", tasksAskTool, tasks.ask);
+  server.registerTool("tasks.answer", tasksAnswerTool, tasks.answer);
+  server.registerTool("tasks.reply", tasksReplyTool, tasks.reply);
   server.registerTool("tasks.watch", tasksWatchTool, tasks.watch);
   server.registerTool("tasks.status", tasksStatusTool, tasks.status);
 

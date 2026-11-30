@@ -32,6 +32,10 @@ export const TASKS_CLIENT_VERBS = [
   "reviewer-status",
   "message",
   "thread",
+  "questions",
+  "ask",
+  "answer",
+  "reply",
   "watch",
   "status",
 ] as const;

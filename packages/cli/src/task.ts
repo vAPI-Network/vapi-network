@@ -30,6 +30,13 @@ import {
   requireTaskMethod,
   formatBaseUnitsUsd,
   messageTask,
+  questionsTask,
+  askTask,
+  answerTask,
+  replyTask,
+  askTaskInputSchema,
+  answerTaskInputSchema,
+  replyTaskInputSchema,
   missingTasksChain,
   nextTaskEvents,
   parseTaskDuration as parseCoreTaskDuration,
@@ -77,6 +84,7 @@ import {
   type UploadFileInput,
   type CreateOrderInput,
   type TaskMoney,
+  type TaskQuestion,
   type SignedScopeTerms,
   validTaskBrief,
 } from "@vapi-network/core/tasks";
@@ -152,6 +160,10 @@ export const TASK_HELP = `Usage:
   vapi task reviewer-status [--address <0x…>] [--account <name>] [--json]
   vapi task message <id> <text> [--account <name>] [--json]
   vapi task thread <id> [--after <cursor>] [--account <name>] [--json]
+  vapi task questions <id> [--account <name>] [--json]
+  vapi task ask <id> <text> [--question-id <uuid>] [--account <name>] [--json]
+  vapi task answer <id> <questionId> <text> [--account <name>] [--json]
+  vapi task reply <id> <questionId> <text> [--parent <replyId>] [--account <name>] [--json]
   vapi task watch <id> [--until <state>] [--auto-release] [--timeout 7d] [--interval 5s] [--counterparty <0x…>] [--account <name>] [--json]
   vapi task status <id> [--operation <uuid> --step <v2-step> --recover|--abandon] [--account <name>] [--json]
 
@@ -520,6 +532,8 @@ async function taskCommandInner(
   const parsed = parseArguments(commandArguments, {
     valueOptions: new Set([
       "--wallet",
+      ...(verb === "ask" ? ["--question-id"] : []),
+      ...(verb === "reply" ? ["--parent"] : []),
       ...([
         "milestone",
         "dispute",
@@ -624,9 +638,11 @@ async function taskCommandInner(
     ]),
     maximumPositionals: ["search", "post", "pending", "reviewer-status", "profile"].includes(verb!)
       ? 0
-      : ["award", "message", "milestone", "cancel"].includes(verb!)
-        ? 2
-        : 1,
+      : ["answer", "reply"].includes(verb!)
+        ? 3
+        : ["award", "ask", "message", "milestone", "cancel"].includes(verb!)
+          ? 2
+          : 1,
   });
   if ((TASK_PROVIDER_VERBS as readonly string[]).includes(verb!))
     return await taskProviderCommand(
@@ -1004,10 +1020,14 @@ async function taskCommandInner(
         verb,
         result,
         result.pendingActions.length
-          ? result.pendingActions.map(
-              (item) =>
-                `${item.title} · ${item.action} · ${item.amountBaseUnits ? `$${formatBaseUnitsUsd(item.amountBaseUnits)} USDC` : "amount unavailable"} · due ${item.dueAt ?? "unspecified"} · ${new URL(item.deepLink, context.baseUrl).href}`,
-            )
+          ? result.pendingActions.map((item) => {
+              const link = new URL(item.deepLink, context.baseUrl).href;
+              if (item.action === "answer")
+                return [item.title, item.action, item.summary, link]
+                  .filter((part) => typeof part === "string" && part.length > 0)
+                  .join(" · ");
+              return `${item.title} · ${item.action} · ${item.amountBaseUnits ? `$${formatBaseUnitsUsd(item.amountBaseUnits)} USDC` : "amount unavailable"} · due ${item.dueAt ?? "unspecified"} · ${link}`;
+            })
           : ["No pending actions."],
       );
     } else {
@@ -1024,6 +1044,43 @@ async function taskCommandInner(
         }),
       );
       taskOutput(io, json, context, verb, result, [`Check-in recorded: ${status}.`]);
+    }
+    return;
+  }
+  if (verb === "questions") {
+    const context = await taskContext(parsed, io, dependencies, true);
+    const result = await questionsTask(context, id!);
+    if (json) io.stdout(JSON.stringify(result));
+    else if (result.questions.length === 0) io.stdout("No questions yet.");
+    else
+      for (const question of result.questions)
+        for (const line of questionLines(question)) io.stdout(line);
+    return;
+  }
+  if (verb === "ask" || verb === "answer" || verb === "reply") {
+    const questionId = verb === "ask" ? undefined : parsed.positionals[1];
+    if (verb !== "ask" && !questionId)
+      throw new UsageError("Missing <questionId>. Run vapi task --help.");
+    const body = parsed.positionals[verb === "ask" ? 1 : 2];
+    if (body === undefined) throw new UsageError("Missing <text>. Run vapi task --help.");
+    const input =
+      verb === "ask"
+        ? askTaskInputSchema.safeParse({ body, questionId: parsed.one("--question-id") })
+        : verb === "answer"
+          ? answerTaskInputSchema.safeParse({ body })
+          : replyTaskInputSchema.safeParse({ body, parentId: parsed.one("--parent") });
+    if (!input.success) throw new UsageError(input.error.issues[0]!.message);
+    const context = await taskContext(parsed, io, dependencies);
+    signedIn(context);
+    if (verb === "ask") {
+      const result = await askTask(context, id!, input.data);
+      taskOutput(io, json, context, verb, result, [`Question posted: ${result.questionId}.`]);
+    } else if (verb === "answer") {
+      const result = await answerTask(context, id!, questionId!, input.data);
+      taskOutput(io, json, context, verb, result, [`Answer posted for question ${questionId}.`]);
+    } else {
+      const result = await replyTask(context, id!, questionId!, input.data);
+      taskOutput(io, json, context, verb, result, [`Reply posted: ${result.reply.id}.`]);
     }
     return;
   }
@@ -1789,4 +1846,46 @@ function taskDetailLines(
       : []),
     `Next action: ${nextAction?.action ?? "none"}${nextAction?.dueAt ? ` · due ${nextAction.dueAt}` : ""}`,
   ];
+}
+
+function questionText(text: string, field: "body" | "label" = "body"): string {
+  // Keep public text on one terminal line and reserve attribution delimiters for the renderer.
+  const escaped = JSON.stringify(text).replace(
+    /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu,
+    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  return field === "label" && /[·:()"]/u.test(text) ? escaped : escaped.slice(1, -1);
+}
+
+function questionLines(question: TaskQuestion): string[] {
+  const asker = questionText(question.asker.name || question.asker.address, "label");
+  const lines = [
+    `${questionText(question.id, "label")} · ${asker}: ${questionText(question.body)}`,
+  ];
+  if (question.answer) lines.push(`  Answer (poster): ${questionText(question.answer.body)}`);
+  type Reply = TaskQuestion["replies"][number];
+  const children = new Map<string, Reply[]>();
+  for (const reply of question.replies) {
+    const siblings = children.get(reply.parentId);
+    if (siblings) siblings.push(reply);
+    else children.set(reply.parentId, [reply]);
+  }
+  const stack: { reply: Reply; depth: number }[] = [];
+  const pushChildren = (parentId: string, depth: number) => {
+    const replies = children.get(parentId) ?? [];
+    children.delete(parentId);
+    for (let index = replies.length - 1; index >= 0; index--)
+      stack.push({ reply: replies[index]!, depth });
+  };
+  pushChildren(question.id, 1);
+  while (stack.length) {
+    const { reply, depth } = stack.pop()!;
+    const author = questionText(reply.author.name || reply.author.address, "label");
+    const poster = reply.author.isPoster ? " (poster)" : "";
+    lines.push(
+      `${"  ".repeat(depth)}${questionText(reply.id, "label")} · ${author}${poster}: ${reply.hidden ? "[hidden]" : questionText(reply.body)}`,
+    );
+    pushChildren(reply.id, Math.min(depth + 1, 3));
+  }
+  return lines;
 }

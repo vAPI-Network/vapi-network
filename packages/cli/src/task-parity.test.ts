@@ -46,6 +46,10 @@ describe("task interface parity", () => {
       "reviewer-status",
       "message",
       "thread",
+      "questions",
+      "ask",
+      "answer",
+      "reply",
       "watch",
       "status",
     ]);

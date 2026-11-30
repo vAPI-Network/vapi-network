@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import { missingTasksChain } from "./chain-port.js";
 import { createTasksClient, TasksClientError, type TasksClient } from "./client.js";
 import { showTask, taskStatus } from "./operations.js";
 import { freezeScopeTerms } from "./scope-terms.js";
 import { tasksResponseSchemas } from "./types.js";
+import type { TaskNextAction } from "./v2.js";
 import type {
   CreateOrderInput,
   DeliverEscrowInput,
@@ -217,6 +218,23 @@ const message = {
   createdAt: NOW,
   attachments: [],
 } as const;
+
+const questionReply = {
+  id: "reply-id",
+  parentId: OTHER_ID,
+  body: "",
+  createdAt: NOW,
+  hidden: true,
+  author: { address: ADDRESS, name: null, isPoster: true },
+};
+const questionWithoutReplies = {
+  id: OTHER_ID,
+  asker: { address: OTHER_ADDRESS, name: "Provider", vapiId: true },
+  body: "Is a sample available?",
+  askedAt: NOW,
+  answer: { body: "Yes.", answeredAt: NOW },
+};
+const question = { ...questionWithoutReplies, replies: [questionReply] };
 
 const file = {
   id: ID,
@@ -814,6 +832,8 @@ describe("tasks client recorded HTTP contract", () => {
     expect(Object.keys(tasksResponseSchemas).sort()).toEqual([
       "abandonOperation",
       "acceptProposal",
+      "answer",
+      "ask",
       "board",
       "chainState",
       "configureWebhook",
@@ -838,12 +858,14 @@ describe("tasks client recorded HTTP contract", () => {
       "propose",
       "proposeScope",
       "publicTask",
+      "questions",
       "receipt",
       "reconcileOperation",
       "recordTransaction",
       "recoverOperation",
       "refundEscrow",
       "releaseEscrow",
+      "reply",
       "resolveUnmatchedEscrow",
       "sendMessage",
       "signScope",
@@ -871,6 +893,151 @@ describe("tasks client recorded HTTP contract", () => {
         workOrder: { id: ID, state: "cancelled", completedAt: null },
       }),
     ).toMatchObject({ workOrder: { state: "cancelled", completedAt: null } });
+  });
+});
+
+describe("public task questions", () => {
+  it("reads full and older responses without sending the bearer", async () => {
+    const full = {
+      questions: [question],
+      realtime: { topic: "topic", token: "browser-token", expiresAt: NOW },
+    };
+    const recorder = recordedFetch(json(full), json({ questions: [questionWithoutReplies] }));
+    const client = createTasksClient({
+      baseUrl: "https://tasks.example/api-base",
+      token: "private-token",
+      fetch: recorder.fetch,
+    });
+    await expect(client.questions("id /?")).resolves.toEqual(full);
+    await expect(client.questions(ID)).resolves.toEqual({
+      questions: [{ ...questionWithoutReplies, replies: [] }],
+      realtime: null,
+    });
+    expect(
+      recorder.requests.map((request) => [request.method, new URL(request.url).pathname]),
+    ).toEqual([
+      ["GET", "/api-base/api/tasks/id%20%2F%3F/questions"],
+      ["GET", `/api-base/api/tasks/${ID}/questions`],
+    ]);
+    for (const request of recorder.requests)
+      expect(request.headers.has("authorization")).toBe(false);
+  });
+
+  it("blocks private destinations on the default questions transport", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(json({ questions: [] }));
+    const client = createTasksClient({ baseUrl: "https://127.0.0.1" });
+    await expect(client.questions(ID)).rejects.toMatchObject({ code: "network" });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("posts encoded paths and exact bodies with the existing bearer", async () => {
+    const recorder = recordedFetch(
+      json({ question }),
+      json({ question }),
+      json({ question }),
+      json({ question }),
+      json({ reply: questionReply }),
+      json({ reply: questionReply }),
+    );
+    const client = createTasksClient({
+      baseUrl: "https://tasks.example",
+      token: "tasks-token",
+      fetch: recorder.fetch,
+    });
+    const body = "😀".repeat(500);
+    const generated = await client.ask(ID, { body });
+    expect(generated.questionId).toMatch(
+      /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i,
+    );
+    const questionId = KEY.toUpperCase();
+    for (let attempt = 0; attempt < 2; attempt++)
+      await expect(client.ask(ID, { body, questionId })).resolves.toEqual({ question, questionId });
+    const answerBody = "😀".repeat(1000);
+    await expect(client.answer(ID, "question /?", { body: answerBody })).resolves.toEqual({
+      question,
+    });
+    await expect(
+      client.reply(ID, "question /?", { body: answerBody, parentId: "nested-id" }),
+    ).resolves.toEqual({ reply: questionReply });
+    await client.reply(ID, "question /?", { body: "😀" });
+    const base = `/api/tasks/${ID}/questions`;
+    expect(recorder.requests.map((request) => new URL(request.url).pathname)).toEqual([
+      base,
+      base,
+      base,
+      `${base}/question%20%2F%3F/answer`,
+      `${base}/question%20%2F%3F/replies`,
+      `${base}/question%20%2F%3F/replies`,
+    ]);
+    for (const request of recorder.requests) {
+      expect(request.method).toBe("POST");
+      expect(request.headers.get("authorization")).toBe("Bearer tasks-token");
+      expect(request.headers.has("idempotency-key")).toBe(false);
+    }
+    expect(await Promise.all(recorder.requests.map(requestBody))).toEqual([
+      { body, questionId: generated.questionId },
+      { body, questionId },
+      { body, questionId },
+      { body: answerBody },
+      { body: answerBody, parentId: "nested-id" },
+      { body: "😀" },
+    ]);
+  });
+
+  it("returns the generated question ID on timeout for an explicit replay", async () => {
+    const recorder = recordedFetch(json({ question }));
+    recorder.fetch.mockImplementationOnce(async (input, init) => {
+      recorder.requests.push(new Request(input, init));
+      throw new DOMException("Timed out", "TimeoutError");
+    });
+    const client = createTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch });
+    const failure = await client.ask(ID, { body: question.body }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(TasksClientError);
+    const usedId = (failure as TasksClientError).questionId;
+    expect(usedId).toEqual(expect.any(String));
+    expect(failure).toMatchObject({ code: "timeout" });
+    expect(recorder.requests).toHaveLength(1);
+    await client.ask(ID, { body: question.body, questionId: usedId! });
+    expect(await Promise.all(recorder.requests.map(requestBody))).toEqual([
+      { body: question.body, questionId: usedId },
+      { body: question.body, questionId: usedId },
+    ]);
+  });
+
+  it("rejects out-of-range code-point lengths and invalid question UUIDs before sending", async () => {
+    const recorder = recordedFetch();
+    const client = createTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch });
+    for (const body of ["😀".repeat(9), "😀".repeat(501)])
+      await expect(client.ask(ID, { body })).rejects.toMatchObject({ code: "invalid_input" });
+    for (const body of ["", "😀".repeat(1001)]) {
+      await expect(client.answer(ID, OTHER_ID, { body })).rejects.toMatchObject({
+        code: "invalid_input",
+      });
+      await expect(client.reply(ID, OTHER_ID, { body })).rejects.toMatchObject({
+        code: "invalid_input",
+      });
+    }
+    for (const questionId of ["invalid", "aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa"])
+      await expect(client.ask(ID, { body: question.body, questionId })).rejects.toMatchObject({
+        code: "invalid_input",
+      });
+    expect(recorder.fetch).not.toHaveBeenCalled();
+  });
+
+  it("preserves the reply limit code and retry hint", async () => {
+    const recorder = recordedFetch(
+      json(
+        { error: { code: "reply_limit", message: "Too many replies." } },
+        { status: 429, headers: { "Retry-After": "60" } },
+      ),
+    );
+    const client = createTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch });
+    await expect(client.reply(ID, OTHER_ID, { body: "Yes." })).rejects.toMatchObject({
+      code: "http",
+      serverCode: "reply_limit",
+      status: 429,
+      retryAfter: "60",
+    });
   });
 });
 
@@ -1273,6 +1440,52 @@ describe("recorded Tasks v2 boundaries (hosted T7)", () => {
     ]);
     expect(recorder.requests[2]!.headers.get("idempotency-key")).toBe(KEY);
     expect(await recorder.requests[2]!.text()).toBe("");
+  });
+  it("keeps typed pending actions when the server adds an unknown action kind", async () => {
+    const { v2Pending } = await import("./fixtures/tasks-v2.js");
+    const answer = {
+      orderId: ID,
+      title: "Audit an API",
+      action: "answer",
+      role: "poster",
+      clientVerb: "answer",
+      summary: "2 unanswered questions",
+      deepLink: `/tasks/${ID}#questions`,
+    };
+    const future = { action: "future-action", newField: true };
+    const expected = [...v2Pending.pendingActions, answer];
+    const recorder = recordedFetch(json({ pendingActions: [future, ...expected] }));
+    const result = await createTasksClient({
+      baseUrl: "https://tasks.example",
+      fetch: recorder.fetch,
+    }).pending();
+
+    expect(result.pendingActions).toEqual(expected);
+    expectTypeOf<(typeof result.pendingActions)[number]["action"]>().toEqualTypeOf<
+      "award" | "release" | "deliver" | "counter-evidence" | "checkin" | "judge" | "none" | "answer"
+    >();
+    expectTypeOf<TaskNextAction["action"]>().toEqualTypeOf<
+      (typeof result.pendingActions)[number]["action"]
+    >();
+    expectTypeOf<TaskNextAction["amountBaseUnits"]>().toEqualTypeOf<string | undefined>();
+  });
+  it.each([
+    "https://another.example/",
+    "//another.example/",
+    "/\\another.example/",
+    "/\t/another.example/",
+  ])("rejects a pending action with a non-relative deep link %j", async (deepLink) => {
+    const { v2Pending } = await import("./fixtures/tasks-v2.js");
+    const recorder = recordedFetch(
+      json({
+        pendingActions: [{ ...v2Pending.pendingActions[0], deepLink }],
+      }),
+    );
+    const client = createTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch });
+    await expect(client.pending()).rejects.toMatchObject({
+      code: "invalid_response",
+      message: expect.stringContaining("deepLink"),
+    });
   });
   it("recognizes the standard fund challenge and falls back for an unavailable route", async () => {
     const recorder = recordedFetch(

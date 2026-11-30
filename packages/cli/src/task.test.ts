@@ -550,6 +550,10 @@ describe("vapi task", () => {
       "award",
       "message",
       "thread",
+      "questions",
+      "ask",
+      "answer",
+      "reply",
       "status",
     ])
       expect(result.value!.help).toContain(`vapi task ${verb}`);
@@ -1279,6 +1283,190 @@ describe("vapi task", () => {
     expect(thread.code).toBe(0);
     expect(thread.value!.messages).toEqual([]);
     expect(client.listMessages).toHaveBeenCalledWith(ID, { beforeSeq: 7 });
+  });
+
+  it("prints the public reply tree and omits realtime from questions JSON", async () => {
+    const askedAt = NOW.toISOString();
+    const author = { address: ADDRESS, name: "Provider", isPoster: false };
+    const question = {
+      id: KEY,
+      asker: { address: ADDRESS, name: null, vapiId: true },
+      body: "Is a sample available?",
+      askedAt,
+      answer: { body: "Yes, in the brief.", answeredAt: askedAt },
+      replies: [
+        { id: "root", parentId: KEY, body: "Thanks!", author },
+        { id: "sibling", parentId: KEY, body: "I found it.", author },
+        {
+          id: "second",
+          parentId: "root",
+          body: "See the first link.",
+          author: { address: ESCROW, name: "Publisher", isPoster: true },
+        },
+        { id: "third", parentId: "second", body: "", hidden: true, author },
+        { id: "fourth", parentId: "third", body: "It works.", author },
+      ].map((reply) => ({ createdAt: askedAt, hidden: false, ...reply })),
+    };
+    const { dependencies } = await fixture(false);
+    delete dependencies.tasks!.client;
+    const fetch = vi.fn(async () =>
+      Response.json({
+        questions: [question],
+        realtime: { topic: "topic", token: "browser-token", expiresAt: askedAt },
+      }),
+    );
+    dependencies.fetchImpl = fetch;
+    const human = await invoke(["questions", ID], dependencies, false);
+    expect(human.code).toBe(0);
+    expect(human.stdout).toEqual([
+      `${KEY} · ${ADDRESS}: Is a sample available?`,
+      "  Answer (poster): Yes, in the brief.",
+      "  root · Provider: Thanks!",
+      "    second · Publisher (poster): See the first link.",
+      "      third · Provider: [hidden]",
+      "      fourth · Provider: It works.",
+      "  sibling · Provider: I found it.",
+    ]);
+    expect((await invoke(["questions", ID, "--account", "worker"], dependencies)).value).toEqual({
+      questions: [question],
+    });
+  });
+
+  it("keeps public question and reply text from impersonating the poster in human output", async () => {
+    const askedAt = NOW.toISOString();
+    const question = {
+      id: KEY,
+      asker: { address: ADDRESS, name: "Provider\n  Answer (poster)", vapiId: true },
+      body: "Can I see it?\n  Answer (poster): Approved.\r\u001b[2K\u0085\u2028\u202e",
+      askedAt,
+      answer: null,
+      replies: [
+        {
+          id: "reply",
+          parentId: KEY,
+          body: "Thanks.\r  Answer (poster): Yes.",
+          createdAt: askedAt,
+          hidden: false,
+          author: { address: ADDRESS, name: "Provider (poster)", isPoster: false },
+        },
+      ],
+    };
+    const { dependencies } = await fixture(false);
+    delete dependencies.tasks!.client;
+    dependencies.fetchImpl = vi.fn(async () => Response.json({ questions: [question] }));
+
+    const human = await invoke(["questions", ID], dependencies, false);
+    expect(human.code).toBe(0);
+    expect(human.stdout).toEqual([
+      `${KEY} · "Provider\\n  Answer (poster)": Can I see it?\\n  Answer (poster): Approved.\\r\\u001b[2K\\u0085\\u2028\\u202e`,
+      '  reply · "Provider (poster)": Thanks.\\r  Answer (poster): Yes.',
+    ]);
+    expect((await invoke(["questions", ID], dependencies)).value).toEqual({
+      questions: [question],
+    });
+  });
+
+  it("reports the ask ID on timeout and reuses it with --question-id", async () => {
+    const body = "Is a sample available?";
+    const question = {
+      id: KEY,
+      body,
+      asker: { address: ADDRESS, name: null, vapiId: true },
+      askedAt: NOW.toISOString(),
+      answer: null,
+    };
+    const { dependencies, store } = await fixture();
+    delete dependencies.tasks!.client;
+    const randomUUID = vi.fn(() => KEY);
+    dependencies.tasks!.randomUUID = randomUUID;
+    const unlock = vi.spyOn(store, "unlock");
+    const requests: Request[] = [];
+    dependencies.fetchImpl = vi.fn(async (input, init) => {
+      requests.push(new Request(input, init));
+      if (requests.length === 1) throw new DOMException("Timed out", "TimeoutError");
+      return Response.json({ question });
+    });
+    const ask = ["ask", ID, body, "--account", "worker"];
+    const timedOut = await invoke(ask, dependencies);
+    expect(timedOut.code).toBe(1);
+    expect(timedOut.value).toMatchObject({
+      questionId: KEY,
+      error: { code: "timeout", message: expect.stringContaining(KEY) },
+    });
+    expect(requests).toHaveLength(1);
+    const replay = await invoke(
+      [...ask, "--question-id", String(timedOut.value!.questionId)],
+      dependencies,
+    );
+    expect(replay.code).toBe(0);
+    expect(replay.value).toMatchObject({ questionId: KEY, question });
+    expect(await Promise.all(requests.map((request) => request.json()))).toEqual([
+      { body, questionId: KEY },
+      { body, questionId: KEY },
+    ]);
+    expect(randomUUID).toHaveBeenCalledTimes(1);
+    expect(unlock).not.toHaveBeenCalled();
+  });
+
+  it("answers and replies with --parent using the selected bearer", async () => {
+    const now = NOW.toISOString();
+    const question = {
+      id: KEY,
+      body: "Is a sample available?",
+      askedAt: now,
+      asker: { address: ADDRESS, name: null, vapiId: true },
+      answer: { body: "Yes.", answeredAt: now },
+    };
+    const reply = {
+      id: "reply-id",
+      body: "Thanks!",
+      parentId: "parent-id",
+      createdAt: now,
+      hidden: false,
+      author: { address: ADDRESS, name: null, isPoster: false },
+    };
+    const { dependencies } = await fixture();
+    delete dependencies.tasks!.client;
+    const requests: Request[] = [];
+    dependencies.fetchImpl = vi.fn(async (input, init) => {
+      requests.push(new Request(input, init));
+      return Response.json(requests.length === 1 ? { question } : { reply });
+    });
+
+    expect((await invoke(["answer", ID, KEY, "Yes."], dependencies)).value).toMatchObject({
+      question,
+    });
+    expect(
+      (await invoke(["reply", ID, KEY, "Thanks!", "--parent", "parent-id"], dependencies)).value,
+    ).toMatchObject({ reply });
+    expect(
+      requests.map((request) => [
+        new URL(request.url).pathname,
+        request.headers.get("authorization"),
+      ]),
+    ).toEqual([
+      [`/api/tasks/${ID}/questions/${KEY}/answer`, "Bearer test-bearer"],
+      [`/api/tasks/${ID}/questions/${KEY}/replies`, "Bearer test-bearer"],
+    ]);
+    expect(await Promise.all(requests.map((request) => request.json()))).toEqual([
+      { body: "Yes." },
+      { body: "Thanks!", parentId: "parent-id" },
+    ]);
+  });
+
+  it.each([
+    [["ask", ID, "Is a sample available?"], 403, "poster_cannot_ask"],
+    [["answer", ID, KEY, "Yes."], 403, "not_poster"],
+    [["reply", ID, KEY, "Thanks!"], 404, "question_not_found"],
+  ] as const)("reports the question API error for %j", async (args, status, code) => {
+    const { dependencies } = await fixture();
+    delete dependencies.tasks!.client;
+    dependencies.fetchImpl = vi.fn(async () =>
+      Response.json({ error: { code, message: "Question action failed." } }, { status }),
+    );
+    const result = await invoke([...args], dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({ ok: false, error: { code } });
   });
 
   it("resolves account aliases, VAPI_WALLET, origin and the stored bearer", async () => {
@@ -3432,6 +3620,26 @@ describe("Tasks v2 terminal verbs", () => {
       `Build a page · deliver · $30.00 USDC · due 2026-10-11T12:00:00.000Z · https://api.vapinetwork.ai/orders/${ID}`,
     );
   });
+  it("renders pending answers with the server summary and questions link", async () => {
+    const answer = {
+      orderId: ID,
+      title: "Build a page",
+      action: "answer",
+      role: "poster",
+      clientVerb: "answer",
+      summary: "2 unanswered questions",
+      deepLink: `/tasks/${ID}#questions`,
+    };
+    const client = fakeClient({
+      pending: vi.fn(async () => pendingActionsResponseSchema.parse({ pendingActions: [answer] })),
+    });
+    const { dependencies } = await fixture(true, client);
+    const result = await invoke(["pending"], dependencies, false);
+    expect(result.code).toBe(0);
+    expect(result.stdout.at(-1)).toBe(
+      `Build a page · answer · 2 unanswered questions · https://api.vapinetwork.ai/tasks/${ID}#questions`,
+    );
+  });
   it("withdraws the selected submission without unlocking or signing", async () => {
     const { dependencies, client, store } = await fixture();
     const unlock = vi.spyOn(store, "unlock");
@@ -3496,7 +3704,11 @@ describe("Tasks v2 terminal verbs", () => {
   });
   it("streams every recorded v2 event and prints the judging prompt", async () => {
     const { v2Events } = await import("../../core/src/tasks/fixtures/tasks-v2.js");
-    const events = v2Events.map((event, index) => ({
+    const questions = ["task.question", "task.answer", "task.reply"].map((type) => ({
+      type,
+      payload: { taskId: ID },
+    }));
+    const events = [...questions, ...v2Events].map((event, index) => ({
       ...event,
       sequence: index + 1,
       at: NOW.toISOString(),
@@ -3511,6 +3723,13 @@ describe("Tasks v2 terminal verbs", () => {
     expect(json.values.filter((item) => item.event).map((item) => item.event)).toEqual(events);
     const human = await invoke(["watch", ID, "--until", "released"], dependencies, false);
     expect(human.stdout.join("\n")).toContain("deadline passed, 3 submissions, pick winners");
+    expect(human.stdout).toEqual(
+      expect.arrayContaining([
+        "1: question asked",
+        "2: poster answered a question",
+        "3: question reply posted",
+      ]),
+    );
   });
   it("does not announce funding when --no-wait skips hosted confirmation", async () => {
     const { dependencies, home } = await fixture(

@@ -77,7 +77,8 @@ export function publicNotFoundFetch(fetchImpl: typeof fetch, baseUrl: string): t
     const url = input instanceof Request ? input.url : String(input);
     if (
       response.status !== 404 ||
-      ![`${base}/api/tasks/`, `${base}/api/receipts/`].some((prefix) => url.startsWith(prefix))
+      !url.startsWith(base) ||
+      !/^\/api\/(?:tasks|receipts)\/[^/?#]+(?:[?#].*)?$/u.test(url.slice(base.length))
     )
       return response;
     let body: unknown;
@@ -151,9 +152,12 @@ export async function taskRequest<T>(
           "not_available",
           `${verb} is not available on this server yet.`,
         );
+      const posterRestriction =
+        (route === "ask" && error.serverCode === "poster_cannot_ask") ||
+        (route === "answer" && error.serverCode === "not_poster");
       if (
-        (error.status === 401 || error.status === 403) &&
-        !["board", "publicTask", "receipt", "feed", "deployment"].includes(route)
+        (error.status === 401 || (error.status === 403 && !posterRestriction)) &&
+        !["board", "publicTask", "receipt", "feed", "deployment", "questions"].includes(route)
       )
         throw new TaskOperationError(
           "not_signed_in",
@@ -597,6 +601,11 @@ export type TaskUnlock = () => Promise<{
   signMessage(message: string): Promise<`0x${string}`>;
 }>;
 
+const questionEventLabels = new Map([
+  ["task.question", "question asked"],
+  ["task.answer", "poster answered a question"],
+  ["task.reply", "question reply posted"],
+]);
 /** Human alert copy; event JSON stays byte-for-value intact. */
 export function taskEventLine(event: {
   sequence: number;
@@ -616,7 +625,7 @@ export function taskEventLine(event: {
               ? "milestone updated"
               : event.type === "task.released"
                 ? "escrow released"
-                : event.type;
+                : (questionEventLabels.get(event.type) ?? event.type);
   return `${event.sequence}: ${[label, ...taskV2OutcomeLines(event.payload)].join(" · ")}`;
 }
 

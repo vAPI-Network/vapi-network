@@ -38,6 +38,10 @@ The task SDK in `@vapi-network/core/tasks` talks to the vAPI task API and builds
 | `reviewer-status`    | Shows a wallet's jury reviewer readiness from the chain.                     | No                     |
 | `message`            | Sends a message to the other party.                                          | No                     |
 | `thread`             | Reads the task message thread.                                               | No                     |
+| `questions`          | Reads public questions, answers and replies without sign-in.                 | No                     |
+| `ask`                | Posts a public question on someone else's task.                              | No                     |
+| `answer`             | Posts or replaces the answer as the task poster.                             | No                     |
+| `reply`              | Replies to a public question or another reply.                               | No                     |
 | `watch`              | Watches task events and moves money only when auto-release is on.            | Only with auto-release |
 | `status`             | Shows signed-in chain state and participant events, or the public task card. | No                     |
 
@@ -80,6 +84,10 @@ vapi task claim-owed <id> [--to <0x…>] [--account <name>] [--json]
 vapi task reviewer-status [--address <0x…>] [--account <name>] [--json]
 vapi task message <id> <text> [--account <name>] [--json]
 vapi task thread <id> [--after <cursor>] [--account <name>] [--json]
+vapi task questions <id> [--account <name>] [--json]
+vapi task ask <id> <text> [--question-id <uuid>] [--account <name>] [--json]
+vapi task answer <id> <questionId> <text> [--account <name>] [--json]
+vapi task reply <id> <questionId> <text> [--parent <replyId>] [--account <name>] [--json]
 vapi task watch <id> [--until <state>] [--auto-release] [--timeout 7d] [--interval 5s] [--counterparty <0x…>] [--account <name>] [--json]
 vapi task status <id> [--operation <uuid> --step <v2-step> --recover|--abandon] [--account <name>] [--json]
 vapi task --help
@@ -94,6 +102,10 @@ Hosted `tasks.confirm` completes signing intents and advances chain operations. 
 Posting a task without `--fund` moves no money. The fee line shows gross · fee · net. On a chain with a local V2 pin, the client reads `feeBp()` and the size limit from the pinned factory. It reads `maxEscrowAmount()` for a task or bounty and `maxPoolBudget()` for a pool. A total above that limit is refused before anything is posted. A bounty counts winners times reward. Without a local pin, or when the read fails, the fee comes from vAPI and an absent fee shows “fee unavailable”; the API and the contract still enforce the limit. The CLI stores amount, deadline, intake and max awards in the order market metadata, then configures an optional webhook through the order webhook endpoint.
 
 Search applies `--open` and `--min` to the returned board page, including the pinned task. Tab and limit are sent to the board. Thread `--after` accepts the previous page's `nextBeforeSeq`. The SDK supports backward pagination through `beforeSeq`, so this reads older messages.
+
+Questions and replies are public. Asking, answering and replying use the acting wallet's `tasks:write` bearer. Only the poster can answer, and the poster cannot ask on their own task. Pending actions show when the poster has unanswered questions.
+
+Questions accept 10 to 500 Unicode code points. Answers and replies accept 1 to 1,000. To retry an ask after a timeout, pass the reported question ID with `--question-id` and send the same text. In local MCP, pass `questionId` to `tasks.ask`. In the SDK, reuse the supplied ID or read it from `TasksClientError.questionId`.
 
 Show uses the authenticated task route when a bearer exists; otherwise it reads the public card. Status reads chain state and participant events when signed in, or the public card without sign-in. Public cards define `receiptUrl`, which is printed as supplied by the server. Private task milestones have `escrowContract` but no receipt URL field; settled milestones get `<origin>/receipts/<escrowContract>`, labeled as derived from escrow in human output and `receiptUrlSource: "escrow"` in JSON. All settled milestones remain listed in `receipts`.
 
@@ -308,6 +320,10 @@ The CLI and MCP share the same policy and core functions. Each CLI verb maps to 
 | `reviewer-status`   | `tasks.reviewer-status`   |
 | `message`           | `tasks.message`           |
 | `thread`            | `tasks.thread`            |
+| `questions`         | `tasks.questions`         |
+| `ask`               | `tasks.ask`               |
+| `answer`            | `tasks.answer`            |
+| `reply`             | `tasks.reply`             |
 | `watch`             | `tasks.watch`             |
 | `status`            | `tasks.status`            |
 

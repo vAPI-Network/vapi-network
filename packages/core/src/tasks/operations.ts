@@ -75,11 +75,14 @@ import {
   type TaskUnlock,
 } from "./operation-support.js";
 import type {
+  AnswerTaskInput,
+  AskTaskInput,
   BoardQuery,
   CreateOrderInput,
   CreateOrderResponse,
   GetOrderResponse,
   ProposeResponse,
+  ReplyTaskInput,
   SubmissionProof,
   SubmitResponse,
   UploadFileInput,
@@ -602,6 +605,64 @@ export async function threadTask(
         input.id,
         input.cursor === undefined ? {} : { beforeSeq: input.cursor },
       ),
+    context,
+  );
+}
+export async function questionsTask(context: TaskOperationContext, id: string) {
+  const response = await taskRequest(
+    "questions",
+    "questions",
+    () => requireTaskMethod(context.client, "questions")(id),
+    context,
+  );
+  const result: { questions: typeof response.questions; [key: string]: unknown } = { ...response };
+  delete result.realtime;
+  return result;
+}
+export async function askTask(context: TaskOperationContext, id: string, input: AskTaskInput) {
+  const ask = requireTaskMethod(context.client, "ask");
+  const questionId = input.questionId ?? context.randomUUID();
+  try {
+    return await taskRequest(
+      "ask",
+      "ask",
+      () => ask(id, { body: input.body, questionId }),
+      context,
+    );
+  } catch (error) {
+    if (error instanceof TaskInputError) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    throw new TaskOperationError(
+      error instanceof TaskOperationError ? error.code : "task_error",
+      `${message} Question ID: ${questionId}. Reuse it with the same text to retry.`,
+      undefined,
+      { questionId },
+    );
+  }
+}
+export async function answerTask(
+  context: TaskOperationContext,
+  id: string,
+  questionId: string,
+  input: AnswerTaskInput,
+) {
+  return await taskRequest(
+    "answer",
+    "answer",
+    () => requireTaskMethod(context.client, "answer")(id, questionId, input),
+    context,
+  );
+}
+export async function replyTask(
+  context: TaskOperationContext,
+  id: string,
+  questionId: string,
+  input: ReplyTaskInput,
+) {
+  return await taskRequest(
+    "reply",
+    "reply",
+    () => requireTaskMethod(context.client, "reply")(id, questionId, input),
     context,
   );
 }
