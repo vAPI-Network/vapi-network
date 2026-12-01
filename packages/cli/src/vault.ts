@@ -2,6 +2,7 @@ import {
   BASE_MAINNET_CAIP2,
   DEFAULT_WALLET_NAME,
   KeystoreError,
+  UNSUPPORTED_SECRET_STORE_MESSAGE,
   WalletStore,
   assertWalletName,
   changeKeystorePassphrase,
@@ -716,7 +717,7 @@ export async function unlockCommand(
   });
   const store = getSecretStore(dependencies);
   if (!store.available) {
-    throw new KeystoreError(NO_SECRET_STORE);
+    throw new KeystoreError(UNSUPPORTED_SECRET_STORE_MESSAGE);
   }
 
   const passphrase = await getPrompts(dependencies).secret(`Passphrase for ${target.name}: `);
@@ -772,7 +773,7 @@ export async function lockCommand(
   const target = all ? undefined : await selectWallet(walletStore, parsed, dependencies);
   const store = getSecretStore(dependencies);
   if (!store.available) {
-    throw new KeystoreError(NO_SECRET_STORE);
+    throw new KeystoreError(UNSUPPORTED_SECRET_STORE_MESSAGE);
   }
   if (target && (await walletStore.hasVaultAccount(target.name))) {
     const vaultLocked = await lockVault({ secrets: store });
@@ -825,8 +826,6 @@ export async function lockCommand(
 
 /** Every wallet on the machine, for `vapi lock`. */
 const ALL_WALLETS_FLAG = "--all";
-
-const NO_SECRET_STORE = "No OS secret store on this platform yet; use VAPI_KEYSTORE_PASSWORD.";
 
 /**
  * A new passphrase makes the stored copy wrong, so `vapi passphrase` retires

@@ -243,8 +243,11 @@ describe("vapi setup", () => {
       }),
     ).toBe(0);
 
-    expect(osSecretStore).toHaveBeenCalledExactlyOnceWith();
-    expect(probe.set).toHaveBeenCalledExactlyOnceWith("setup-probe", "ok");
+    expect(osSecretStore).toHaveBeenCalledExactlyOnceWith({ env });
+    expect(probe.set).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/^setup-probe-/u),
+      "ok",
+    );
     expect(JSON.parse(await readFile(join(home, "secret-store.json"), "utf8"))).toEqual({
       v: 1,
       backend: "file",

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -18,7 +19,6 @@ import { withVaultLock } from "./vault.js";
 /** The store chosen when a vault is created; a missing pin means the OS store. */
 export type SecretBackend = "os" | "file";
 
-const PROBE_ACCOUNT = "setup-probe";
 const pinSchema = z.object({ v: z.literal(1), backend: z.enum(["os", "file"]) }).strict();
 
 /** The pin that keeps a vault's secrets in one backend. */
@@ -33,12 +33,16 @@ export function secretsFilePath(home = getVapiPaths().directory): string {
 
 /** Reads the vault's backend pin, defaulting to the OS store when absent. */
 export function readSecretBackend(home = getVapiPaths().directory): SecretBackend {
+  return readSecretBackendPin(home) ?? "os";
+}
+
+export function readSecretBackendPin(home: string): SecretBackend | undefined {
   const path = secretBackendPath(home);
   try {
     const parsed = pinSchema.safeParse(JSON.parse(readFileSync(path, "utf8")) as unknown);
     if (parsed.success) return parsed.data.backend;
   } catch (error) {
-    if (isMissingFile(error)) return "os";
+    if (isMissingFile(error)) return undefined;
   }
   throw new KeystoreError(`The vAPI secret-store pin at ${path} is damaged.`);
 }
@@ -58,8 +62,8 @@ export async function chooseSecretBackend(options: {
   const path = secretBackendPath(options.home);
   return await withVaultLock(path, async () => {
     // Another setup may have finished while the OS probe was waiting.
-    if (await fileExists(path)) {
-      const pinned = readSecretBackend(options.home);
+    const pinned = readSecretBackendPin(options.home);
+    if (pinned !== undefined) {
       if (pinned === "os" && !hasOsStore(options.os.platform)) {
         // Releases up to 0.16.1 pinned the OS store on platforms that have
         // none. Rewriting the pin here could race a setup on another platform
@@ -116,12 +120,13 @@ async function osStoreUsable(store: SecretStore): Promise<boolean> {
 
 async function osStoreWorks(store: SecretStore): Promise<boolean> {
   if (!store.available) return false;
+  const account = `setup-probe-${randomUUID()}`;
   try {
     try {
-      await store.set(PROBE_ACCOUNT, "ok");
-      return (await store.get(PROBE_ACCOUNT)) === "ok";
+      await store.set(account, "ok");
+      return (await store.get(account)) === "ok";
     } finally {
-      await store.remove(PROBE_ACCOUNT);
+      await store.remove(account);
     }
   } catch {
     return false;

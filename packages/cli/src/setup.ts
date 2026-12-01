@@ -4,7 +4,6 @@ import { join } from "node:path";
 import {
   DEFAULT_WALLET_NAME,
   MAX_RESTORE_ACCOUNTS,
-  WalletStore,
   chooseSecretBackend,
   getVapiPaths,
   loadOrCreateDeviceKey,
@@ -74,13 +73,15 @@ export async function setupCommand(
     steps.push("config");
   }
   const config = await readConfig(paths.config, humanIo);
-  // Choose the secret store once, before a new vault can write its device key.
+  // Check vault setup requirements before asking for a recovery phrase.
+  // Device-key creation also uses this core chooser for any home without a pin.
   if (!(await fileExists(join(paths.directory, "vault.json")))) {
+    const env = getEnvironment(dependencies);
     const os =
       dependencies.secretBackendProbe ??
-      (dependencies.secretStore === undefined ? osSecretStore() : undefined);
+      (dependencies.secretStore === undefined ? osSecretStore({ env }) : undefined);
     if (os !== undefined) {
-      await chooseSecretBackend({ home: paths.directory, os, env: getEnvironment(dependencies) });
+      await chooseSecretBackend({ home: paths.directory, os, env });
     }
   }
   let store = await openWalletStore(dependencies);
@@ -105,11 +106,7 @@ export async function setupCommand(
         accountCount,
       );
       scannedAddresses = restored.scannedAddresses;
-      store = await WalletStore.open(paths.directory, {
-        secrets: getSecretStore(dependencies),
-        env: dependencies.env ?? process.env,
-        ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
-      });
+      store = await openWalletStore(dependencies);
       vault = "restored";
     } else {
       humanIo.stdout(CUSTODY_NOTICE);

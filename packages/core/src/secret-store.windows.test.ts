@@ -17,6 +17,7 @@ describe.runIf(process.platform === "win32")("Windows Data Protection on a real 
   beforeEach(() => {
     directory = mkdtempSync(join(tmpdir(), "vapi-dpapi-"));
     vi.stubEnv("LOCALAPPDATA", directory);
+    vi.stubEnv("VAPI_HOME", directory);
   });
 
   afterEach(() => {

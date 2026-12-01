@@ -15,6 +15,7 @@ import {
 import { memorySecretStore, osSecretStore, secretStore, type SecretStore } from "./secret-store.js";
 import { loadOrCreateDeviceKey } from "./vault-key.js";
 import { createVault, openVault } from "./vault.js";
+import { WalletStore } from "./wallet-store.js";
 
 const brokenOs: SecretStore = {
   ...memorySecretStore(),
@@ -25,8 +26,10 @@ const brokenOs: SecretStore = {
   },
 };
 const temporaryDirectories: string[] = [];
+const originalPlatform = process.platform;
 
 afterEach(async () => {
+  Object.defineProperty(process, "platform", { value: originalPlatform });
   vi.unstubAllEnvs();
   await Promise.all(
     temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true, force: true })),
@@ -40,6 +43,59 @@ async function home(): Promise<string> {
 }
 
 describe("secret backend", () => {
+  it("chooses the file backend on lazy WalletStore creation and updates pre-opened secret stores", async () => {
+    const dir = await home();
+    Object.defineProperty(process, "platform", { value: "android" });
+    vi.stubEnv("VAPI_VAULT_PASSWORD", undefined);
+    const env = { VAPI_VAULT_PASSWORD: "correct horse battery" };
+    const secrets = secretStore({ home: dir, env });
+    const store = await WalletStore.open(dir, { env });
+    await expect(stat(secretBackendPath(dir))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(secretsFilePath(dir))).rejects.toMatchObject({ code: "ENOENT" });
+
+    await store.create("main", "");
+    expect(readSecretBackend(dir)).toBe("file");
+    expect(await secrets.get("vault-key")).toBeDefined();
+    expect(secrets.available).toBe(true);
+    expect((await WalletStore.open(dir, { env })).names()).toEqual(["main"]);
+  });
+
+  it("uses a working Linux keyring for device-key creation even when a file password is set", async () => {
+    const dir = await home();
+    const env = { VAPI_VAULT_PASSWORD: "correct horse battery" };
+    const entries = new Map<string, string>();
+    const secrets = secretStore({
+      home: dir,
+      platform: "linux",
+      env,
+      installed: () => true,
+      run: async (_file, [verb, ...args], input) => {
+        const account = args.at(-1)!;
+        if (verb === "store") entries.set(account, input!.trimEnd());
+        if (verb === "clear") entries.delete(account);
+        const stdout = entries.get(account) ?? "";
+        return { code: 0, stdout, stderr: "" };
+      },
+    });
+
+    const key = await loadOrCreateDeviceKey({ secrets });
+    expect(await readFile(secretBackendPath(dir), "utf8")).toContain('"os"');
+    expect(entries).toEqual(new Map([["vault-key", Buffer.from(key).toString("base64")]]));
+    await expect(stat(secretsFilePath(dir))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("keeps an existing OS pin during a device-key request on Android", async () => {
+    const dir = await home();
+    const pin = JSON.stringify({ v: 1, backend: "os" });
+    await writeFile(secretBackendPath(dir), pin);
+    const env = { VAPI_VAULT_PASSWORD: "correct horse battery" };
+    const secrets = secretStore({ home: dir, platform: "android", env });
+
+    await expect(loadOrCreateDeviceKey({ secrets })).rejects.toThrow("No OS secret store");
+    expect(await readFile(secretBackendPath(dir), "utf8")).toBe(pin);
+    await expect(stat(secretsFilePath(dir))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it.each([true, false])(
     "preserves a concurrent setup's file backend after a delayed probe that succeeds %s",
     async (works) => {
@@ -161,9 +217,10 @@ describe("secret backend", () => {
     };
     expect(await chooseSecretBackend({ home: dir, os, env: {} })).toBe("os");
     expect(readSecretBackend(dir)).toBe("os");
-    expect(os.set).toHaveBeenCalledExactlyOnceWith("setup-probe", "ok");
-    expect(os.get).toHaveBeenCalledExactlyOnceWith("setup-probe");
-    expect(os.remove).toHaveBeenCalledExactlyOnceWith("setup-probe");
+    expect(os.set).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^setup-probe-/u), "ok");
+    const account = os.set.mock.calls[0]![0];
+    expect(os.get).toHaveBeenCalledExactlyOnceWith(account);
+    expect(os.remove).toHaveBeenCalledExactlyOnceWith(account);
     expect(JSON.parse(await readFile(secretBackendPath(dir), "utf8"))).toEqual({
       v: 1,
       backend: "os",
@@ -197,7 +254,7 @@ describe("secret backend", () => {
   it("leaves no throwaway entry in a working OS store", async () => {
     const os = { ...memorySecretStore(), platform: "linux" as const };
     await chooseSecretBackend({ home: await home(), os, env: {} });
-    expect(await os.has("setup-probe")).toBe(false);
+    expect(await os.list?.()).toEqual([]);
   });
 
   it.each(["darwin", "win32"] as const)(
@@ -352,7 +409,7 @@ describe("secret backend", () => {
     };
     const env = { VAPI_VAULT_PASSWORD: "correct horse battery" };
     expect(await chooseSecretBackend({ home: dir, os, env })).toBe("file");
-    expect(await os.has("setup-probe")).toBe(false);
+    expect(await os.list?.()).toEqual([]);
   });
 
   it("does not include raw probe errors in the setup failure", async () => {
@@ -381,8 +438,8 @@ describe("secret backend", () => {
     const env = { VAPI_VAULT_PASSWORD: "correct horse battery" };
 
     expect(await chooseSecretBackend({ home: await home(), os, env })).toBe("file");
-    expect(os.remove).toHaveBeenCalledExactlyOnceWith("setup-probe");
-    expect(await os.has("setup-probe")).toBe(false);
+    expect(os.remove).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^setup-probe-/u));
+    expect(await os.list?.()).toEqual([]);
   });
 });
 

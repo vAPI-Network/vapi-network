@@ -108,9 +108,26 @@ export * from "./policy.js";
 export * from "./receipts.js";
 export * from "./run-budget.js";
 export * from "./searches.js";
-export * from "./secret-store.js";
+export {
+  memorySecretStore,
+  osSecretStore,
+  SECRET_STORE_SERVICE,
+  secretStore,
+  UNSUPPORTED_SECRET_STORE_MESSAGE,
+  windowsSecretFileName,
+  type SecretStore,
+  type SecretStoreOptions,
+  type SecretStoreOutcome,
+  type SecretStoreRunner,
+} from "./secret-store.js";
 export * from "./file-secret-store.js";
-export * from "./secret-backend.js";
+export {
+  chooseSecretBackend,
+  readSecretBackend,
+  secretBackendPath,
+  secretsFilePath,
+  type SecretBackend,
+} from "./secret-backend.js";
 export * from "./siblings.js";
 export * from "./link-state.js";
 export * from "./stats.js";

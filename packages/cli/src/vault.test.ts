@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  fileSecretStore,
   readVaultFileUnlocked,
+  VAULT_KEY_ACCOUNT,
   VAULT_LOCKED_MESSAGE,
   WalletStore,
   type SecretStore,
@@ -26,14 +28,84 @@ const RECOVERY_PHRASE =
 const VECTOR_ADDRESS = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94";
 
 const originalHome = process.env.VAPI_HOME;
+const originalPlatform = process.platform;
 const homes: string[] = [];
 const secretStores = new Map<string, SecretStore>();
 
 afterEach(async () => {
+  Object.defineProperty(process, "platform", { value: originalPlatform });
+  vi.unstubAllEnvs();
   restoreEnvironment("VAPI_HOME", originalHome);
   secretStores.clear();
   await Promise.all(homes.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
+
+describe.each(["android", "linux"] as const)(
+  "fresh vAPI home on %s without a keyring",
+  (platform) => {
+    const commands = [
+      { name: "init", args: ["init", "--no-link", "--json"] },
+      { name: "restore", args: ["restore", "--accounts", "1", "--json"] },
+    ];
+
+    it.each(commands)(
+      "$name writes the device key to the encrypted secrets file",
+      async ({ args }) => {
+        const home = await temporaryHome("vapi-no-keyring-");
+        Object.defineProperty(process, "platform", { value: platform });
+        vi.stubEnv("PATH", home);
+        vi.stubEnv("VAPI_VAULT_PASSWORD", TEST_PASSWORD);
+        const captured = captureIo();
+
+        expect(
+          await runCliWithDependencies(args, captured.io, {
+            ...baseDependencies(),
+            env: process.env,
+            readStdin: async () => RECOVERY_PHRASE,
+          }),
+          captured.stdout.join("\n"),
+        ).toBe(0);
+
+        expect(JSON.parse(await readFile(join(home, "secret-store.json"), "utf8"))).toEqual({
+          v: 1,
+          backend: "file",
+        });
+        const path = join(home, "secrets.json");
+        const key = await fileSecretStore({ path }).get(VAULT_KEY_ACCOUNT);
+        expect(key).toBeDefined();
+        expect(await readFile(path, "utf8")).not.toContain(key!);
+        expect((await WalletStore.open(home)).names()).toHaveLength(1);
+      },
+    );
+
+    it.each(commands)(
+      "$name names VAPI_VAULT_PASSWORD and vapi setup when the password is missing",
+      async ({ args }) => {
+        const home = await temporaryHome("vapi-no-keyring-");
+        Object.defineProperty(process, "platform", { value: platform });
+        vi.stubEnv("PATH", home);
+        vi.stubEnv("VAPI_VAULT_PASSWORD", undefined);
+        const captured = captureIo();
+
+        expect(
+          await runCliWithDependencies(args, captured.io, {
+            ...baseDependencies(),
+            env: process.env,
+            readStdin: async () => RECOVERY_PHRASE,
+          }),
+        ).toBe(1);
+
+        const error = captured.stdout.join("\n");
+        expect(error).toContain("VAPI_VAULT_PASSWORD");
+        expect(error).toContain("vapi setup");
+        expect(error).not.toContain("VAPI_KEYSTORE_PASSWORD");
+        for (const name of ["secret-store.json", "secrets.json", "vault.json"]) {
+          await expect(readFile(join(home, name))).rejects.toMatchObject({ code: "ENOENT" });
+        }
+      },
+    );
+  },
+);
 
 describe("vapi vault", () => {
   it("protects after two prompts and the status screen reports the locked vault", async () => {

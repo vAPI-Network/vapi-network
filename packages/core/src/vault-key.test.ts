@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { decryptWithKey, deriveScryptKey, KeystoreError } from "./keystore.js";
-import { secretStore, type SecretStore } from "./secret-store.js";
+import { osSecretStore, type SecretStore } from "./secret-store.js";
 import {
   loadOrCreateDeviceKey,
   lockVault,
@@ -155,7 +155,7 @@ describe.each([
     async (output) => {
       const key = DEVICE_KEY.toString("base64");
       const rawDetail = `untrusted subprocess detail ${key}`;
-      const secrets = secretStore({
+      const secrets = osSecretStore({
         platform,
         installed: () => true,
         run: async () => ({

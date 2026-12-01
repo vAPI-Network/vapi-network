@@ -296,8 +296,8 @@ export class WalletStore {
     registry: WalletRegistry,
   ) {
     this.registry = registry;
-    this.secrets = options.secrets ?? secretStore({ home });
     this.environment = options.env ?? process.env;
+    this.secrets = options.secrets ?? secretStore({ home, env: this.environment });
     this.passphraseResolver =
       options.resolvePassphrase ?? defaultPassphraseResolver(this.environment, this.secrets);
     this.audit =

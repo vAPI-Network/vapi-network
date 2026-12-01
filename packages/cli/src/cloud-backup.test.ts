@@ -5,10 +5,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  fileSecretStore,
   loadOrCreateDeviceKey,
   protectVault,
   readVaultFileUnlocked,
   unlockProtectedVault,
+  VAULT_KEY_ACCOUNT,
   WalletStore,
   writeDefaultConfig,
   type SecretStore,
@@ -54,6 +56,7 @@ const REQUEST_BODIES: string[] = [];
 const OUTPUTS: string[] = [];
 const HOMES: string[] = [];
 const originalHome = process.env.VAPI_HOME;
+const originalPlatform = process.platform;
 
 afterEach(async () => {
   try {
@@ -69,6 +72,8 @@ afterEach(async () => {
       expectSecretFree(audit);
     }
   } finally {
+    Object.defineProperty(process, "platform", { value: originalPlatform });
+    vi.unstubAllEnvs();
     restoreEnvironment("VAPI_HOME", originalHome);
     REQUEST_BODIES.splice(0);
     OUTPUTS.splice(0);
@@ -310,6 +315,57 @@ describe("vapi backup --cloud", () => {
 });
 
 describe("vapi restore --from-owner", () => {
+  it.each([
+    ["android", true],
+    ["linux", true],
+    ["android", false],
+    ["linux", false],
+  ] as const)(
+    "handles a fresh %s home without a keyring when a password is set: %s",
+    async (platform, withPassword) => {
+      const source = await walletFixture();
+      const vault = await exportedPlaintext(source);
+      const target = await emptyFixture();
+      Object.defineProperty(process, "platform", { value: platform });
+      vi.stubEnv("PATH", target.home);
+      vi.stubEnv("VAPI_VAULT_PASSWORD", withPassword ? VAULT_PASSWORD : undefined);
+      const server = relayServer(() => restorePayload(vault));
+      const captured = captureIo();
+      const cliDependencies = dependencies(target, server.fetchImpl);
+      delete cliDependencies.secretStore;
+      cliDependencies.env = { ...process.env, VAPI_DEVICE: DEVICE };
+
+      const code = await runCli(
+        ["restore", "--from-owner", "--owner", OWNER, "--json"],
+        captured.io,
+        cliDependencies,
+      );
+      const output = captured.stdout.join("\n");
+      if (!withPassword) {
+        expect(code).toBe(1);
+        expect(output).toContain("VAPI_VAULT_PASSWORD");
+        expect(output).toContain("vapi setup");
+        expect(output).not.toContain("VAPI_KEYSTORE_PASSWORD");
+        for (const name of ["secret-store.json", "secrets.json", "vault.json"]) {
+          expect(await fileExists(join(target.home, name))).toBe(false);
+        }
+        return;
+      }
+
+      expect(code, output).toBe(0);
+      expect(JSON.parse(captured.stdout.at(-1)!)).toMatchObject({ vault: "restored" });
+      expect(JSON.parse(await readFile(join(target.home, "secret-store.json"), "utf8"))).toEqual({
+        v: 1,
+        backend: "file",
+      });
+      const secrets = fileSecretStore({ path: join(target.home, "secrets.json") });
+      expect(await secrets.get(VAULT_KEY_ACCOUNT)).toBeDefined();
+      const backup = await readBackupKey({ secrets, device: DEVICE });
+      expect(backup).toMatchObject({ owner: OWNER, key: BACKUP_KEY });
+      backup?.key.fill(0);
+    },
+  );
+
   it("restores protected derived and imported accounts, metadata, caps, and the default", async () => {
     const source = await walletFixture();
     await protectVault({

@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import { deriveEvmPrivateKey, phraseToSeed, validateRecoveryPhrase } from "./hd.js";
 import { decryptWithKey, deriveScryptKey, encryptWithKey, KeystoreError } from "./keystore.js";
-import type { SecretStore } from "./secret-store.js";
+import { withVaultSecretStore, type SecretStore } from "./secret-store.js";
 import {
   createVault,
   openVault,
@@ -40,12 +40,14 @@ export async function loadOrCreateDeviceKey(args: {
 }): Promise<Uint8Array> {
   return await serializeDeviceKeyOperation(async () => {
     try {
-      const stored = await args.secrets.get(VAULT_KEY_ACCOUNT);
-      if (stored !== undefined) return decodeDeviceKey(stored);
+      return await withVaultSecretStore(args.secrets, async () => {
+        const stored = await args.secrets.get(VAULT_KEY_ACCOUNT);
+        if (stored !== undefined) return decodeDeviceKey(stored);
 
-      const key = randomKeyBytes(args.randomBytes);
-      await args.secrets.set(VAULT_KEY_ACCOUNT, key.toString("base64"));
-      return key;
+        const key = randomKeyBytes(args.randomBytes);
+        await args.secrets.set(VAULT_KEY_ACCOUNT, key.toString("base64"));
+        return key;
+      });
     } catch (error) {
       throw asVaultError(error, deviceKeyFailureMessage(error, args.secrets.platform));
     }
@@ -375,5 +377,7 @@ const HEADLESS_LINUX_HINT =
 function deviceKeyFailureMessage(error: unknown, platform: NodeJS.Platform): string {
   if (!(error instanceof KeystoreError)) return "Unable to load or create the device vault key.";
   const detail = `Unable to load or create the device vault key: ${error.message.replace(/\.$/u, "")}.`;
-  return platform === "linux" ? `${detail} ${HEADLESS_LINUX_HINT}` : detail;
+  return platform === "linux" && !error.message.includes("VAPI_VAULT_PASSWORD")
+    ? `${detail} ${HEADLESS_LINUX_HINT}`
+    : detail;
 }

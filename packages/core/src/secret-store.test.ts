@@ -537,7 +537,8 @@ describe("every other platform", () => {
 
     expect(store.available).toBe(false);
     expect(store.platform).toBe("freebsd");
-    const message = "No OS secret store on this platform yet; use VAPI_KEYSTORE_PASSWORD.";
+    const message =
+      "No OS secret store on this platform. Set VAPI_VAULT_PASSWORD and run vapi setup.";
     await expect(store.get("main")).rejects.toThrow(message);
     await expect(store.has("main")).rejects.toThrow(message);
     await expect(store.set("main", "test-only-passphrase")).rejects.toThrow(message);

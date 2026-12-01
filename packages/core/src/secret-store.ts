@@ -5,7 +5,13 @@ import { delimiter, isAbsolute, join, win32 } from "node:path";
 import { getVapiPaths } from "./config.js";
 import { fileSecretStore } from "./file-secret-store.js";
 import { KeystoreError } from "./keystore.js";
-import { readSecretBackend, secretsFilePath } from "./secret-backend.js";
+import {
+  chooseSecretBackend,
+  readSecretBackendPin,
+  secretBackendPath,
+  secretsFilePath,
+} from "./secret-backend.js";
+import { withVaultLock } from "./vault.js";
 
 /**
  * The OS secret store, so an agent never needs a passphrase in plain text.
@@ -37,7 +43,8 @@ const SECURITY_ITEM_NOT_FOUND = 44;
 const WINDOWS_SECRET_SUCCESS = 0;
 const WINDOWS_SECRET_NOT_FOUND = 2;
 
-const UNSUPPORTED_PLATFORM = "No OS secret store on this platform yet; use VAPI_KEYSTORE_PASSWORD.";
+export const UNSUPPORTED_SECRET_STORE_MESSAGE =
+  "No OS secret store on this platform. Set VAPI_VAULT_PASSWORD and run vapi setup.";
 
 const SECRET_TOOL_MISSING = [
   "secret-tool is not installed, so the passphrase cannot be kept in the OS secret store.",
@@ -103,13 +110,62 @@ export type SecretStoreOptions = {
   installed?: ((file: string) => boolean) | undefined;
 };
 
-/** The secret store pinned for this vault, or the OS store when no pin exists. */
+// Core can appear in more than one self-contained package bundle.
+const runVaultSecretOperation = Symbol.for("@vapi-network/core/vault-secret-operation");
+type HomeSecretStore = SecretStore & {
+  [runVaultSecretOperation]<T>(operation: () => Promise<T>): Promise<T>;
+};
+
+/**
+ * The secret store pinned for this home. Before a pin exists, use the OS store
+ * and watch for the pin so references opened before vault creation stay usable.
+ */
 export function secretStore(options: SecretStoreOptions = {}): SecretStore {
   const home = options.home ?? getVapiPaths().directory;
-  if (readSecretBackend(home) === "file") {
-    return fileSecretStore({ path: secretsFilePath(home), env: options.env ?? process.env });
-  }
-  return osSecretStore(options);
+  const env = options.env ?? process.env;
+  const backend = readSecretBackendPin(home);
+  let osStore: SecretStore | undefined;
+  const os = () => (osStore ??= osSecretStore(options));
+  const file = () => fileSecretStore({ path: secretsFilePath(home), env });
+  let pinned = backend === "file" ? file() : backend === "os" ? os() : undefined;
+  const resolve = (): SecretStore => {
+    if (pinned !== undefined) return pinned;
+    const current = readSecretBackendPin(home);
+    if (current !== undefined) pinned = current === "file" ? file() : os();
+    return pinned ?? os();
+  };
+  const store: SecretStore = pinned ?? {
+    get available() {
+      return resolve().available;
+    },
+    platform: options.platform ?? process.platform,
+    get description() {
+      return resolve().description;
+    },
+    get: async (name) => await resolve().get(name),
+    has: async (name) => await resolve().has(name),
+    set: async (name, value) => await resolve().set(name, value),
+    remove: async (name) => await resolve().remove(name),
+  };
+  Object.defineProperty(store, runVaultSecretOperation, {
+    value: async <T>(operation: () => Promise<T>): Promise<T> => {
+      if (existsSync(join(home, "vault.json"))) return await operation();
+      if (readSecretBackendPin(home) === undefined) {
+        await chooseSecretBackend({ home, os: os(), env });
+      }
+      return await withVaultLock(secretBackendPath(home), operation);
+    },
+  });
+  return store;
+}
+
+/** Chooses the backend and serializes the first device-key write for a home. */
+export async function withVaultSecretStore<T>(
+  store: SecretStore,
+  operation: () => Promise<T>,
+): Promise<T> {
+  return await ((store as Partial<HomeSecretStore>)[runVaultSecretOperation]?.(operation) ??
+    operation());
 }
 
 /** The OS store of this machine, ignoring any pin; setup probes this one. */
@@ -330,7 +386,7 @@ function windowsDataProtectionStore(
   env: NodeJS.ProcessEnv,
   installed: (file: string) => boolean,
 ): SecretStore {
-  const powershell = `${env.SystemRoot ?? "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+  const powershell = `${env.SystemRoot ?? process.env.SystemRoot ?? "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
 
   const fileDetails = (name: string): { file: string; account: string } => {
     const file = windowsSecretFileName(accountFor(name));
@@ -500,10 +556,10 @@ function libsecretStore(
   };
 }
 
-/** Platforms without a supported native store use the environment variable. */
+/** Platforms without a supported native store can use the encrypted file backend. */
 function unsupportedStore(platform: NodeJS.Platform): SecretStore {
   const refuse = (): never => {
-    throw new KeystoreError(UNSUPPORTED_PLATFORM);
+    throw new KeystoreError(UNSUPPORTED_SECRET_STORE_MESSAGE);
   };
   return {
     available: false,
@@ -541,7 +597,9 @@ function requirePowerShell(result: SecretStoreOutcome): void {
 
 function binaryInstalled(file: string, env: NodeJS.ProcessEnv): boolean {
   if (isAbsolute(file) || win32.isAbsolute(file)) return existsSync(file);
-  return (env.PATH ?? "").split(delimiter).some((directory) => existsSync(join(directory, file)));
+  return (env.PATH ?? process.env.PATH ?? "")
+    .split(delimiter)
+    .some((directory) => existsSync(join(directory, file)));
 }
 
 // Subprocess output can contain secrets. Emit only these fixed reasons, never

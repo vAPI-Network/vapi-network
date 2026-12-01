@@ -44,7 +44,7 @@ export async function openWalletStore(
   home = getVapiPaths().directory,
 ): Promise<WalletStore> {
   return await WalletStore.open(home, {
-    secrets: getSecretStore(dependencies),
+    secrets: getSecretStore(dependencies, home),
     env: getEnvironment(dependencies),
     ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
   });
@@ -77,9 +77,9 @@ export async function targetWallet(
   return await selectWallet(await openWalletStore(dependencies, home), parsed, dependencies);
 }
 
-/** The OS secret store this run uses: the machine's, or the one a test injects. */
-export function getSecretStore(dependencies: CliDependencies): SecretStore {
-  return dependencies.secretStore ?? secretStore();
+/** The home-backed secret store this run uses, or the one a caller injects. */
+export function getSecretStore(dependencies: CliDependencies, home?: string): SecretStore {
+  return dependencies.secretStore ?? secretStore({ home, env: getEnvironment(dependencies) });
 }
 
 /**
