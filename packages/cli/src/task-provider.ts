@@ -1,14 +1,15 @@
 import { readFile } from "node:fs/promises";
 
-import { getCanonicalX402Usdc } from "@vapi-network/core";
 import {
   formatBaseUnitsUsd,
+  isTaskUsdcAsset,
   parseOfferPackage,
   providerOfferTask,
   providerProfileTask,
   readProviderPhoto,
   type OfferView,
   type ProviderProfileOutcome,
+  type TasksClient,
 } from "@vapi-network/core/tasks";
 import { formatUnits } from "viem";
 
@@ -54,27 +55,39 @@ function days(seconds: number): string {
   return `${Math.round(seconds / 60)}m`;
 }
 
-function offerPrice(offer: OfferView, baseUnits: string): string {
-  const asset = offer.asset.toLowerCase();
-  const usdc = getCanonicalX402Usdc(offer.network)?.usdc.toLowerCase();
-  if (asset === "usdc" || (usdc && (asset === usdc || asset === `${offer.network}/erc20:${usdc}`)))
-    return `$${formatBaseUnitsUsd(baseUnits)} USDC`;
-  if (asset === "eth") return `${formatUnits(BigInt(baseUnits), 18)} ETH`;
-  return `${baseUnits} base units (${offer.asset})`;
+function offerPrice(asset: string, baseUnits: string, isUsdc: boolean): string {
+  if (isUsdc) return `$${formatBaseUnitsUsd(baseUnits)} USDC`;
+  if (asset.toLowerCase() === "eth") return `${formatUnits(BigInt(baseUnits), 18)} ETH`;
+  return `${baseUnits} base units (${asset})`;
 }
 
-function offerLines(offers: readonly OfferView[]): string[] {
+async function offerLines(offers: readonly OfferView[], client: TasksClient): Promise<string[]> {
   if (!offers.length) return ["No services yet. Publish one with vapi task offer --title …."];
-  return offers.flatMap((offer) => [
-    `${offer.id} · ${offer.title} · ${offer.active ? "live" : "paused"}`,
-    ...offer.packages.map(
-      (item) =>
-        `  ${item.tier} · ${offerPrice(offer, item.priceBaseUnits)} · ${days(item.deliveryTimeSeconds)} · ${item.summary}`,
-    ),
-  ]);
+  let deployment: ReturnType<TasksClient["deployment"]> | undefined;
+  const lines = await Promise.all(
+    offers.map(async (offer) => {
+      const isUsdc = await isTaskUsdcAsset(
+        offer.network,
+        offer.asset,
+        () => (deployment ??= client.deployment()),
+      );
+      return [
+        `${offer.id} · ${offer.title} · ${offer.active ? "live" : "paused"}`,
+        ...offer.packages.map(
+          (item) =>
+            `  ${item.tier} · ${offerPrice(offer.asset, item.priceBaseUnits, isUsdc)} · ${days(item.deliveryTimeSeconds)} · ${item.summary}`,
+        ),
+      ];
+    }),
+  );
+  return lines.flat();
 }
 
-function profileLines(outcome: ProviderProfileOutcome, baseUrl: string): string[] {
+async function profileLines(
+  outcome: ProviderProfileOutcome,
+  baseUrl: string,
+  client: TasksClient,
+): Promise<string[]> {
   const { profile, verification } = outcome;
   if (!profile)
     return [
@@ -96,7 +109,9 @@ function profileLines(outcome: ProviderProfileOutcome, baseUrl: string): string[
       ? []
       : verification.checks.map((check) => `  ${check.title}: ${check.detail}`)),
     `Public profile: ${new URL(`/tasks/vendors/${profile.id}`, baseUrl).href}`,
-    ...(outcome.action === "read" ? ["Services:", ...offerLines(outcome.offers)] : []),
+    ...(outcome.action === "read"
+      ? ["Services:", ...(await offerLines(outcome.offers, client))]
+      : []),
   ];
 }
 
@@ -125,7 +140,8 @@ export async function taskProviderCommand(
       ...(parsed.has("--remove-photo") ? { removePhoto: true } : {}),
     };
     const outcome = await providerProfileTask(context, changes);
-    taskOutput(io, json, context, verb, outcome, profileLines(outcome, context.baseUrl));
+    const lines = json ? [] : await profileLines(outcome, context.baseUrl, context.client);
+    taskOutput(io, json, context, verb, outcome, lines);
     return;
   }
 
@@ -150,8 +166,12 @@ export async function taskProviderCommand(
   const context = await taskContext(parsed, io, dependencies);
   signedIn(context);
   const outcome = await providerOfferTask(context, changes);
+  if (json) {
+    taskOutput(io, json, context, verb, outcome, []);
+    return;
+  }
   if (outcome.action === "list") {
-    taskOutput(io, json, context, verb, outcome, offerLines(outcome.offers));
+    taskOutput(io, json, context, verb, outcome, await offerLines(outcome.offers, context.client));
     return;
   }
   const { offer } = outcome;
@@ -159,7 +179,7 @@ export async function taskProviderCommand(
     outcome.action === "created"
       ? `Service published: ${offer.id}. Hiring it moves money only when the buyer funds escrow.`
       : `Service updated: ${offer.id}.`,
-    ...offerLines([offer]),
+    ...(await offerLines([offer], context.client)),
     `Service page: ${new URL(`/tasks/services/${offer.id}`, context.baseUrl).href}`,
   ]);
   return;

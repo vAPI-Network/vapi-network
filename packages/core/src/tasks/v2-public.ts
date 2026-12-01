@@ -9,6 +9,7 @@ import { z } from "zod";
 import { normalizeTaskV2Outcomes } from "./v2-events.js";
 import { TasksClientError } from "./client.js";
 import { TaskInputError, TaskOperationError } from "./operation-support.js";
+import { safeTaskRetryAfter } from "./retry-after.js";
 import { disputeResolverV3Abi } from "./v2-abi.js";
 import { nextActionSchema, type TaskLifecycle, type TaskNextAction } from "./v2.js";
 import type { TaskV2Action, TaskV2Consent, TaskV2Operation } from "./v2-write.js";
@@ -333,7 +334,7 @@ const safeServerCode = (code: string | undefined) =>
  * quoting the response, may echo a prepared vote: a message with a 32-byte hex run or a ballot
  * word (outcome, toWorker, ballot, salt, vote) is replaced by a fixed message with only the
  * HTTP status, and a server code that is not short snake case is dropped (the caller then uses
- * the fixed `http_<status>` code), before the usual error mapping runs on status and code.
+ * the fixed `http_<status>` code). Retry metadata must be a valid HTTP delay.
  */
 export async function taskReadWithoutBallots<T>(verb: string, call: () => Promise<T>): Promise<T> {
   try {
@@ -345,13 +346,15 @@ export async function taskReadWithoutBallots<T>(verb: string, call: () => Promis
       }; its message was withheld because it may echo a vote. Retry the same command.`;
     if (error instanceof TasksClientError) {
       const serverCode = safeServerCode(error.serverCode);
-      if (ECHOED_VOTE.test(error.message) || serverCode !== error.serverCode)
+      const hideMessage = ECHOED_VOTE.test(error.message) || serverCode !== error.serverCode;
+      const retryAfter = safeTaskRetryAfter(error.retryAfter);
+      if (hideMessage || retryAfter !== error.retryAfter)
         throw new TasksClientError(
           error.code,
-          withheld(error.status),
+          hideMessage ? withheld(error.status) : error.message,
           error.status,
           serverCode,
-          error.retryAfter,
+          retryAfter,
         );
       throw error;
     }
@@ -361,12 +364,18 @@ export async function taskReadWithoutBallots<T>(verb: string, call: () => Promis
     }
     if (error instanceof TaskOperationError) {
       const code = safeServerCode(error.code) ?? "hosted_error";
+      const details = error.details && redactTaskV2Ballots(error.details);
+      if (details && Object.hasOwn(details, "retryAfter")) {
+        const retryAfter = safeTaskRetryAfter(details.retryAfter);
+        if (retryAfter === undefined) delete details.retryAfter;
+        else details.retryAfter = retryAfter;
+      }
       if (ECHOED_VOTE.test(error.message) || error.details || code !== error.code)
         throw new TaskOperationError(
           code,
           ECHOED_VOTE.test(error.message) ? withheld() : error.message,
           error.manifestHash,
-          error.details && redactTaskV2Ballots(error.details),
+          details,
         );
       throw error;
     }

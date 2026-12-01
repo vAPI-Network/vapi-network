@@ -2,6 +2,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import { missingTasksChain } from "./chain-port.js";
 import { createTasksClient, TasksClientError, type TasksClient } from "./client.js";
+import { TaskOperationError } from "./operation-support.js";
 import { showTask, taskStatus } from "./operations.js";
 import { freezeScopeTerms } from "./scope-terms.js";
 import { tasksResponseSchemas } from "./types.js";
@@ -1504,6 +1505,26 @@ describe("recorded Tasks v2 boundaries (hosted T7)", () => {
       message: expect.stringContaining("deepLink"),
     });
   });
+  it.each([
+    ["answer", `/orders/${OTHER_ID}`],
+    ["answer", `/tasks/${OTHER_ID}#questions`],
+    ["answer", `/orders/${ID}`],
+    ["deliver", `/orders/${OTHER_ID}`],
+    ["deliver", `/tasks/${ID}#questions`],
+  ])("rejects a pending %s link to %s", async (action, deepLink) => {
+    const recorder = recordedFetch(
+      json({
+        pendingActions: [
+          { orderId: ID, title: "Audit", role: "poster", clientVerb: action, action, deepLink },
+        ],
+      }),
+    );
+    const client = createTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch });
+    await expect(client.pending()).rejects.toMatchObject({
+      code: "invalid_response",
+      message: expect.stringContaining("deepLink"),
+    });
+  });
   it("recognizes the standard fund challenge and falls back for an unavailable route", async () => {
     const recorder = recordedFetch(
       json({ accepts: [] }, { status: 402 }),
@@ -1625,6 +1646,60 @@ describe("plain show and status keep unrevealed ballots out (hosted echoes)", ()
             : { code: "network", message: expect.stringContaining("withheld") },
         );
       }
+  });
+
+  it.each([
+    [SALT.slice(2), undefined],
+    ["9".repeat(64), undefined],
+    ["Thu, 08 Oct 2026 12:01:00 GMT vote", undefined],
+    ["60", "60"],
+    ["0".repeat(64), "0"],
+    ["Thu, 08 Oct 2026 12:01:00 GMT", "Thu, 08 Oct 2026 12:01:00 GMT"],
+    ["Sunday, 06-Nov-94 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT"],
+    ["Sun Nov  6 08:49:37 1994", "Sun Nov  6 08:49:37 1994"],
+  ])(
+    "only includes a valid Retry-After in show and status errors for %j",
+    async (retryAfter, expected) => {
+      for (const read of [showTask, taskStatus]) {
+        for (const signedIn of [true, false]) {
+          const { fetch } = recordedFetch(
+            json(
+              { error: { code: "busy", message: `Pending vote ${SALT}` } },
+              {
+                status: 429,
+                headers: { "Retry-After": retryAfter },
+              },
+            ),
+          );
+          await expect(read(context(fetch), { id: ID, signedIn })).rejects.toMatchObject({
+            code: "busy",
+            message: expect.stringContaining("withheld"),
+            details: expected === undefined ? undefined : { retryAfter: expected },
+          });
+        }
+      }
+    },
+  );
+
+  it("checks Retry-After in errors already mapped by an injected read adapter", async () => {
+    const ctx = context(recordedFetch().fetch);
+    const client = {
+      ...ctx.client,
+      show: vi.fn().mockRejectedValue(
+        new TaskOperationError("busy", "Server busy", undefined, {
+          retryAfter: SALT.slice(2),
+          attempts: 2,
+        }),
+      ),
+    };
+    await expect(showTask({ ...ctx, client }, { id: ID, signedIn: true })).rejects.toMatchObject({
+      code: "busy",
+      message: "Server busy",
+      details: { attempts: 2 },
+    });
+    await expect(
+      showTask({ ...ctx, client }, { id: ID, signedIn: true }),
+    ).rejects.not.toHaveProperty("details.retryAfter");
   });
 
   it("redacts stringified and unlabelled ballot echoes but keeps tx hashes and v2State votes", async () => {

@@ -423,6 +423,17 @@ describe("providerOfferTask", () => {
     capabilities: { erc3009Funding: false, vapiVerify: false },
     eip3009Domain: null,
   };
+  const configuredDeployment = {
+    ...unavailableDeployment,
+    configured: true,
+    explorerUrl: "https://basescan.org",
+    escrowContract: ADDRESS,
+    feeRouter: ADDRESS,
+    usdc: ADDRESS,
+    maxEscrowAmountBaseUnits: "5000000000",
+    defaults: { workDurationSeconds: 172800 },
+    verifyReviewPriceBaseUnits: null,
+  };
 
   it("refuses publishing to an unconfigured network before sending a create request", async () => {
     const { context: ctx, requests } = context(
@@ -441,17 +452,7 @@ describe("providerOfferTask", () => {
 
   it("publishes on the network vAPI reports, with the website's asset and default category", async () => {
     const { context: ctx, requests } = context(
-      json({
-        ...unavailableDeployment,
-        configured: true,
-        explorerUrl: "https://basescan.org",
-        escrowContract: ADDRESS,
-        feeRouter: ADDRESS,
-        usdc: ADDRESS,
-        maxEscrowAmountBaseUnits: "5000000000",
-        defaults: { workDurationSeconds: 172800 },
-        verifyReviewPriceBaseUnits: null,
-      }),
+      json(configuredDeployment),
       json({ listing: offer }),
     );
     const outcome = await providerOfferTask(ctx, {
@@ -478,12 +479,75 @@ describe("providerOfferTask", () => {
   });
 
   it("changes only the given fields of a service", async () => {
-    const { context: ctx, requests } = context(json({ listing: offer }));
+    const { context: ctx, requests } = context(json({ listing: { ...offer, asset: "ETH" } }));
     await providerOfferTask(ctx, { id: OFFER_ID, category: "software-api", paused: false });
     expect(await summary(requests[0]!)).toMatchObject({
       method: "PATCH",
       url: `${BASE}/v1/listings/${OFFER_ID}`,
       body: { category: "software_api", paused: false },
+    });
+  });
+
+  const testnet = "eip155:84532";
+  const testnetDeployment = { ...configuredDeployment, chainId: 84532, network: testnet };
+  const canonicalUsdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+  const usdPackage = parseOfferPackage("starter:1:3d:One landing page with copy");
+
+  it.each([
+    ["ETH", offer.network],
+    ["another-token", offer.network],
+    [canonicalUsdc, testnet],
+    [`${offer.network}/erc20:${ADDRESS}`, testnet],
+    [ADDRESS, "eip155:1"],
+  ])("rejects USD package edits on %s on %s before PATCH", async (asset, network) => {
+    const listing = { ...offer, asset, network };
+    const { context: ctx, requests } = context(
+      json({
+        listing,
+        vendorProfile: profile("pending", { listings: [{ ...offer, id: FILE_ID }, listing] }),
+      }),
+      json({ ...testnetDeployment, listing }),
+    );
+    await expect(providerOfferTask(ctx, { id: OFFER_ID, packages: [usdPackage] })).rejects.toThrow(
+      /package prices in USD.*known USDC/iu,
+    );
+    expect(requests.map((request) => request.method)).not.toContain("PATCH");
+  });
+
+  it("refuses a package edit when the requested service is absent from the acting profile", async () => {
+    const { context: ctx, requests } = context(json({ listing: offer, vendorProfile: profile() }));
+    await expect(
+      providerOfferTask(ctx, { id: OFFER_ID, packages: [usdPackage] }),
+    ).rejects.toMatchObject({
+      code: "listing_not_found",
+    });
+    expect(requests.map((request) => request.method)).toEqual(["GET"]);
+  });
+
+  it.each([
+    ["USDC", offer.network, false],
+    [canonicalUsdc, offer.network, false],
+    [`${offer.network}/erc20:${canonicalUsdc}`, offer.network, false],
+    [ADDRESS, testnet, true],
+    [`${testnet}/erc20:${ADDRESS}`, testnet, true],
+  ])("patches USD package amounts for %s on %s", async (asset, network, needsDeployment) => {
+    const listing = { ...offer, asset, network };
+    const { context: ctx, requests } = context(
+      json({ vendorProfile: profile("pending", { listings: [listing] }) }),
+      ...(needsDeployment ? [json(testnetDeployment)] : []),
+      json({ listing }),
+    );
+    await expect(
+      providerOfferTask(ctx, { id: OFFER_ID, packages: [usdPackage] }),
+    ).resolves.toMatchObject({
+      action: "updated",
+    });
+    expect(requests.map((request) => request.method)).toEqual(
+      needsDeployment ? ["GET", "GET", "PATCH"] : ["GET", "PATCH"],
+    );
+    expect(await summary(requests.at(-1)!)).toMatchObject({
+      url: `${BASE}/v1/listings/${OFFER_ID}`,
+      body: { packages: [{ priceBaseUnits: "1000000" }] },
     });
   });
 

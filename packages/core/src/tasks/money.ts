@@ -1,4 +1,6 @@
 import { formatUsdc } from "../networks.js";
+import { getCanonicalX402Usdc } from "../x402-networks.js";
+import type { DeploymentResponse } from "./types.js";
 
 export type TaskMoneyAmount = { usd: string; baseUnits: string };
 export type TaskMoney = {
@@ -23,6 +25,30 @@ export function parseUsdToBaseUnits(text: string): bigint {
   }
   const [whole = "0", fraction = ""] = text.split(".");
   return BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, "0"));
+}
+
+/** Recognizes the Tasks wire symbol and USDC contract identities for the given network. */
+export async function isTaskUsdcAsset(
+  network: string,
+  asset: string,
+  readDeployment: () => Promise<DeploymentResponse>,
+): Promise<boolean> {
+  const value = asset.toLowerCase();
+  if (value === "usdc") return true;
+  const prefix = `${network}/erc20:`;
+  const token = value.startsWith(prefix) ? value.slice(prefix.length) : value;
+  if (!/^0x[0-9a-f]{40}$/u.test(token)) return false;
+  if (getCanonicalX402Usdc(network)?.usdc.toLowerCase() === token) return true;
+  try {
+    const deployment = await readDeployment();
+    return (
+      deployment.configured &&
+      deployment.network === network &&
+      deployment.usdc.toLowerCase() === token
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function parseFeeBp(deploymentOrReadiness: unknown): number | null {

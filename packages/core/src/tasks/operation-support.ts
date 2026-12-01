@@ -22,6 +22,7 @@ import { taskV2OutcomeLines } from "./v2-events.js";
 import { TasksClientError, type TasksClient } from "./client.js";
 import type { PendingTransactions } from "./pending-transactions.js";
 import { parseFeeBp, taskMoney, type TaskMoney } from "./money.js";
+import { safeTaskRetryAfter } from "./retry-after.js";
 import {
   type EventsResponse,
   type GetOrderResponse,
@@ -163,11 +164,12 @@ export async function taskRequest<T>(
           "not_signed_in",
           `${verb} needs sign-in. ${options.signInHint}`,
         );
+      const retryAfter = safeTaskRetryAfter(error.retryAfter);
       throw new TaskOperationError(
         error.serverCode ?? (error.status ? `http_${error.status}` : error.code),
         error.message,
         undefined,
-        error.retryAfter === undefined ? undefined : { retryAfter: error.retryAfter },
+        retryAfter === undefined ? undefined : { retryAfter },
       );
     }
     throw error;

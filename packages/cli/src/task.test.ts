@@ -1,7 +1,10 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
+import { build } from "esbuild";
 import { getAddress, verifyMessage } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -1490,6 +1493,41 @@ describe("vapi task", () => {
     const human = await invoke(args, dependencies, false);
     expect(human.code).toBe(1);
     expect(human.stderr.join("\n")).toContain(hint);
+  });
+
+  it("keeps the reply retry delay from an independently bundled hosted adapter", async () => {
+    const { dependencies, home } = await fixture();
+    const outfile = join(home, "hosted-tasks-client.cjs");
+    const source = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+    await build({
+      entryPoints: [source("../../mcp/src/tasks-client.ts")],
+      alias: {
+        "@vapi-network/core/tasks": source("../../core/src/tasks/index.ts"),
+        "@vapi-network/core": source("../../core/src/index.ts"),
+      },
+      bundle: true,
+      outfile,
+      platform: "node",
+      format: "cjs",
+    });
+    const { createHostedTasksClient } = createRequire(import.meta.url)(outfile) as {
+      createHostedTasksClient: (options: TasksClientOptions) => TasksClient;
+    };
+    dependencies.tasks!.client = createHostedTasksClient;
+    dependencies.fetchImpl = vi.fn(async () =>
+      Response.json(
+        { error: { code: "reply_limit", message: "Too many replies." } },
+        { status: 429, headers: { "Retry-After": "60" } },
+      ),
+    );
+    const args = ["reply", ID, KEY, "Thanks!"];
+    expect((await invoke(args, dependencies)).value).toMatchObject({
+      error: { code: "reply_limit" },
+      retryAfter: "60",
+    });
+    expect((await invoke(args, dependencies, false)).stderr.join("\n")).toContain(
+      "Retry after 60 seconds.",
+    );
   });
 
   it("resolves account aliases, VAPI_WALLET, origin and the stored bearer", async () => {
@@ -3667,6 +3705,40 @@ describe("Tasks v2 terminal verbs", () => {
       `Build a page · answer · 2 unanswered questions · https://api.vapinetwork.ai/tasks/${ID}#questions`,
     );
   });
+  it("escapes pending titles, labels and fallback summaries only in human output", async () => {
+    const title = "Build a page\nFake action\x1b[2J\u2028next\u202e";
+    const label = "2 unanswered\rquestions\x07";
+    const summary = "3 unanswered\nquestions\x9b";
+    const base = { orderId: ID, title, role: "poster" };
+    const question = {
+      ...base,
+      action: "answer",
+      clientVerb: "answer",
+      deepLink: `/tasks/${ID}#questions`,
+    };
+    const pendingActions = [
+      { ...question, label },
+      { ...question, summary },
+      { ...base, action: "release", clientVerb: "release", deepLink: `/orders/${ID}` },
+    ];
+    const { dependencies } = await fixture(
+      true,
+      fakeClient({
+        pending: vi.fn(async () => pendingActionsResponseSchema.parse({ pendingActions })),
+      }),
+    );
+    const human = await invoke(["pending"], dependencies, false);
+    expect(human.stdout.slice(1)).toEqual([
+      expect.stringContaining(" · answer · 2 unanswered\\rquestions\\u0007 · "),
+      expect.stringContaining(" · answer · 3 unanswered\\nquestions\\u009b · "),
+      expect.stringContaining(" · release · "),
+    ]);
+    for (const line of human.stdout.slice(1)) {
+      expect(line).toContain("Build a page\\nFake action\\u001b[2J\\u2028next\\u202e · ");
+      expect(line).not.toMatch(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u);
+    }
+    expect((await invoke(["pending"], dependencies)).value?.pendingActions).toEqual(pendingActions);
+  });
   it("withdraws the selected submission without unlocking or signing", async () => {
     const { dependencies, client, store } = await fixture();
     const unlock = vi.spyOn(store, "unlock");
@@ -4456,6 +4528,47 @@ describe("vapi task profile and offer", () => {
       expect(result.code).toBe(0);
       expect(result.stdout.join("\n")).toContain(`starter · ${expected} · 3d`);
     }
+  });
+
+  it("formats deployment USDC across provider output and looks it up once per human command", async () => {
+    const network = "eip155:84532" as const;
+    const listing = {
+      ...offer,
+      network,
+      asset: ADDRESS,
+      packages: [{ ...offer.packages[0]!, priceBaseUnits: "1250000" }],
+    };
+    const otherListings = [
+      { ...listing, asset: `${network}/erc20:${ADDRESS}` },
+      { ...listing, network: offer.network },
+    ];
+    const deployment = vi.fn(async () => ({
+      ...(await fakeClient().deployment()),
+      network,
+      chainId: 84532,
+    }));
+    const { dependencies } = await fixture(
+      true,
+      fakeClient({
+        deployment,
+        providerProfile: vi.fn(async () => ({
+          vendorProfile: { ...providerProfile(), listings: [listing, ...otherListings] },
+        })),
+        updateOffer: vi.fn(async () => ({ listing })),
+      }),
+    );
+    for (const verb of ["profile", "offer"]) {
+      deployment.mockClear();
+      const json = await invoke([verb], dependencies);
+      expect(json.value?.offers).toEqual([listing, ...otherListings]);
+      expect(deployment).not.toHaveBeenCalled();
+      const human = await invoke([verb], dependencies, false);
+      expect(human.stdout.filter((line) => line.includes("$1.25 USDC"))).toHaveLength(2);
+      expect(human.stdout.join("\n")).toContain(`1250000 base units (${ADDRESS})`);
+      expect(deployment).toHaveBeenCalledTimes(1);
+    }
+    const edited = await invoke(["offer", OFFER_ID, "--pause"], dependencies, false);
+    expect(edited.stdout.join("\n")).toContain("$1.25 USDC");
   });
 
   it("documents the required profile skills without promising a headline", async () => {

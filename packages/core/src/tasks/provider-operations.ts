@@ -11,6 +11,7 @@ import {
   type TaskOperationContext,
 } from "./operation-support.js";
 import { TasksClientError } from "./client.js";
+import { isTaskUsdcAsset } from "./money.js";
 import {
   TASK_PROVIDER_LIMITS,
   offerCategory,
@@ -253,6 +254,7 @@ export type ProviderOfferChanges = {
   id?: string;
   title?: string;
   description?: string;
+  /** Packages priced in USDC base units, as produced by offerPackage. */
   packages?: readonly OfferPackage[];
   category?: string;
   skills?: readonly string[];
@@ -312,6 +314,24 @@ export async function providerOfferTask(
   };
   if (id !== undefined) {
     if (!touched) throw new TaskInputError("Say what to change on the service.");
+    if (changes.packages !== undefined) {
+      const { vendorProfile } = await providerRequest("offer", "providerProfile", context, () =>
+        requireTaskMethod(context.client, "providerProfile")(),
+      );
+      const offer = vendorProfile?.listings?.find(
+        (listing) => listing.id.toLowerCase() === id.toLowerCase(),
+      );
+      if (!offer)
+        throw new TaskOperationError(
+          "listing_not_found",
+          "This service was not found on the acting wallet's provider profile.",
+        );
+      if (!(await isTaskUsdcAsset(offer.network, offer.asset, () => context.client.deployment())))
+        throw new TaskOperationError(
+          "offer_asset_unsupported",
+          "Editing package prices in USD requires a service with a known USDC asset.",
+        );
+    }
     const result = await providerRequest("offer", "updateOffer", context, () =>
       requireTaskMethod(context.client, "updateOffer")(id, common as OfferUpdateInput, {
         idempotencyKey: context.randomUUID(),

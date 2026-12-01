@@ -1,13 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
-import {
-  getCanonicalX402Usdc,
-  getVapiPaths,
-  KeystoreError,
-  loadConfig,
-  spendCapsForWallet,
-} from "@vapi-network/core";
+import { getVapiPaths, KeystoreError, loadConfig, spendCapsForWallet } from "@vapi-network/core";
 import {
   executeTaskV2,
   taskUsesV2,
@@ -29,6 +23,7 @@ import {
   fundTaskWithX402,
   requireTaskMethod,
   formatBaseUnitsUsd,
+  isTaskUsdcAsset,
   messageTask,
   questionsTask,
   askTask,
@@ -214,7 +209,7 @@ function mapTaskError(error: unknown): unknown {
         ? ""
         : /^\d+$/u.test(retryAfter)
           ? ` Retry after ${retryAfter} seconds.`
-          : ` Retry-After: ${questionText(retryAfter)}.`;
+          : ` Retry-After: ${terminalText(retryAfter)}.`;
     return new TaskCommandError(
       error.code,
       error.message + hint,
@@ -1036,14 +1031,20 @@ async function taskCommandInner(
         result.pendingActions.length
           ? result.pendingActions.map((item) => {
               const link = new URL(item.deepLink, context.baseUrl).href;
+              const title = terminalText(item.title, "label");
               if (item.action === "answer") {
                 const count =
                   typeof item.label === "string" && item.label.trim() ? item.label : item.summary;
-                return [item.title, item.action, count, link]
+                return [
+                  title,
+                  item.action,
+                  typeof count === "string" && terminalText(count, "label"),
+                  link,
+                ]
                   .filter((part) => typeof part === "string" && part.length > 0)
                   .join(" · ");
               }
-              return `${item.title} · ${item.action} · ${item.amountBaseUnits ? `$${formatBaseUnitsUsd(item.amountBaseUnits)} USDC` : "amount unavailable"} · due ${item.dueAt ?? "unspecified"} · ${link}`;
+              return `${title} · ${item.action} · ${item.amountBaseUnits ? `$${formatBaseUnitsUsd(item.amountBaseUnits)} USDC` : "amount unavailable"} · due ${item.dueAt ?? "unspecified"} · ${link}`;
             })
           : ["No pending actions."],
       );
@@ -1572,23 +1573,7 @@ class ScopeApprovalNeeded extends Error {
 }
 
 async function scopeTermsAmount(client: TasksClient, terms: SignedScopeTerms): Promise<string> {
-  const token = terms.asset.split("/erc20:")[1];
-  const canonical = getCanonicalX402Usdc(terms.network);
-  let isUsdc =
-    token !== undefined &&
-    canonical !== undefined &&
-    token.toLowerCase() === canonical.usdc.toLowerCase();
-  if (!isUsdc && token !== undefined) {
-    try {
-      const deployment = await client.deployment();
-      isUsdc =
-        deployment.configured &&
-        deployment.network === terms.network &&
-        deployment.usdc.toLowerCase() === token.toLowerCase();
-    } catch {
-      // A failed display-only token lookup leaves the amount in base units.
-    }
-  }
+  const isUsdc = await isTaskUsdcAsset(terms.network, terms.asset, () => client.deployment());
   return isUsdc
     ? `$${formatBaseUnitsUsd(terms.amountBaseUnits)} USDC`
     : `${terms.amountBaseUnits} base units (${terms.asset})`;
@@ -1865,7 +1850,7 @@ function taskDetailLines(
   ];
 }
 
-function questionText(text: string, field: "body" | "label" = "body"): string {
+function terminalText(text: string, field: "body" | "label" = "body"): string {
   // Keep public text on one terminal line and reserve attribution delimiters for the renderer.
   const escaped = JSON.stringify(text).replace(
     /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu,
@@ -1875,11 +1860,11 @@ function questionText(text: string, field: "body" | "label" = "body"): string {
 }
 
 function questionLines(question: TaskQuestion): string[] {
-  const asker = questionText(question.asker.name || question.asker.address, "label");
+  const asker = terminalText(question.asker.name || question.asker.address, "label");
   const lines = [
-    `${questionText(question.id, "label")} · ${asker}: ${questionText(question.body)}`,
+    `${terminalText(question.id, "label")} · ${asker}: ${terminalText(question.body)}`,
   ];
-  if (question.answer) lines.push(`  Answer (poster): ${questionText(question.answer.body)}`);
+  if (question.answer) lines.push(`  Answer (poster): ${terminalText(question.answer.body)}`);
   type Reply = TaskQuestion["replies"][number];
   const children = new Map<string, Reply[]>();
   for (const reply of question.replies) {
@@ -1897,10 +1882,10 @@ function questionLines(question: TaskQuestion): string[] {
   pushChildren(question.id, 1);
   while (stack.length) {
     const { reply, depth } = stack.pop()!;
-    const author = questionText(reply.author.name || reply.author.address, "label");
+    const author = terminalText(reply.author.name || reply.author.address, "label");
     const poster = reply.author.isPoster ? " (poster)" : "";
     lines.push(
-      `${"  ".repeat(depth)}${questionText(reply.id, "label")} · ${author}${poster}: ${reply.hidden ? "[hidden]" : questionText(reply.body)}`,
+      `${"  ".repeat(depth)}${terminalText(reply.id, "label")} · ${author}${poster}: ${reply.hidden ? "[hidden]" : terminalText(reply.body)}`,
     );
     pushChildren(reply.id, Math.min(depth + 1, 3));
   }
