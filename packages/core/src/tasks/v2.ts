@@ -179,13 +179,17 @@ const pendingActionSchema = nextActionSchema
   .extend({
     orderId: z.string().regex(/^[A-Za-z0-9_-]+$/u),
     title: z.string(),
+    /** Short server text for the action, such as "2 unanswered questions" or "Pick winners". */
+    label: z.string().optional(),
     role: z.enum(["poster", "worker"]),
     clientVerb: z.string(),
     deepLink: z.string(),
   })
   .refine(
+    // The exact links vAPI sends (pending-actions.service.ts in the vAPI app).
     ({ action, orderId, deepLink }) =>
-      deepLink === (action === "answer" ? `/tasks/${orderId}#questions` : `/orders/${orderId}`),
+      deepLink ===
+      (action === "answer" ? `/tasks/${orderId}#task-questions-title` : `/orders/${orderId}`),
     { path: ["deepLink"], message: "Expected a link to this order for its pending action" },
   );
 export const pendingActionsResponseSchema = z.looseObject({

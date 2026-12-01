@@ -1032,19 +1032,12 @@ async function taskCommandInner(
           ? result.pendingActions.map((item) => {
               const link = new URL(item.deepLink, context.baseUrl).href;
               const title = terminalText(item.title, "label");
-              if (item.action === "answer") {
-                const count =
-                  typeof item.label === "string" && item.label.trim() ? item.label : item.summary;
-                return [
-                  title,
-                  item.action,
-                  typeof count === "string" && terminalText(count, "label"),
-                  link,
-                ]
-                  .filter((part) => typeof part === "string" && part.length > 0)
-                  .join(" · ");
-              }
-              return `${title} · ${item.action} · ${item.amountBaseUnits ? `$${formatBaseUnitsUsd(item.amountBaseUnits)} USDC` : "amount unavailable"} · due ${item.dueAt ?? "unspecified"} · ${link}`;
+              const text =
+                typeof item.label === "string" && item.label.trim() ? item.label : item.summary;
+              const label =
+                typeof text === "string" && text.trim() ? ` · ${terminalText(text, "label")}` : "";
+              if (item.action === "answer") return `${title} · ${item.action}${label} · ${link}`;
+              return `${title} · ${item.action}${label} · ${item.amountBaseUnits ? `$${formatBaseUnitsUsd(item.amountBaseUnits)} USDC` : "amount unavailable"} · due ${item.dueAt ?? "unspecified"} · ${link}`;
             })
           : ["No pending actions."],
       );

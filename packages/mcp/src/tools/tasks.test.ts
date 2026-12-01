@@ -260,7 +260,7 @@ describe("public task questions tools", () => {
       role: "poster",
       clientVerb: "answer",
       summary: "2 unanswered questions",
-      deepLink: `/tasks/${ID}#questions`,
+      deepLink: `/tasks/${ID}#task-questions-title`,
     };
     const fetch = vi.fn(async () => Response.json({ pendingActions: [answer] }));
     const { server } = await watchServer({ now: () => new Date(NOW) }, fetch);

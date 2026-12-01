@@ -715,7 +715,13 @@ describe("the audit log", () => {
     expect(entries[2]!.time).toMatch(/^\d{4}-\d{2}-\d{2}T/u);
 
     const raw = await readFile(join(home, "audit.log"), "utf8");
-    for (const word of phrase.split(" ")) expect(raw).not.toContain(` ${word} `);
+    // Single words are no proof of a leak: a random BIP39 word such as "ceiling" also appears
+    // in audit text ("ceiling 5 USDC"). Two adjacent phrase words never do by chance.
+    const words = phrase.split(" ");
+    expect(raw).not.toContain(phrase);
+    for (let i = 1; i < words.length; i += 1) {
+      expect(raw).not.toContain(`${words[i - 1]} ${words[i]}`);
+    }
     expect(raw).not.toContain(privateKey);
     expect(raw).not.toContain(privateKey.slice(2));
     expect((await stat(join(home, "audit.log"))).mode & 0o777).toBe(0o600);

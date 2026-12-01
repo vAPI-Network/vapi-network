@@ -3693,7 +3693,7 @@ describe("Tasks v2 terminal verbs", () => {
       role: "poster",
       clientVerb: "answer",
       ...count,
-      deepLink: `/tasks/${ID}#questions`,
+      deepLink: `/tasks/${ID}#task-questions-title`,
     };
     const client = fakeClient({
       pending: vi.fn(async () => pendingActionsResponseSchema.parse({ pendingActions: [answer] })),
@@ -3702,7 +3702,28 @@ describe("Tasks v2 terminal verbs", () => {
     const result = await invoke(["pending"], dependencies, false);
     expect(result.code).toBe(0);
     expect(result.stdout.at(-1)).toBe(
-      `Build a page · answer · 2 unanswered questions · https://api.vapinetwork.ai/tasks/${ID}#questions`,
+      `Build a page · answer · 2 unanswered questions · https://api.vapinetwork.ai/tasks/${ID}#task-questions-title`,
+    );
+  });
+  it("shows the server label on other pending actions too", async () => {
+    const award = {
+      orderId: ID,
+      title: "Best logo",
+      action: "award",
+      role: "poster",
+      clientVerb: "award",
+      label: "Pick winners",
+      amountBaseUnits: "30000000",
+      dueAt: "2026-10-11T12:00:00.000Z",
+      deepLink: `/orders/${ID}`,
+    };
+    const client = fakeClient({
+      pending: vi.fn(async () => pendingActionsResponseSchema.parse({ pendingActions: [award] })),
+    });
+    const { dependencies } = await fixture(true, client);
+    const result = await invoke(["pending"], dependencies, false);
+    expect(result.stdout.at(-1)).toBe(
+      `Best logo · award · Pick winners · $30.00 USDC · due 2026-10-11T12:00:00.000Z · https://api.vapinetwork.ai/orders/${ID}`,
     );
   });
   it("escapes pending titles, labels and fallback summaries only in human output", async () => {
@@ -3714,7 +3735,7 @@ describe("Tasks v2 terminal verbs", () => {
       ...base,
       action: "answer",
       clientVerb: "answer",
-      deepLink: `/tasks/${ID}#questions`,
+      deepLink: `/tasks/${ID}#task-questions-title`,
     };
     const pendingActions = [
       { ...question, label },

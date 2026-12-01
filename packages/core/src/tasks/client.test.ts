@@ -1461,7 +1461,7 @@ describe("recorded Tasks v2 boundaries (hosted T7)", () => {
       role: "poster",
       clientVerb: "answer",
       summary: "2 unanswered questions",
-      deepLink: `/tasks/${ID}#questions`,
+      deepLink: `/tasks/${ID}#task-questions-title`,
     };
     const future = { action: "future-action", newField: true };
     const expected = [...v2Pending.pendingActions, answer];
@@ -1488,7 +1488,7 @@ describe("recorded Tasks v2 boundaries (hosted T7)", () => {
     "/login",
     `/tasks/${ID}`,
     `/tasks/${ID}#other`,
-    "/tasks/vendors/profile#questions",
+    "/tasks/vendors/profile#task-questions-title",
     "/orders/../login",
     "/orders/%2e%2e",
     "/orders/foo%2fbar",
@@ -1507,10 +1507,10 @@ describe("recorded Tasks v2 boundaries (hosted T7)", () => {
   });
   it.each([
     ["answer", `/orders/${OTHER_ID}`],
-    ["answer", `/tasks/${OTHER_ID}#questions`],
+    ["answer", `/tasks/${OTHER_ID}#task-questions-title`],
     ["answer", `/orders/${ID}`],
     ["deliver", `/orders/${OTHER_ID}`],
-    ["deliver", `/tasks/${ID}#questions`],
+    ["deliver", `/tasks/${ID}#task-questions-title`],
   ])("rejects a pending %s link to %s", async (action, deepLink) => {
     const recorder = recordedFetch(
       json({
