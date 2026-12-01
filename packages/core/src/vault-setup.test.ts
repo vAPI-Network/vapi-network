@@ -4,10 +4,11 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { createVault } from "./index.js";
 import { KeystoreError } from "./keystore.js";
-import { memorySecretStore } from "./secret-store.js";
+import { readSecretBackend } from "./secret-backend.js";
+import { memorySecretStore, secretStore } from "./secret-store.js";
 import { unlockProtectedVault, VAULT_KEY_ACCOUNT } from "./vault-key.js";
-import { createVault } from "./vault-setup.js";
 import { readVaultFileUnlocked, VaultError } from "./vault.js";
 import { WalletStore } from "./wallet-store.js";
 
@@ -35,6 +36,31 @@ describe("createVault", () => {
     expect(await readdir(home)).toEqual([]);
     expect(await secrets.has(VAULT_KEY_ACCOUNT)).toBe(false);
   });
+
+  it.each(["android", "linux"] as const)(
+    "creates and protects a vault using the file backend on %s without a keyring",
+    async (platform) => {
+      const home = await freshHome();
+      const env = { VAPI_VAULT_PASSWORD: "encrypted secrets file password" };
+      const secrets = secretStore({
+        home,
+        env,
+        platform,
+        installed: () => false,
+        run: async () => ({ code: null, stdout: "", stderr: "", notFound: true }),
+      });
+      const path = join(home, "vault.json");
+
+      await createVault(home, { secrets, password: PASSWORD });
+
+      expect(readSecretBackend(home)).toBe("file");
+      expect(await readVaultFileUnlocked(path)).toMatchObject({ protected: true, accounts: [] });
+      expect(await secrets.has(VAULT_KEY_ACCOUNT)).toBe(false);
+      const key = await unlockProtectedVault({ path, secrets, password: PASSWORD });
+      expect(key.byteLength).toBe(32);
+      key.fill(0);
+    },
+  );
 
   it.each(["get", "remove"] as const)(
     "rolls back a protection %s failure and allows retry",

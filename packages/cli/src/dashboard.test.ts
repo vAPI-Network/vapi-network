@@ -1,12 +1,22 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { WalletStore, writeDefaultConfig, type SecretStore } from "@vapi-network/core";
-
-import type { pollDeviceLink, startDeviceLink } from "@vapi-network/core/agent-link";
+import {
+  createKeystoreFromPrivateKey,
+  secretBackendPath,
+  secretStore,
+  WalletStore,
+  writeDefaultConfig,
+  type SecretStore,
+} from "@vapi-network/core";
+import {
+  agentSecretAccounts,
+  type pollDeviceLink,
+  type startDeviceLink,
+} from "@vapi-network/core/agent-link";
 
 import { runCli, type CliDependencies, type CliIo } from "./cli.js";
 import { dashboardUrl, offerDashboardLink } from "./dashboard.js";
@@ -16,10 +26,13 @@ const API_BASE = "https://console.example/tenant///";
 const OWNER = "0x1111111111111111111111111111111111111111" as const;
 const originalHome = process.env.VAPI_HOME;
 const originalRegistry = process.env.VAPI_REGISTRY_URL;
+const originalPlatform = process.platform;
 const homes: string[] = [];
 
 afterEach(async () => {
+  Object.defineProperty(process, "platform", { value: originalPlatform });
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   for (const [name, value] of [
     ["VAPI_HOME", originalHome],
     ["VAPI_REGISTRY_URL", originalRegistry],
@@ -297,6 +310,46 @@ describe("dashboard link helper", () => {
       expect(process.env.VAPI_REGISTRY_URL).toBe(environment.registry);
     },
   );
+
+  it("links a legacy wallet using only the alternate home's secret store", async () => {
+    const fixture = await setup(false);
+    const home = join(fixture.home, "alternate home");
+    await mkdir(home);
+    const passphrase = "legacy keystore password";
+    const legacy = await createKeystoreFromPrivateKey(passphrase, join(home, "keystore.json"), {
+      privateKey: `0x${"12".repeat(32)}`,
+    });
+    await writeFile(secretBackendPath(fixture.home), "invalid pin");
+    Object.defineProperty(process, "platform", { value: "android" });
+    vi.stubEnv("VAPI_KEYSTORE_PASSWORD", undefined);
+    const env = { VAPI_VAULT_PASSWORD: "encrypted secrets file password" };
+    const agentLink = deviceLink(API_BASE);
+    const secretPrompt = vi.fn(async () => passphrase);
+
+    const link = await offerDashboardLink({
+      name: "main",
+      json: false,
+      io: fixture.io,
+      dependencies: {
+        ...fixture.dependencies,
+        env,
+        secretStore: undefined,
+        agentLink,
+        prompts: { line: fixture.line, secret: secretPrompt },
+      },
+      home,
+      apiBase: API_BASE,
+    });
+
+    expect(link, fixture.stderr.join("\n")).toEqual({ linked: true });
+    expect(secretPrompt).toHaveBeenCalledOnce();
+    expect(agentLink.startDeviceLink).toHaveBeenCalledWith(
+      expect.objectContaining({ account: expect.objectContaining({ address: legacy.address }) }),
+    );
+    const secrets = secretStore({ home, env });
+    expect(await secrets.has(agentSecretAccounts("main").tokens)).toBe(true);
+    expect((await WalletStore.open(home, { env })).entry("main")?.link?.owner).toBe(OWNER);
+  });
 
   it.each([
     { mode: "non-TTY", args: [], interactive: false, env: {} },

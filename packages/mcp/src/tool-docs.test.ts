@@ -28,6 +28,15 @@ async function registeredToolNames(): Promise<string[]> {
   return tools.map((tool) => tool.name);
 }
 
+it("documents the MCP server environment requirement for file-backed vaults", () => {
+  const setup = guide.split("### ")[0]!;
+  expect(setup).toMatch(/Android.*Termux/u);
+  expect(setup).toMatch(/Linux without a working keyring/u);
+  expect(setup).toMatch(
+    /`VAPI_VAULT_PASSWORD` in the MCP server's own environment,\s+even when the vault is unprotected or already unlocked/u,
+  );
+});
+
 describe("every registered MCP tool is documented", () => {
   it("names each tool in docs/mcp.md", async () => {
     const undocumented = (await registeredToolNames()).filter(

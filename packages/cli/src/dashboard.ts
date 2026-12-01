@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 
-import { activeAgentMarker, getVapiPaths, WalletStore } from "@vapi-network/core";
+import { activeAgentMarker, getVapiPaths } from "@vapi-network/core";
 
 import { parseArguments } from "./args.js";
 import {
@@ -14,7 +14,7 @@ import {
 import { runLoginFlow } from "./login.js";
 import { openInBrowser } from "./platform.js";
 import { registryBaseUrl } from "./publish-cli.js";
-import { getSecretStore, targetWallet } from "./wallet-session.js";
+import { openWalletStore, targetWallet } from "./wallet-session.js";
 
 type DashboardLink =
   { linked: true } | { linked: false; next: { kind: "link"; account: string; command: string }[] };
@@ -53,10 +53,7 @@ export async function offerDashboardLink({
   };
 
   try {
-    const store = await WalletStore.open(home, {
-      secrets: getSecretStore(dependencies),
-      env: getEnvironment(dependencies),
-    });
+    const store = await openWalletStore(dependencies, home);
     if (store.entry(name)?.link !== undefined) return { linked: true };
     if (
       noLink ||

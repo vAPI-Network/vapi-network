@@ -69,7 +69,7 @@ export async function runLoginFlow(
   const config = await loadConfig(paths.config, process.env, { notice: io.stderr });
   const apiBase = options.apiBase ?? registryBaseUrl(config);
   const fetchImpl = commandFetch(dependencies, config);
-  const secrets = getSecretStore(dependencies);
+  const secrets = getSecretStore(dependencies, target.store.home);
   const device = await ensureDeviceName({
     env: getEnvironment(dependencies),
     configPath: paths.config,

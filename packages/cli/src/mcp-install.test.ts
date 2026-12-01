@@ -7,7 +7,14 @@ import { PassThrough } from "node:stream";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { writeDefaultConfig } from "@vapi-network/core";
+import {
+  createKeystoreFromPrivateKey,
+  readSecretBackend,
+  secretBackendPath,
+  secretsFilePath,
+  WalletStore,
+  writeDefaultConfig,
+} from "@vapi-network/core";
 
 import { runCli, type CliDependencies, type CliIo } from "./cli.js";
 import { defaultMcpInstallProcess, mcpInstallTarget } from "./mcp-install.js";
@@ -31,9 +38,11 @@ const INSTALL_HOME = "/fixture/vapi-home";
 const INSTALL_REGISTRY = "https://registry.example";
 const originalVapiHome = process.env.VAPI_HOME;
 const originalRegistry = process.env.VAPI_REGISTRY_URL;
+const originalPlatform = process.platform;
 const temporaryDirectories: string[] = [];
 
 afterEach(async () => {
+  Object.defineProperty(process, "platform", { value: originalPlatform });
   vi.mocked(readFile).mockReset();
   restoreEnvironment("VAPI_HOME", originalVapiHome);
   restoreEnvironment("VAPI_REGISTRY_URL", originalRegistry);
@@ -513,6 +522,47 @@ describe("vapi mcp install", () => {
       `Wrote ${path}.`,
       'Reload Cursor, then ask its agent: "Search vAPI for a weather API."',
     ]);
+  });
+
+  it("migrates a legacy keystore under --home and makes the vault usable by MCP", async () => {
+    const fixture = await installationFixture("vapi-mcp-install-migrate-");
+    const home = join(fixture.cwd, "alternate home");
+    await mkdir(home);
+    const legacy = await createKeystoreFromPrivateKey(
+      "legacy keystore password",
+      join(home, "keystore.json"),
+      { privateKey: `0x${"12".repeat(32)}` },
+    );
+    Object.defineProperty(process, "platform", { value: "linux" });
+    const env = {
+      PATH: home,
+      VAPI_KEYSTORE_PASSWORD: "legacy keystore password",
+      VAPI_VAULT_PASSWORD: "encrypted secrets file password",
+    };
+    const captured = captureIo();
+
+    expect(
+      await runCli(["mcp", "install", "cursor", "--home", home, "--no-link"], captured.io, {
+        ...fixture.dependencies,
+        env,
+      }),
+    ).toBe(0);
+
+    await expect(stat(secretBackendPath(fixture.vapiHome))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(stat(secretsFilePath(fixture.vapiHome))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    const config = JSON.parse(await readFile(join(fixture.cwd, ".cursor", "mcp.json"), "utf8"));
+    const installedEnv = config.mcpServers.vapi.env as NodeJS.ProcessEnv;
+    expect(installedEnv.VAPI_HOME).toBe(home);
+    expect(readSecretBackend(home)).toBe("file");
+    const reopened = await WalletStore.open(installedEnv.VAPI_HOME, {
+      env: { ...installedEnv, VAPI_VAULT_PASSWORD: env.VAPI_VAULT_PASSWORD },
+    });
+    expect(await reopened.hasVaultAccount("main")).toBe(true);
+    expect((await reopened.unlock("main", "")).address).toBe(legacy.address);
   });
 
   it("writes a fresh Codex TOML config", async () => {

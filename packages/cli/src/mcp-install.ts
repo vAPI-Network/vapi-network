@@ -3,17 +3,11 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir as systemHomedir } from "node:os";
 import { dirname, posix, win32 } from "node:path";
 
-import { getVapiPaths, isMissingFile, resolveRegistryUrl, WalletStore } from "@vapi-network/core";
+import { getVapiPaths, isMissingFile, resolveRegistryUrl } from "@vapi-network/core";
 
 import { registryBaseUrl } from "./publish-cli.js";
-import { getSecretStore } from "./wallet-session.js";
-import {
-  output,
-  getEnvironment,
-  readConfig,
-  type CliDependencies,
-  type CliIo,
-} from "./cli-context.js";
+import { openWalletStore } from "./wallet-session.js";
+import { output, readConfig, type CliDependencies, type CliIo } from "./cli-context.js";
 import { UsageError, parseArguments } from "./args.js";
 
 import { escapeToml, removeTomlTables, tomlSeparator } from "./toml-config.js";
@@ -172,10 +166,7 @@ async function unlinkedDefaultAccount(
   dependencies: CliDependencies,
 ): Promise<string | undefined> {
   try {
-    const store = await WalletStore.open(home, {
-      secrets: getSecretStore(dependencies),
-      env: getEnvironment(dependencies),
-    });
+    const store = await openWalletStore(dependencies, home);
     const name = store.defaultName;
     if (name !== undefined && store.resolve({ name }).entry.link === undefined) return name;
   } catch {

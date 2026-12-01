@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import { KeystoreError } from "./keystore.js";
-import type { SecretStore } from "./secret-store.js";
+import { withVaultSecretStore, type SecretStore } from "./secret-store.js";
 import { protectVault, VAULT_KEY_ACCOUNT } from "./vault-key.js";
 import { WalletStore } from "./wallet-store.js";
 
@@ -24,7 +24,8 @@ export async function createVault(
     ...(options.now === undefined ? {} : { now: options.now }),
   });
   const hadDeviceKey =
-    options.password !== undefined && (await options.secrets.has(VAULT_KEY_ACCOUNT));
+    options.password !== undefined &&
+    (await withVaultSecretStore(options.secrets, () => options.secrets.has(VAULT_KEY_ACCOUNT)));
   await store.createEmptyVault();
   if (options.password !== undefined) {
     const path = join(home, "vault.json");

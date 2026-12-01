@@ -24,8 +24,15 @@ vapi setup
 vapi vault unlock      # needed only for a password-protected vault
 ```
 
-The device key stays in the local OS secret store. A password-protected vault needs `VAPI_VAULT_PASSWORD` in
-the client entry or an open vault session. `vapi vault lock` closes that session.
+With an OS secret store, a password-protected vault needs either an open vault
+session or `VAPI_VAULT_PASSWORD` in the MCP server's environment. `vapi vault lock`
+closes the session.
+
+On Android in Termux, Linux without a working keyring, and other platforms
+without a supported OS secret store, vAPI uses the encrypted `secrets.json` in
+your vAPI home. Set `VAPI_VAULT_PASSWORD` in the MCP server's own environment,
+even when the vault is unprotected or already unlocked. If a GUI client doesn't
+pass the variable through, set it in the vAPI server entry's `env` object.
 
 Give an agent its own capped account by creating it yourself and pinning the
 agent to it:
