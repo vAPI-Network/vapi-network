@@ -187,6 +187,8 @@ On Base mainnet vAPI takes no new pool for now: posting or funding one is refuse
 | `vapi task vote`            | Commit or reveal a jury ballot from this machine.                               |
 | `vapi task reviewer-status` | Read Guardian seat, stake, ID and availability.                                 |
 
+To create a provider profile, supply a name, a bio and at least one skill.
+
 The [Tasks guide](./docs/tasks.md) covers launch rules, addresses and recovery.
 The [coverage table](./docs/tasks-coverage.md) lists hosted actions still missing from the client.
 

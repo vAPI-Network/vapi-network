@@ -65,6 +65,7 @@ import {
   proposeTask,
   publicNotFoundFetch,
   readTaskFile,
+  readProviderPhoto,
   refundTaskOperation,
   releaseTaskOperation,
   safeTasksChainError,
@@ -87,6 +88,7 @@ import {
   TASK_PROVIDER_LANGUAGES,
   TASK_PROVIDER_LIMITS,
   offerPackage,
+  offerPriceUsdSchema,
   type PendingTransactions,
   type TaskOperationContext,
   type TasksChain,
@@ -207,7 +209,7 @@ export const tasksPostTool = descriptor(
   },
 );
 export const tasksProfileTool = descriptor(
-  "Does not move money. Read the acting wallet's provider profile, its services and its verification status with the three checks vAPI runs, or create or update the profile. A first profile needs displayName, bio and skills; the first skill is the headline. Later calls change bio, languages, location or the photo; the name and skills of a live profile cannot be changed here yet. photoPath is a local PNG, JPEG or WebP file of at most 5 MB. vAPI reviews every unverified provider for the Verified badge on its own, so there is nothing to request.",
+  "Does not move money. Read the acting wallet's provider profile, its services and its verification status with the three checks vAPI runs, or create or update the profile. A first profile needs displayName, bio and skills. Later calls change bio, languages, location or the photo; the name and skills of a live profile cannot be changed here yet. photoPath is a local PNG, JPEG or WebP file of at most 5 MB. vAPI reviews every unverified provider for the Verified badge on its own, so there is nothing to request.",
   {
     ...walletArgument,
     displayName: z
@@ -263,7 +265,7 @@ export const tasksOfferTool = descriptor(
         z
           .object({
             tier: z.enum(TASK_OFFER_TIERS),
-            priceUsd: positiveUsd,
+            priceUsd: offerPriceUsdSchema,
             deliveryTime: z
               .string()
               .describe("Delivery time from 1h to 90d, such as 90m, 48h or 7d."),
@@ -968,8 +970,11 @@ export function createTasksTools(options: TasksToolsOptions) {
       });
     },
     async profile(input: Input<typeof tasksProfileTool>) {
-      const photo = input.photoPath === undefined ? undefined : await readTaskFile(input.photoPath);
       const ctx = await acting(input.wallet);
+      if (input.photoPath !== undefined && input.removePhoto)
+        throw new TaskInputError("A new photo and removing the photo cannot be combined.");
+      const photo =
+        input.photoPath === undefined ? undefined : await readProviderPhoto(input.photoPath);
       return taskResult(
         await providerProfileTask(ctx, {
           ...(input.displayName === undefined ? {} : { displayName: input.displayName }),

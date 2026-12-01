@@ -5,13 +5,14 @@ import { createTasksClient, TasksClientError } from "./client.js";
 import { TaskInputError, type TaskOperationContext } from "./operation-support.js";
 import {
   offerPackage,
+  offerPackageSchema,
   parseOfferDeliveryTime,
   parseOfferPackage,
   providerVerification,
   TASK_PROVIDER_VERIFICATION_CHECKS,
   type OfferPackage,
 } from "./provider.js";
-import { providerOfferTask, providerProfileTask } from "./provider-operations.js";
+import { providerOfferTask, providerPhoto, providerProfileTask } from "./provider-operations.js";
 
 const KEY = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const PROFILE_ID = "11111111-1111-4111-8111-111111111111";
@@ -68,13 +69,15 @@ function profile(status = "pending", extra: Record<string, unknown> = {}) {
   };
 }
 
+const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+
 const readyAvatar = {
   file: {
     id: FILE_ID,
     purpose: "avatar",
     fileName: "me.png",
     mimeType: "image/png",
-    sizeBytes: 3,
+    sizeBytes: PNG_SIGNATURE.length,
     sha256: "ab".repeat(32),
     state: "ready",
     createdAt: NOW,
@@ -213,6 +216,21 @@ describe("provider packages", () => {
     expect(() => parseOfferPackage(spec)).toThrowError(TaskInputError);
   });
 
+  it("accepts the largest uint256 price and rejects the next base unit in input and wire packages", () => {
+    const max = (1n << 256n) - 1n;
+    const usd = (amount: bigint) =>
+      `${amount / 1_000_000n}.${String(amount % 1_000_000n).padStart(6, "0")}`;
+    const spec = (amount: bigint) => `starter:${usd(amount)}:3d:One landing page with copy`;
+    expect(parseOfferPackage(spec(max)).priceBaseUnits).toBe(max.toString());
+    expect(() => parseOfferPackage(spec(max + 1n))).toThrow(/uint256/u);
+    expect(offerPackageSchema.safeParse({ ...pack, priceBaseUnits: max.toString() }).success).toBe(
+      true,
+    );
+    expect(
+      offerPackageSchema.safeParse({ ...pack, priceBaseUnits: String(max + 1n) }).success,
+    ).toBe(false);
+  });
+
   it("caps the summary at the inclusion limit", () => {
     expect(() =>
       offerPackage({
@@ -286,7 +304,7 @@ describe("providerProfileTask", () => {
       skills: ["Web design", "web DESIGN", "Copy"],
       languages: ["english"],
       location: "Lisbon",
-      photo: { fileName: "me.png", bytes: new Uint8Array([1, 2, 3]), contentType: "image/png" },
+      photo: { fileName: "me.png", bytes: PNG_SIGNATURE, contentType: "image/png" },
     });
     expect(outcome).toMatchObject({ action: "created", photoFileId: FILE_ID });
     const sent = await Promise.all(requests.map(summary));
@@ -302,7 +320,7 @@ describe("providerProfileTask", () => {
       purpose: "avatar",
       fileName: "me.png",
       mimeType: "image/png",
-      sizeBytes: 3,
+      sizeBytes: PNG_SIGNATURE.length,
     });
     expect(sent[2]!.auth).toBeNull();
     expect(sent[4]!.body).toEqual({
@@ -350,6 +368,22 @@ describe("providerProfileTask", () => {
     expect(requests).toHaveLength(1);
   });
 
+  it.each([
+    ["image/png", new Uint8Array([137, 80, 78, 71])],
+    ["image/jpeg", PNG_SIGNATURE],
+    ["image/webp", Buffer.from("RIFF0000WAVE", "ascii")],
+  ] as const)("refuses truncated, mismatched and spoofed %s signatures", (contentType, bytes) => {
+    expect(() => providerPhoto({ fileName: "photo", bytes, contentType })).toThrow(
+      /PNG, JPEG or WebP/u,
+    );
+  });
+
+  it("detects JPEG from the bytes when no MIME type was supplied", () => {
+    expect(
+      providerPhoto({ fileName: "photo", bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]) }),
+    ).toMatchObject({ contentType: "image/jpeg", purpose: "avatar" });
+  });
+
   it("explains a missing provider profile instead of asking for sign-in", async () => {
     const { context: ctx } = context(
       json({ error: { code: "approved_vendor_required", message: "x" } }, 403),
@@ -381,15 +415,42 @@ describe("providerOfferTask", () => {
     });
   });
 
+  const unavailableDeployment = {
+    configured: false,
+    chainId: 8453,
+    network: "eip155:8453",
+    explorerUrl: null,
+    capabilities: { erc3009Funding: false, vapiVerify: false },
+    eip3009Domain: null,
+  };
+
+  it("refuses publishing to an unconfigured network before sending a create request", async () => {
+    const { context: ctx, requests } = context(
+      json(unavailableDeployment),
+      json({ listing: offer }),
+    );
+    await expect(
+      providerOfferTask(ctx, {
+        title: offer.title,
+        description: offer.description,
+        packages: [pack],
+      }),
+    ).rejects.toMatchObject({ code: "offer_network_unavailable" });
+    expect(requests.map((request) => request.method)).toEqual(["GET"]);
+  });
+
   it("publishes on the network vAPI reports, with the website's asset and default category", async () => {
     const { context: ctx, requests } = context(
       json({
-        configured: false,
-        chainId: 8453,
-        network: "eip155:8453",
-        explorerUrl: null,
-        capabilities: { erc3009Funding: false, vapiVerify: false },
-        eip3009Domain: null,
+        ...unavailableDeployment,
+        configured: true,
+        explorerUrl: "https://basescan.org",
+        escrowContract: ADDRESS,
+        feeRouter: ADDRESS,
+        usdc: ADDRESS,
+        maxEscrowAmountBaseUnits: "5000000000",
+        defaults: { workDurationSeconds: 172800 },
+        verifyReviewPriceBaseUnits: null,
       }),
       json({ listing: offer }),
     );

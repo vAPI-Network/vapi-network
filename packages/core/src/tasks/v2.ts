@@ -180,12 +180,9 @@ const pendingActionSchema = nextActionSchema.extend({
   title: z.string(),
   role: z.enum(["poster", "worker"]),
   clientVerb: z.string(),
-  deepLink: z
-    .string()
-    .startsWith("/")
-    .refine((link) => !link.startsWith("//") && !/[\\\t\r\n]/u.test(link), {
-      message: "Expected a same-origin relative path",
-    }),
+  deepLink: z.string().regex(/^\/(?:orders\/[A-Za-z0-9_-]+|tasks\/[A-Za-z0-9_-]+#questions)$/u, {
+    message: "Expected an order or task questions link",
+  }),
 });
 export const pendingActionsResponseSchema = z.looseObject({
   pendingActions: z

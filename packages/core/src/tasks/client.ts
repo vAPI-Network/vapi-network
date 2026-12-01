@@ -93,7 +93,19 @@ export type TasksRequestOptions = { signal?: AbortSignal };
 /** Retain the same key when retrying the same mutation. The client never retries automatically. */
 export type TasksMutationOptions = TasksRequestOptions & { idempotencyKey: string };
 
+const tasksClientErrorBrand = Symbol.for("@vapi-network/core/TasksClientError");
+
 export class TasksClientError extends Error {
+  readonly [tasksClientErrorBrand] = true;
+
+  // The CLI and hosted MCP adapter can load separate bundled copies of core.
+  static [Symbol.hasInstance](error: unknown): boolean {
+    return (
+      (this === TasksClientError && error instanceof Error && tasksClientErrorBrand in error) ||
+      super[Symbol.hasInstance](error)
+    );
+  }
+
   constructor(
     readonly code: "invalid_input" | "http" | "invalid_response" | "network" | "timeout",
     message: string,

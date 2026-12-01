@@ -923,6 +923,16 @@ describe("public task questions", () => {
       expect(request.headers.has("authorization")).toBe(false);
   });
 
+  it.each([["browser-channel"], [["browser-channel"]], [{ transport: { version: 2 } }]])(
+    "passes through opaque realtime metadata %j",
+    async (realtime) => {
+      const value = { questions: [question], realtime };
+      const recorder = recordedFetch(json(value));
+      const client = createTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch });
+      await expect(client.questions(ID)).resolves.toEqual(value);
+    },
+  );
+
   it("blocks private destinations on the default questions transport", async () => {
     const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(json({ questions: [] }));
     const client = createTasksClient({ baseUrl: "https://127.0.0.1" });
@@ -945,7 +955,7 @@ describe("public task questions", () => {
       fetch: recorder.fetch,
     });
     const body = "😀".repeat(500);
-    const generated = await client.ask(ID, { body });
+    const generated = await client.ask(ID, { body: ` ${body}\n` });
     expect(generated.questionId).toMatch(
       /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i,
     );
@@ -953,11 +963,11 @@ describe("public task questions", () => {
     for (let attempt = 0; attempt < 2; attempt++)
       await expect(client.ask(ID, { body, questionId })).resolves.toEqual({ question, questionId });
     const answerBody = "😀".repeat(1000);
-    await expect(client.answer(ID, "question /?", { body: answerBody })).resolves.toEqual({
+    await expect(client.answer(ID, "question /?", { body: ` ${answerBody}\n` })).resolves.toEqual({
       question,
     });
     await expect(
-      client.reply(ID, "question /?", { body: answerBody, parentId: "nested-id" }),
+      client.reply(ID, "question /?", { body: ` ${answerBody}\n`, parentId: "nested-id" }),
     ).resolves.toEqual({ reply: questionReply });
     await client.reply(ID, "question /?", { body: "😀" });
     const base = `/api/tasks/${ID}/questions`;
@@ -1007,9 +1017,9 @@ describe("public task questions", () => {
   it("rejects out-of-range code-point lengths and invalid question UUIDs before sending", async () => {
     const recorder = recordedFetch();
     const client = createTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch });
-    for (const body of ["😀".repeat(9), "😀".repeat(501)])
+    for (const body of [` ${"😀".repeat(9)}\n`, "😀".repeat(501)])
       await expect(client.ask(ID, { body })).rejects.toMatchObject({ code: "invalid_input" });
-    for (const body of ["", "😀".repeat(1001)]) {
+    for (const body of [" \n", "😀".repeat(1001)]) {
       await expect(client.answer(ID, OTHER_ID, { body })).rejects.toMatchObject({
         code: "invalid_input",
       });
@@ -1474,7 +1484,14 @@ describe("recorded Tasks v2 boundaries (hosted T7)", () => {
     "//another.example/",
     "/\\another.example/",
     "/\t/another.example/",
-  ])("rejects a pending action with a non-relative deep link %j", async (deepLink) => {
+    "/login",
+    `/tasks/${ID}`,
+    `/tasks/${ID}#other`,
+    "/tasks/vendors/profile#questions",
+    "/orders/../login",
+    "/orders/%2e%2e",
+    "/orders/foo%2fbar",
+  ])("rejects a pending action with an unsupported deep link %j", async (deepLink) => {
     const { v2Pending } = await import("./fixtures/tasks-v2.js");
     const recorder = recordedFetch(
       json({

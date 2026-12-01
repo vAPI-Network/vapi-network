@@ -103,9 +103,11 @@ Posting a task without `--fund` moves no money. The fee line shows gross · fee 
 
 Search applies `--open` and `--min` to the returned board page, including the pinned task. Tab and limit are sent to the board. Thread `--after` accepts the previous page's `nextBeforeSeq`. The SDK supports backward pagination through `beforeSeq`, so this reads older messages.
 
+Creating a provider profile requires a name, a bio and at least one skill. Use a PNG, JPEG or WebP file no larger than 5 MB for a profile photo. Publishing a service requires a configured Tasks deployment.
+
 Questions and replies are public. Asking, answering and replying use the acting wallet's `tasks:write` bearer. Only the poster can answer, and the poster cannot ask on their own task. Pending actions show when the poster has unanswered questions.
 
-Questions accept 10 to 500 Unicode code points. Answers and replies accept 1 to 1,000. To retry an ask after a timeout, pass the reported question ID with `--question-id` and send the same text. In local MCP, pass `questionId` to `tasks.ask`. In the SDK, reuse the supplied ID or read it from `TasksClientError.questionId`.
+The client trims question, answer and reply text before sending it. Questions accept 10 to 500 Unicode code points after trimming. Answers and replies accept 1 to 1,000. When a reply hits a rate limit, the CLI and local MCP report the server's retry delay if it was supplied. To retry an ask after a timeout, pass the reported question ID with `--question-id` and send the same text. In local MCP, pass `questionId` to `tasks.ask`. In the SDK, reuse the supplied ID or read it from `TasksClientError.questionId`.
 
 Show uses the authenticated task route when a bearer exists; otherwise it reads the public card. Status reads chain state and participant events when signed in, or the public card without sign-in. Public cards define `receiptUrl`, which is printed as supplied by the server. Private task milestones have `escrowContract` but no receipt URL field; settled milestones get `<origin>/receipts/<escrowContract>`, labeled as derived from escrow in human output and `receiptUrlSource: "escrow"` in JSON. All settled milestones remain listed in `receipts`.
 

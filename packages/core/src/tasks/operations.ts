@@ -636,7 +636,7 @@ export async function askTask(context: TaskOperationContext, id: string, input: 
       error instanceof TaskOperationError ? error.code : "task_error",
       `${message} Question ID: ${questionId}. Reuse it with the same text to retry.`,
       undefined,
-      { questionId },
+      { ...(error instanceof TaskOperationError ? error.details : {}), questionId },
     );
   }
 }

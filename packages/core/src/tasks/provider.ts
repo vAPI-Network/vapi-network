@@ -109,11 +109,38 @@ export const providerProfileUpdateInputSchema = z
   .strict()
   .refine((body) => Object.keys(body).length > 0, "At least one profile field is required");
 
+const maxUint256 = ((1n << 256n) - 1n).toString();
+const offerPriceBaseUnitsSchema = z
+  .string()
+  .regex(/^[1-9]\d*$/u, "Price must be a positive integer")
+  .refine(
+    (price) =>
+      price.length < maxUint256.length ||
+      (price.length === maxUint256.length && price <= maxUint256),
+    "Price exceeds uint256",
+  );
+
+function checkOfferPriceUsd(price: string) {
+  try {
+    return offerPriceBaseUnitsSchema.safeParse(parseUsdToBaseUnits(price).toString());
+  } catch {
+    return undefined;
+  }
+}
+
+export const offerPriceUsdSchema = z
+  .string()
+  .regex(/^\d+(?:\.\d{1,6})?$/u)
+  .refine(
+    (price) => checkOfferPriceUsd(price)?.success === true,
+    "Price must be positive and fit in uint256 base units",
+  );
+
 export const offerPackageSchema = z
   .object({
     tier: z.enum(TASK_OFFER_TIERS),
     summary: z.string().trim().min(L.packageSummaryMin).max(240),
-    priceBaseUnits: z.string().regex(/^[1-9]\d*$/u, "Price must be a positive integer"),
+    priceBaseUnits: offerPriceBaseUnitsSchema,
     deliveryTimeSeconds: z
       .number()
       .int()
@@ -248,15 +275,13 @@ export function offerPackage(input: {
 }): OfferPackage {
   if (!(TASK_OFFER_TIERS as readonly string[]).includes(input.tier))
     throw new TaskInputError(`Package tier must be ${TASK_OFFER_TIERS.join(", ")}.`);
-  let price: bigint;
-  try {
-    price = parseUsdToBaseUnits(input.priceUsd);
-  } catch {
+  const price = checkOfferPriceUsd(input.priceUsd);
+  if (!price)
     throw new TaskInputError(
       `Package ${input.tier}: the price must be a USD amount with at most six decimals.`,
     );
-  }
-  if (price <= 0n) throw new TaskInputError(`Package ${input.tier}: the price must be positive.`);
+  if (!price.success)
+    throw new TaskInputError(`Package ${input.tier}: ${price.error.issues[0]!.message}.`);
   const summary = input.summary.trim();
   if (summary.length < L.packageSummaryMin || summary.length > L.packageSummaryMax)
     throw new TaskInputError(
@@ -265,7 +290,7 @@ export function offerPackage(input: {
   return {
     tier: input.tier as TaskOfferTier,
     summary,
-    priceBaseUnits: price.toString(),
+    priceBaseUnits: price.data,
     deliveryTimeSeconds: parseOfferDeliveryTime(input.deliveryTime),
     revisionCount: null,
     inclusions: [summary],

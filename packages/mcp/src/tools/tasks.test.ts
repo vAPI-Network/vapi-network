@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -159,7 +159,7 @@ describe("public task questions tools", () => {
     const responses = [
       {
         questions: [question],
-        realtime: { topic: "topic", token: "browser-token", expiresAt: NOW },
+        realtime: { channels: ["browser-channel"] },
       },
       { question },
       { question: answered },
@@ -175,11 +175,11 @@ describe("public task questions tools", () => {
 
     const calls = [
       ["questions", { id: ID }, { questions: [question] }],
-      ["ask", { id: ID, wallet: "main", text, questionId }, { question, questionId }],
-      ["answer", { id: ID, wallet: "main", text: "Yes.", questionId }, { question: answered }],
+      ["ask", { id: ID, wallet: "main", text: ` ${text}\n`, questionId }, { question, questionId }],
+      ["answer", { id: ID, wallet: "main", text: " Yes.\n", questionId }, { question: answered }],
       [
         "reply",
-        { id: ID, wallet: "main", text: "Thanks!", questionId, parentId: "parent-id" },
+        { id: ID, wallet: "main", text: " Thanks!\n", questionId, parentId: "parent-id" },
         { reply },
       ],
     ] as const;
@@ -229,6 +229,27 @@ describe("public task questions tools", () => {
       message: expect.stringContaining(questionId),
     });
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the raw Retry-After header for reply limits", async () => {
+    const retryAfter = "Thu, 08 Oct 2026 12:01:00 GMT";
+    const fetch = vi.fn(async () =>
+      Response.json(
+        { error: { code: "reply_limit", message: "Too many replies." } },
+        { status: 429, headers: { "Retry-After": retryAfter } },
+      ),
+    );
+    const { server } = await watchServer({ now: () => new Date(NOW) }, fetch);
+    const result = await server.callTool({
+      name: "tasks.reply",
+      arguments: { id: ID, questionId, text: "Thanks!" },
+    });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0]!.text)).toEqual({
+      code: "reply_limit",
+      message: "Too many replies.",
+      retryAfter,
+    });
   });
 
   it("surfaces pending answers for the poster", async () => {
@@ -2889,13 +2910,51 @@ describe("tasks.profile and tasks.offer", () => {
     active: true,
   };
 
+  it("checks sign-in before looking up the profile photo", async () => {
+    const { server, store, home } = await watchServer({ now: () => new Date(NOW) });
+    await store.clearLink("main");
+    const result = await server.callTool({
+      name: "tasks.profile",
+      arguments: { photoPath: join(home, "missing.png") },
+    });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0]!.text)).toMatchObject({ code: "not_signed_in" });
+  });
+
+  it("refuses a photo above the avatar size limit before reading it", async () => {
+    const uploadFile = vi.fn();
+    const { server, home } = await watchServer({
+      client: { uploadFile } as unknown as TasksClient,
+      now: () => new Date(NOW),
+    });
+    const photoPath = join(home, "large.png");
+    await writeFile(photoPath, "");
+    // A sparse file larger than Node's readFile limit must reach the avatar size check first.
+    await truncate(photoPath, 2 ** 31);
+    const result = await server.callTool({ name: "tasks.profile", arguments: { photoPath } });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+      code: "invalid_input",
+      message: expect.stringContaining("at most 5 MB"),
+    });
+    expect(uploadFile).not.toHaveBeenCalled();
+  });
+
+  it("describes required profile skills without promising a headline", async () => {
+    const { server } = await watchServer({ now: () => new Date(NOW) });
+    const { tools } = await server.listTools();
+    const description = tools.find(({ name }) => name === "tasks.profile")?.description;
+    expect(description).toContain("displayName, bio and skills");
+    expect(description).not.toMatch(/skill[^.]*headline/iu);
+  });
+
   it("reads and updates the provider profile and publishes and pauses services without signing", async () => {
     const home = await mkdtemp(join(tmpdir(), "vapi-mcp-provider-"));
     cleanups.push(() => rm(home, { recursive: true, force: true }));
     const photo = join(home, "me.webp");
-    await writeFile(photo, new Uint8Array([1, 2, 3]));
+    await writeFile(photo, Buffer.from("RIFF0000WEBP", "ascii"));
     const client = {
-      deployment: vi.fn(async () => ({ configured: false, network: "eip155:8453" })),
+      deployment: vi.fn(async () => ({ configured: true, network: "eip155:8453" })),
       providerProfile: vi.fn(async () => ({ vendorProfile: { ...profile, listings: [offer] } })),
       updateProviderProfile: vi.fn(async () => ({
         vendorProfile: { ...profile, photoFileId: ESCROW },

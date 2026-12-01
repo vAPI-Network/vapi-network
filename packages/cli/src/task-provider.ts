@@ -1,16 +1,19 @@
 import { readFile } from "node:fs/promises";
 
+import { getCanonicalX402Usdc } from "@vapi-network/core";
 import {
   formatBaseUnitsUsd,
   parseOfferPackage,
   providerOfferTask,
   providerProfileTask,
+  readProviderPhoto,
   type OfferView,
   type ProviderProfileOutcome,
 } from "@vapi-network/core/tasks";
+import { formatUnits } from "viem";
 
 import { parseArguments, UsageError, type CliDependencies, type CliIo } from "./cli.js";
-import { readTaskFile, signedIn, taskContext, taskOutput } from "./task.js";
+import { signedIn, taskContext, taskOutput } from "./task.js";
 
 type Parsed = ReturnType<typeof parseArguments>;
 
@@ -51,13 +54,22 @@ function days(seconds: number): string {
   return `${Math.round(seconds / 60)}m`;
 }
 
+function offerPrice(offer: OfferView, baseUnits: string): string {
+  const asset = offer.asset.toLowerCase();
+  const usdc = getCanonicalX402Usdc(offer.network)?.usdc.toLowerCase();
+  if (asset === "usdc" || (usdc && (asset === usdc || asset === `${offer.network}/erc20:${usdc}`)))
+    return `$${formatBaseUnitsUsd(baseUnits)} USDC`;
+  if (asset === "eth") return `${formatUnits(BigInt(baseUnits), 18)} ETH`;
+  return `${baseUnits} base units (${offer.asset})`;
+}
+
 function offerLines(offers: readonly OfferView[]): string[] {
   if (!offers.length) return ["No services yet. Publish one with vapi task offer --title …."];
   return offers.flatMap((offer) => [
     `${offer.id} · ${offer.title} · ${offer.active ? "live" : "paused"}`,
     ...offer.packages.map(
       (item) =>
-        `  ${item.tier} · $${formatBaseUnitsUsd(item.priceBaseUnits)} USDC · ${days(item.deliveryTimeSeconds)} · ${item.summary}`,
+        `  ${item.tier} · ${offerPrice(offer, item.priceBaseUnits)} · ${days(item.deliveryTimeSeconds)} · ${item.summary}`,
     ),
   ]);
 }
@@ -99,6 +111,8 @@ export async function taskProviderCommand(
   if (verb === "profile") {
     if (parsed.one("--photo") !== undefined && parsed.has("--remove-photo"))
       throw new UsageError("--photo and --remove-photo cannot be used together.");
+    const context = await taskContext(parsed, io, dependencies);
+    signedIn(context);
     const bioPath = parsed.one("--bio");
     const photoPath = parsed.one("--photo");
     const changes = {
@@ -107,11 +121,9 @@ export async function taskProviderCommand(
       ...(parsed.many("--skill").length ? { skills: parsed.many("--skill") } : {}),
       ...(parsed.many("--language").length ? { languages: parsed.many("--language") } : {}),
       ...(parsed.one("--location") === undefined ? {} : { location: parsed.one("--location")! }),
-      ...(photoPath === undefined ? {} : { photo: await readTaskFile(photoPath) }),
+      ...(photoPath === undefined ? {} : { photo: await readProviderPhoto(photoPath) }),
       ...(parsed.has("--remove-photo") ? { removePhoto: true } : {}),
     };
-    const context = await taskContext(parsed, io, dependencies);
-    signedIn(context);
     const outcome = await providerProfileTask(context, changes);
     taskOutput(io, json, context, verb, outcome, profileLines(outcome, context.baseUrl));
     return;

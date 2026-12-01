@@ -245,13 +245,16 @@ export const listOrdersQuerySchema = z.object({
 });
 export const listMessagesQuerySchema = z.object({ beforeSeq: z.number().int().min(1).optional() });
 function questionText(min: number, max: number) {
-  return z.string().refine(
-    (body) => {
-      const length = Array.from(body).length;
-      return length >= min && length <= max;
-    },
-    { message: `Text must be between ${min} and ${max} Unicode code points.` },
-  );
+  return z
+    .string()
+    .trim()
+    .refine(
+      (body) => {
+        const length = Array.from(body).length;
+        return length >= min && length <= max;
+      },
+      { message: `Text must be between ${min} and ${max} Unicode code points.` },
+    );
 }
 export const taskQuestionBodySchema = questionText(10, 500);
 export const taskQuestionAnswerBodySchema = questionText(1, 1000);
@@ -1054,10 +1057,7 @@ export const tasksResponseSchemas = {
   sendMessage: z.looseObject({ message: messageSchema }),
   questions: z.looseObject({
     questions: z.array(taskQuestionSchema),
-    realtime: z
-      .looseObject({ topic: z.string(), token: z.string(), expiresAt: z.string() })
-      .nullable()
-      .default(null),
+    realtime: z.unknown().default(null),
   }),
   ask: z.looseObject({ question: taskQuestionSchema }),
   answer: z.looseObject({ question: taskQuestionSchema }),

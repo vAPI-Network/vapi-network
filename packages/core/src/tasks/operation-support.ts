@@ -166,6 +166,8 @@ export async function taskRequest<T>(
       throw new TaskOperationError(
         error.serverCode ?? (error.status ? `http_${error.status}` : error.code),
         error.message,
+        undefined,
+        error.retryAfter === undefined ? undefined : { retryAfter: error.retryAfter },
       );
     }
     throw error;

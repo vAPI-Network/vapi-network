@@ -1433,11 +1433,11 @@ describe("vapi task", () => {
       return Response.json(requests.length === 1 ? { question } : { reply });
     });
 
-    expect((await invoke(["answer", ID, KEY, "Yes."], dependencies)).value).toMatchObject({
+    expect((await invoke(["answer", ID, KEY, " Yes.\n"], dependencies)).value).toMatchObject({
       question,
     });
     expect(
-      (await invoke(["reply", ID, KEY, "Thanks!", "--parent", "parent-id"], dependencies)).value,
+      (await invoke(["reply", ID, KEY, " Thanks!\n", "--parent", "parent-id"], dependencies)).value,
     ).toMatchObject({ reply });
     expect(
       requests.map((request) => [
@@ -1467,6 +1467,29 @@ describe("vapi task", () => {
     const result = await invoke([...args], dependencies);
     expect(result.code).toBe(1);
     expect(result.value).toMatchObject({ ok: false, error: { code } });
+  });
+
+  it.each([
+    ["60", "Retry after 60 seconds."],
+    ["Thu, 08 Oct 2026 12:01:00 GMT", "Thu, 08 Oct 2026 12:01:00 GMT"],
+  ])("shows Retry-After in JSON and stderr for %s", async (retryAfter, hint) => {
+    const { dependencies } = await fixture();
+    delete dependencies.tasks!.client;
+    dependencies.fetchImpl = vi.fn(async () =>
+      Response.json(
+        { error: { code: "reply_limit", message: "Too many replies." } },
+        { status: 429, headers: { "Retry-After": retryAfter } },
+      ),
+    );
+    const args = ["reply", ID, KEY, "Thanks!"];
+    expect((await invoke(args, dependencies)).value).toMatchObject({
+      ok: false,
+      error: { code: "reply_limit" },
+      retryAfter,
+    });
+    const human = await invoke(args, dependencies, false);
+    expect(human.code).toBe(1);
+    expect(human.stderr.join("\n")).toContain(hint);
   });
 
   it("resolves account aliases, VAPI_WALLET, origin and the stored bearer", async () => {
@@ -3620,14 +3643,18 @@ describe("Tasks v2 terminal verbs", () => {
       `Build a page · deliver · $30.00 USDC · due 2026-10-11T12:00:00.000Z · https://api.vapinetwork.ai/orders/${ID}`,
     );
   });
-  it("renders pending answers with the server summary and questions link", async () => {
+  it.each([
+    { label: "2 unanswered questions" },
+    { label: "2 unanswered questions", summary: "Old summary" },
+    { summary: "2 unanswered questions" },
+  ])("renders pending answers with the count and questions link for %j", async (count) => {
     const answer = {
       orderId: ID,
       title: "Build a page",
       action: "answer",
       role: "poster",
       clientVerb: "answer",
-      summary: "2 unanswered questions",
+      ...count,
       deepLink: `/tasks/${ID}#questions`,
     };
     const client = fakeClient({
@@ -4408,10 +4435,51 @@ describe("vapi task profile and offer", () => {
     expect(client.updateProviderProfile).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["ETH", "1250000000000000000", "1.25 ETH"],
+    ["eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "1250000", "$1.25 USDC"],
+    ["unknown-token", "1250000000000000000", "1250000000000000000 base units (unknown-token)"],
+  ])("renders the price in the service asset %s", async (asset, priceBaseUnits, expected) => {
+    const listing = {
+      ...offer,
+      asset,
+      packages: [{ ...offer.packages[0]!, priceBaseUnits }],
+    };
+    const client = fakeClient({
+      providerProfile: vi.fn(async () => ({
+        vendorProfile: { ...providerProfile(), listings: [listing] },
+      })),
+    });
+    const { dependencies } = await fixture(true, client);
+    for (const verb of ["profile", "offer"]) {
+      const result = await invoke([verb], dependencies, false);
+      expect(result.code).toBe(0);
+      expect(result.stdout.join("\n")).toContain(`starter · ${expected} · 3d`);
+    }
+  });
+
+  it("documents the required profile skills without promising a headline", async () => {
+    const result = await invoke(["--help"], {});
+    expect(result.value!.help).toContain("at least one --skill");
+    expect(result.value!.help).not.toMatch(/skill[^.]*headline/iu);
+  });
+
+  it("refuses photo files without a matching image signature before uploading", async () => {
+    const { home, dependencies, client } = await fixture(true);
+    const photo = join(home, "me.png");
+    await writeFile(photo, "not an image");
+    const result = await invoke(["profile", "--photo", photo], dependencies);
+    expect(result.value).toMatchObject({
+      ok: false,
+      error: { code: "usage_error", message: expect.stringContaining("PNG, JPEG or WebP") },
+    });
+    expect(client.uploadFile).not.toHaveBeenCalled();
+  });
+
   it("creates a profile with a photo uploaded as an avatar, then sets the location", async () => {
     const { home, dependencies } = await fixture(true);
     const photo = join(home, "me.png");
-    await writeFile(photo, new Uint8Array([137, 80, 78, 71]));
+    await writeFile(photo, new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]));
     const client = fakeClient({
       providerProfile: vi.fn(async () => ({ vendorProfile: null })),
       createProviderProfile: vi.fn(async () => ({
@@ -4478,6 +4546,7 @@ describe("vapi task profile and offer", () => {
     [["offer", OFFER_ID, "--pause", "--resume"], "cannot be used together"],
     [["offer", "--title", "Landing pages"], "title, a description and at least one package"],
     [["offer", OFFER_ID, "--package", "starter:150:3d"], "A package is <tier>"],
+    [["offer", OFFER_ID, "--package", `starter:${1n << 256n}:3d:One landing page`], "uint256"],
     [["offer", OFFER_ID, "--category", "art"], "Category must be"],
     [["offer", ID, ID], "Too many positional arguments."],
   ])("refuses %j as usage", async (argv, message) => {
@@ -4611,9 +4680,9 @@ describe("vapi task profile and offer", () => {
     );
   });
 
-  it("needs sign-in", async () => {
-    const { dependencies } = await fixture(false);
-    const result = await invoke(["profile"], dependencies);
+  it("needs sign-in before accessing the profile photo", async () => {
+    const { dependencies, home } = await fixture(false);
+    const result = await invoke(["profile", "--photo", join(home, "missing.png")], dependencies);
     expect(result.code).toBe(1);
     expect(result.value).toMatchObject({ ok: false, error: { code: "not_signed_in" } });
   });
