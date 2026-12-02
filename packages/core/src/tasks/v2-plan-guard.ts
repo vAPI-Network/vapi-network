@@ -167,6 +167,11 @@ export type VerifiedV2Target = {
   /** Verified escrow terms: the registered clone's terms(), or accepted creation terms. */
   terms?: V2EscrowTerms;
   milestones: Array<{ amount: bigint; deadline: bigint; status: number }>;
+  /**
+   * The contract whose MIN_WORK_TIME bounds funding deadlines: the factory implementation while
+   * the clone is not created yet (its code does not exist), otherwise the clone itself.
+   */
+  deadlineSource?: Address;
   /** Exact factory prediction inputs (predictEscrow / predictBountyEscrow / predictPool). */
   creationArgs?: readonly unknown[];
 };
@@ -563,9 +568,16 @@ export async function verifyV2Target(
     verifyAcceptedCreation(options, view, pin, creationArgs, pool, chainId, fresh);
     candidate = await predict(creationArgs);
   }
+  // A first funding names a clone that does not exist yet: the approval of a fresh clone, or
+  // vAPI's ERC-3009 intent (one ReceiveWithAuthorization to the predicted clone, created only
+  // after the signature is confirmed). Derive the creation arguments from the accepted terms
+  // and the pinned factory's live fee, and trust only the factory's own prediction for them.
+  // An authorization can be redeemed only by its `to` contract, and that address exists only
+  // as the clone of exactly these arguments, so the signature is bound to the accepted order.
+  const signatureIntent = !plan && intent.success;
   if (
     action.action === "fund" &&
-    plan?.step === "v2-approve-usdc" &&
+    (plan?.step === "v2-approve-usdc" || signatureIntent) &&
     (!candidate || !(await isRegistered(candidate)))
   ) {
     fresh = await creationPolicy(rpc, pin, pool);
@@ -583,9 +595,9 @@ export async function verifyV2Target(
       "The V2 target cannot be independently verified from this response. A registered target or verifiable funding creation terms are required.",
     );
   if (!(await isRegistered(candidate))) {
-    // The hosted signature intent has no frozen creation arguments: never sign
-    // a redeemable authorization to its unverified predicted address.
-    if (action.action !== "fund" || !plan || !creationArgs || !fresh)
+    // Only a first funding may name an unregistered clone, and only with creation arguments
+    // this client derived or checked itself (above): never sign toward an unverified address.
+    if (action.action !== "fund" || (!plan && !signatureIntent) || !creationArgs || !fresh)
       return v2GuardFailure("The V2 target is not registered by the locally pinned factory.");
     const expectedCreation = acceptedCreationArgs(options, view, pin, chainId, fresh);
     if (canon(creationArgs) !== canon(expectedCreation))
@@ -593,10 +605,17 @@ export async function verifyV2Target(
     verifyActor(action, options.account.address, address.parse(order.clientAddress));
     const terms = pool ? undefined : escrowTermsSchema.parse(creationArgs[0]);
     verifyBinding(candidate, terms?.termsHash ?? hash.parse(creationArgs[4]));
+    let deadlineSource: Address | undefined;
+    let freshMilestones: VerifiedV2Target["milestones"] = [];
     if (!pool && !bounty) {
       const implementation = address.parse(
         await v2Read(rpc, factory, escrowFactoryV2Abi, "implementation"),
       );
+      deadlineSource = implementation;
+      freshMilestones = z
+        .array(milestoneSchema)
+        .parse(creationArgs[1])
+        .map((m) => ({ amount: m.amount, deadline: m.deadline, status: 0 }));
       if (
         !same(await v2Read(rpc, implementation, escrowV2Abi, "FACTORY"), factory) ||
         !same(await v2Read(rpc, implementation, escrowV2Abi, "USDC"), pin.usdc)
@@ -627,7 +646,9 @@ export async function verifyV2Target(
       feeBp: fresh.feeBp,
       termsHash: terms?.termsHash ?? hash.parse(creationArgs[4]),
       ...(terms ? { terms } : {}),
-      milestones: [],
+      // The accepted milestones, so the signing-block deadline check covers the new clone too.
+      milestones: freshMilestones,
+      ...(deadlineSource ? { deadlineSource } : {}),
       creationArgs,
     };
   }
@@ -759,7 +780,7 @@ export async function verifyV2TypedData(
     if (!target.pool && !target.bounty)
       await verifyFundingDeadlines(
         target.rpc,
-        target.escrow,
+        target.deadlineSource ?? target.escrow,
         target.milestones.map((m) => m.deadline),
         block.timestamp,
       );
