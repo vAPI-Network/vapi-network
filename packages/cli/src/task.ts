@@ -1904,7 +1904,9 @@ function poolClaimLines(result: PoolClaimsResponse): string[] {
     ...result.claims.map((claim) => {
       // Proof, status and reason come from the claimant or the server: never raw on a terminal.
       const proof = claim.proof.map((item) => terminalText(item.value, "label")).join(" | ");
-      const reason = claim.checker.reason ? ` (${terminalText(claim.checker.reason, "label")})` : "";
+      const reason = claim.checker.reason
+        ? ` (${terminalText(claim.checker.reason, "label")})`
+        : "";
       const checker = `checker ${terminalText(claim.checker.status, "label")}${reason}`;
       const payout = claim.confirmedPayout
         ? `paid $${formatBaseUnitsUsd(claim.confirmedPayout.net)} USDC (${terminalText(claim.confirmedPayout.txHash, "label")})`
