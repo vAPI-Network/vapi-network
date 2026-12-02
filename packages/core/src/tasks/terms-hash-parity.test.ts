@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+
+import { acceptedV2TermsHash } from "./v2-plan-guard.js";
+import { TRUSTED_TASKS_V2_DEPLOYMENTS } from "./v2-trust.js";
+import type { GetOrderResponse } from "./types.js";
+
+const BASE = TRUSTED_TASKS_V2_DEPLOYMENTS[8453]!;
+
+/**
+ * A pool posted on Base mainnet on 2026-12-02 (order 0eb0adc1…). vAPI froze its terms with the
+ * declared `share` field, and the pinned pool factory predicts vAPI's funding address
+ * 0x96d5Bd72E199feE7F9e198694bf08642C9aEe021 only for this terms hash.
+ */
+const mainnetPool = {
+  workOrder: {
+    id: "0eb0adc1-5cf8-4b66-aa8d-21e6f0a90488",
+    title: "Pilot test: submit a test username",
+    description:
+      "Pilot test pool (vAPI team). Claim with your vAPI ID and submit a test username as text. Reward 0.01 USDC per claim, one claim per wallet.",
+    clientAddress: "0x39733bd6670b1d0ea1ec081f8b2137663bc2d510",
+    terms: {
+      shape: "pool",
+      proofSpec: { items: [{ preset: "text" }], anyOf: false },
+      checkin: "none",
+      pool: {
+        rewardPerClaimBaseUnits: "10000",
+        budgetBaseUnits: "20000",
+        gate: "open",
+        verifier: "poster",
+        openCheck: "vapi-id",
+      },
+      liveness: { nextDueAt: null, stalledAt: null, cadence: "none", canCancelRemainderAt: null },
+      share: { public: false },
+    },
+    market: {
+      budget: { network: "eip155:8453", asset: "USDC", amountBaseUnits: "20000" },
+      deadlineAt: "2026-12-02T17:45:54.632Z",
+    },
+  },
+} as unknown as GetOrderResponse;
+
+function withTerms(view: GetOrderResponse, terms: Record<string, unknown>): GetOrderResponse {
+  return { ...view, workOrder: { ...view.workOrder, terms } } as unknown as GetOrderResponse;
+}
+
+const task = {
+  workOrder: {
+    ...mainnetPool.workOrder,
+    terms: {
+      shape: "task",
+      checkin: "none",
+      milestones: [
+        {
+          index: 1,
+          amountBaseUnits: "1000000",
+          acceptance: "Deliver the page",
+          deadlineAt: "2026-12-09T12:00:00.000Z",
+        },
+      ],
+    },
+    market: {
+      budget: { network: "eip155:8453", asset: "USDC", amountBaseUnits: "1000000" },
+      deadlineAt: "2026-12-09T12:00:00.000Z",
+    },
+  },
+} as unknown as GetOrderResponse;
+
+describe("terms hash parity with vAPI's declared order terms", () => {
+  it("hashes a mainnet pool exactly as vAPI froze it, including share", () => {
+    expect(acceptedV2TermsHash(mainnetPool, BASE, 0n)).toBe(
+      "0x37e5666efa834f366bef6bc7910c3a073a590fb938832f88cf76b5b4a9a54f2c",
+    );
+  });
+
+  it.each([
+    ["share", { share: { public: true } }],
+    ["skills", { skills: ["design"] }],
+    ["location", { location: { lat: 52.37, lng: 4.9 } }],
+  ])("binds the declared %s field into a task's terms hash", (_field, extra) => {
+    const terms = task.workOrder.terms as Record<string, unknown>;
+    expect(acceptedV2TermsHash(withTerms(task, { ...terms, ...extra }), BASE, 604800n)).not.toBe(
+      acceptedV2TermsHash(task, BASE, 604800n),
+    );
+  });
+});
