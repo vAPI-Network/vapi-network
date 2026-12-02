@@ -360,7 +360,7 @@ describe("x402 v2 challenge parsing", () => {
       outcome: "declined_policy",
       quote: { amountAtomic: "2500" },
       policy: { capsApplied: true },
-      client: { name: "vapi-network", version: "0.17.2" },
+      client: { name: "vapi-network", version: "0.17.3" },
       error: { code: "spend_cap_exceeded" },
     });
     expect(receipt).not.toHaveProperty("payer");

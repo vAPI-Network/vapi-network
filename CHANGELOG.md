@@ -12,6 +12,12 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+## 0.17.3 - 2026-12-02
+
+The first funding of a new pool, task or bounty on Base mainnet goes through again.
+
+- The client hashes the declared `share`, `skills` and `location` order terms the way vAPI does. Without them it predicted another escrow address than vAPI and refused the funding with `v2_plan_mismatch`; nothing was signed.
+
 ## 0.17.2 - 2026-12-02
 
 `vapi task post --fund` and `vapi task fund` fund a new task, bounty or pool on Base mainnet again.
