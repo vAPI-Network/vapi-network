@@ -1812,6 +1812,7 @@ it("closes an open vAPI ID pool as its poster and refunds the remainder to the p
     if (call.functionName === "rewardPerClaim") return 20000000n;
     if (call.functionName === "deadline") return BigInt(Date.parse(DEADLINE) / 1000);
     if (call.functionName === "gate") return 1;
+    if (call.functionName === "balanceOf") return 80000000n;
     return original(call);
   });
   f.prepared.operation.plan.data = encodeFunctionData({
@@ -1820,10 +1821,56 @@ it("closes an open vAPI ID pool as its poster and refunds the remainder to the p
   });
   expect(await f.execute({ ...f.input, write: { action: "close" } })).toMatchObject({
     ok: true,
+    money: { gross: { usd: "80.00" } },
     operation: { step: "v2-close", state: "confirmed" },
   });
   expect(f.sign).toHaveBeenCalledTimes(1);
 });
+
+it.each(["close", "pay-claim"] as const)(
+  "refuses %s calldata with bytes beyond the decoded call",
+  async (kind) => {
+    const f = await fixture(kind === "close" ? "v2-close" : "v2-pay-claim");
+    Object.assign(f.view.workOrder, {
+      terms: {
+        shape: "pool",
+        pool: {
+          rewardPerClaimBaseUnits: "20000000",
+          budgetBaseUnits: "100000000",
+          gate: "open",
+          verifier: "poster",
+          openCheck: "vapi-id",
+        },
+      },
+      market: { ...f.view.workOrder.market, deadlineAt: DEADLINE },
+    });
+    const original = f.rpc.readContract.getMockImplementation()!;
+    f.rpc.readContract.mockImplementation(async (call) => {
+      if (call.functionName === "poster") return f.view.workOrder.clientAddress;
+      if (call.functionName === "verifier") return account.address;
+      if (call.functionName === "rewardPerClaim") return 20000000n;
+      if (call.functionName === "deadline") return BigInt(Date.parse(DEADLINE) / 1000);
+      if (call.functionName === "gate") return 1;
+      if (call.functionName === "balanceOf") return 80000000n;
+      return original(call);
+    });
+    const exact =
+      kind === "close"
+        ? encodeFunctionData({ abi: bountyPoolV1Abi, functionName: "close" })
+        : encodeFunctionData({
+            abi: bountyPoolV1Abi,
+            functionName: "payClaim",
+            args: [WORKER, `0x${"12".repeat(32)}`],
+          });
+    f.prepared.operation.plan.data = `${exact}deadbeef`;
+    const write =
+      kind === "close"
+        ? { action: "close" as const }
+        : { action: "pay-claim" as const, claimant: WORKER };
+    await expect(f.execute({ ...f.input, write })).rejects.toThrow(/beyond the decoded call/u);
+    expect(f.sign).not.toHaveBeenCalled();
+  },
+);
 
 it("refuses to sign a pool close against a task escrow", async () => {
   const f = await fixture("v2-close");

@@ -685,13 +685,16 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
         { ...call, body: {} },
       );
     },
-    poolClaims(id: string, call: TasksRequestOptions = {}) {
-      return request(
+    async poolClaims(id: string, call: TasksRequestOptions = {}) {
+      const result = await request(
         `/v1/work-orders/${segment(id)}/pool/claims`,
         "GET",
         tasksResponseSchemas.poolClaims,
         call,
       );
+      if (result.workOrderId.toLowerCase() !== id.toLowerCase())
+        throw new TasksClientError("invalid_response", "Pool claims are for another work order.");
+      return result;
     },
     chainState(id: string, call: TasksRequestOptions = {}) {
       return request(
@@ -1101,6 +1104,7 @@ export type TasksClientV2 = TasksClient &
       | "checkin"
       | "pending"
       | "questions"
+      | "poolClaims"
       | "ask"
       | "answer"
       | "reply"

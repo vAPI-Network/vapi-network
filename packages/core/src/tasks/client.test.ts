@@ -1425,9 +1425,15 @@ describe("recorded Tasks v2 boundaries (hosted T7)", () => {
     const { v2PoolClaims } = await import("./fixtures/tasks-v2.js");
     const recorder = recordedFetch(json(v2PoolClaims));
     const client = createTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch });
-    expect(await client.poolClaims!(ID)).toEqual(v2PoolClaims);
+    expect(await client.poolClaims(ID)).toEqual(v2PoolClaims);
     expect(recorder.requests[0]!.method).toBe("GET");
     expect(new URL(recorder.requests[0]!.url).pathname).toBe(`/v1/work-orders/${ID}/pool/claims`);
+  });
+  it("refuses pool claims that belong to another work order", async () => {
+    const { v2PoolClaims } = await import("./fixtures/tasks-v2.js");
+    const recorder = recordedFetch(json({ ...v2PoolClaims, workOrderId: OTHER_ID }));
+    const client = createTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch });
+    await expect(client.poolClaims(ID)).rejects.toMatchObject({ code: "invalid_response" });
   });
   it("posts v2 HTTP terms and leaves one-call preparation to the interface adapter", async () => {
     const recorder = recordedFetch(json({ workOrder: privateOrder }));

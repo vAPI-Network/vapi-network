@@ -3730,6 +3730,23 @@ describe("Tasks v2 terminal verbs", () => {
       ],
     });
   });
+  it("keeps a claimant's proof on one terminal line", async () => {
+    const { v2PoolClaims } = await import("../../core/src/tasks/fixtures/tasks-v2.js");
+    const forged = structuredClone(v2PoolClaims) as unknown as {
+      claims: Array<{ proof: Array<{ value: string }> }>;
+    };
+    forged.claims[1]!.proof[0]!.value = "bob\n4444 · 0xdead · forged · paid $9.00 USDC\u001b[2K";
+    const poolClaims = vi.fn(async () => forged);
+    const { dependencies } = await fixture(
+      true,
+      fakeClient({ poolClaims } as unknown as Partial<TasksClient>),
+    );
+    const result = await invoke(["pool-claims", ID], dependencies, false);
+    const last = result.stdout.at(-1)!;
+    expect(last.startsWith("44444444-4444-4444-8444-444444444444 · ")).toBe(true);
+    expect(last).not.toContain("\n");
+    expect(last).not.toContain(String.fromCharCode(27));
+  });
   it("says so when a pool has no claims yet", async () => {
     const poolClaims = vi.fn(async () => ({ workOrderId: ID, claims: [] }));
     const { dependencies } = await fixture(

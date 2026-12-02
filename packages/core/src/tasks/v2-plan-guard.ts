@@ -1,5 +1,6 @@
 import {
   decodeFunctionData,
+  encodeFunctionData,
   getAddress,
   isAddressEqual,
   keccak256,
@@ -551,7 +552,7 @@ export async function verifyV2Target(
   let creationArgs: readonly unknown[] | undefined;
   let fresh: CreationPolicy | undefined;
   if (action.action === "fund" && plan && same(plan.to, factory)) {
-    const decoded = decodeFunctionData({ abi: factoryAbi, data: plan.data });
+    const decoded = decodeExactCalldata({ abi: factoryAbi, data: plan.data });
     const names = pool ? ["createPool"] : ["createEscrow", "createAndFundWithAuthorization"];
     if (!names.includes(decoded.functionName))
       return v2GuardFailure("Unexpected V2 factory funding selector.");
@@ -920,14 +921,14 @@ export async function verifyV2Plan(
       !same(plan.to, target.pin.usdc)
     )
       return v2GuardFailure("Unexpected USDC approval step or destination.");
-    const decoded = decodeFunctionData({ abi: approvalAbi, data: plan.data });
+    const decoded = decodeExactCalldata({ abi: approvalAbi, data: plan.data });
     // Funding, dispute fees and the worker bond all approve the verified clone.
     if (!same(decoded.args[0], target.escrow) || decoded.args[1] !== pays)
       return v2GuardFailure("USDC approval spender or amount mismatch.");
     return;
   }
   if (action.action === "fund" && same(plan.to, target.factory)) {
-    const decoded = decodeFunctionData({
+    const decoded = decodeExactCalldata({
       abi: target.pool ? bountyPoolFactoryV1Abi : escrowFactoryV2Abi,
       data: plan.data,
     });
@@ -972,7 +973,7 @@ export async function verifyV2Plan(
     if (registry === zeroAddress || !same(plan.to, registry) || plan.step !== `v2-${action.action}`)
       return v2GuardFailure("Pruning must target the verified resolver's reviewer registry.");
     return bind(
-      decodeFunctionData({ abi: reviewerRegistryV2Abi, data: plan.data }),
+      decodeExactCalldata({ abi: reviewerRegistryV2Abi, data: plan.data }),
       [action.action === "prune-reviewer" ? "pruneReviewer" : "pruneReviewers"],
       [
         action.action === "prune-reviewer"
@@ -987,7 +988,7 @@ export async function verifyV2Plan(
       return v2GuardFailure(
         "Jury plan step or destination differs from the verified escrow's dispute resolver.",
       );
-    const decoded = decodeFunctionData({ abi: disputeResolverV3Abi, data: plan.data });
+    const decoded = decodeExactCalldata({ abi: disputeResolverV3Abi, data: plan.data });
     const at = [target.escrow, action.i] as const;
     switch (action.action) {
       case "open-jury":
@@ -1029,12 +1030,12 @@ export async function verifyV2Plan(
     if (target.pool) return v2GuardFailure("Owed credits are claimed from a task escrow.");
     // plan.from is bound to the operation's expected actor, which the executor binds to the wallet.
     return bind(
-      decodeFunctionData({ abi: target.abi, data: plan.data }),
+      decodeExactCalldata({ abi: target.abi, data: plan.data }),
       ["claimOwed"],
       [getAddress(action.to ?? plan.from)],
     );
   }
-  const decoded = decodeFunctionData({ abi: target.abi, data: plan.data });
+  const decoded = decodeExactCalldata({ abi: target.abi, data: plan.data });
   const args = decoded.args ?? [];
   const taskOnly = () => {
     if (target.pool || target.bounty)
@@ -1209,4 +1210,23 @@ export async function verifyUnmatchedSettlement(
   if (!same(onchain.raisedBy, data.raisedBy))
     return v2GuardFailure("The unmatched dispute opener differs from its verified chain case.");
   return { gross: milestone.amount, toWorker: same(data.raisedBy, target.worker) };
+}
+
+/**
+ * Decodes calldata and refuses any byte the decoded call does not account for. viem's decoder
+ * ignores trailing bytes, so a hosted plan could otherwise append data the wallet would sign and
+ * publish alongside an otherwise exact call.
+ */
+function decodeExactCalldata(
+  parameters: Parameters<typeof decodeFunctionData>[0],
+): ReturnType<typeof decodeFunctionData> {
+  const decoded = decodeFunctionData(parameters);
+  const canonical = encodeFunctionData({
+    abi: parameters.abi,
+    functionName: decoded.functionName,
+    args: decoded.args,
+  } as Parameters<typeof encodeFunctionData>[0]);
+  if (canonical.toLowerCase() !== parameters.data.toLowerCase())
+    v2GuardFailure("V2 calldata carries bytes beyond the decoded call.");
+  return decoded;
 }

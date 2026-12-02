@@ -140,7 +140,7 @@ tool that creates or retires a Call registry listing. The tool list is in [docs/
 | Call         | Discover, check, publish and pay for x402 APIs.                                          | [docs/call.md](./docs/call.md)                               |
 | Router       | Use vAPI Router for model access and balance.                                            | [docs/router.md](./docs/router.md)                           |
 | Coding tools | Run Claude Code and Codex on your daily Compute allowance.                               | [docs/code.md](./docs/code.md)                               |
-| Tasks        | Post tasks and bounties with audited USDC escrow on Base mainnet; no new pools for now.  | [docs/tasks.md](./docs/tasks.md)                             |
+| Tasks        | Post tasks, bounties and reward pools with audited USDC escrow on Base mainnet.          | [docs/tasks.md](./docs/tasks.md)                             |
 | Agents       | Run capped local agents with dedicated wallets and profiles.                             | [docs/agents.md](./docs/agents.md)                           |
 | Swarms       | Group capped local agents around a treasury and capital policy.                          | [docs/swarms.md](./docs/swarms.md)                           |
 | MCP          | Use namespaced payment tools from an MCP client.                                         | [docs/mcp.md](./docs/mcp.md)                                 |
@@ -165,8 +165,7 @@ Funding and hiring need vAPI to report Tasks as available, and they stop before 
 A new account funds at most 1 USD per day and 100 USD per task, and asks for approval above 0.50 USD.
 Raise those with `vapi accounts caps`; [docs/tasks.md](./docs/tasks.md#limits-before-you-fund) lists every limit.
 A task completes through this client alone. A bounty needs its workers to commit entries on vapinetwork.ai or the hosted MCP,
-and a pool needs claims submitted there.
-On Base mainnet vAPI takes no new pool for now: posting or funding one is refused with `shape_unavailable`. A funded pool keeps working.
+and a pool needs claims submitted there; the poster reads them with `vapi task pool-claims`, pays with `vapi task claim` and closes with `vapi task cancel <id> pool`.
 
 | Command                     | Purpose                                                                         |
 | --------------------------- | ------------------------------------------------------------------------------- |

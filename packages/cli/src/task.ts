@@ -1902,10 +1902,12 @@ function poolClaimLines(result: PoolClaimsResponse): string[] {
   return [
     `${result.claims.length} ${result.claims.length === 1 ? "claim" : "claims"}.`,
     ...result.claims.map((claim) => {
-      const proof = claim.proof.map((item) => item.value).join(" | ");
-      const checker = `checker ${claim.checker.status}${claim.checker.reason ? ` (${claim.checker.reason})` : ""}`;
+      // Proof, status and reason come from the claimant or the server: never raw on a terminal.
+      const proof = claim.proof.map((item) => terminalText(item.value, "label")).join(" | ");
+      const reason = claim.checker.reason ? ` (${terminalText(claim.checker.reason, "label")})` : "";
+      const checker = `checker ${terminalText(claim.checker.status, "label")}${reason}`;
       const payout = claim.confirmedPayout
-        ? `paid $${formatBaseUnitsUsd(claim.confirmedPayout.net)} USDC (${claim.confirmedPayout.txHash})`
+        ? `paid $${formatBaseUnitsUsd(claim.confirmedPayout.net)} USDC (${terminalText(claim.confirmedPayout.txHash, "label")})`
         : "unpaid";
       return `${claim.claimId} · ${claim.claimant} · ${proof} · ${checker} · ${payout}`;
     }),
