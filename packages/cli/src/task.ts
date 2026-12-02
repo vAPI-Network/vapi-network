@@ -831,6 +831,7 @@ async function taskCommandInner(
             prepared: v2Prepared.data,
             preparationKey: outcome.fundingIdempotencyKey,
             expectedGrossBaseUnits: prepared.escrowAmount,
+            postedOrder: { ...input, deadlineAt },
             policy,
             caps: await spendCapsForWallet(target.store, target.name),
             wallet: target.name,

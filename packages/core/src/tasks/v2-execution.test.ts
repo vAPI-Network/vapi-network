@@ -2599,7 +2599,25 @@ describe("a new clone funded by one authorization (hosted ERC-3009 funding)", ()
         },
       };
     });
-    expect(await f.execute({ ...f.input, write: { action: "fund" } })).toMatchObject({
+    expect(
+      await f.execute({
+        ...f.input,
+        write: { action: "fund" },
+        postedOrder: {
+          title: f.view.workOrder.title,
+          description: f.view.workOrder.description,
+          deadlineAt: DEADLINE,
+          shape: "pool",
+          pool: {
+            rewardPerClaimBaseUnits: "20000000",
+            budgetBaseUnits: "100000000",
+            gate: "open",
+            verifier: "poster",
+            openCheck: "vapi-id",
+          },
+        },
+      }),
+    ).toMatchObject({
       ok: true,
       operation: { step: "v2-fund", state: "confirmed" },
     });
@@ -2609,6 +2627,45 @@ describe("a new clone funded by one authorization (hosted ERC-3009 funding)", ()
     expect(creation).toMatchObject({ to: POOL_FACTORY.toLowerCase() });
     expect(funding).toMatchObject({ to: state.escrow });
   });
+  it.each([
+    ["reward per claim", { rewardPerClaimBaseUnits: "10000000" }, {}],
+    ["verifier", { verifier: "vapi" }, {}],
+    ["deadline", {}, { deadlineAt: "2026-10-29T12:00:00.000Z" }],
+  ] as const)(
+    "refuses a first funding when vAPI's order changed the posted %s",
+    async (_field, poolChange, postChange) => {
+      const f = await fixture("v2-fund");
+      const pool = {
+        rewardPerClaimBaseUnits: "20000000",
+        budgetBaseUnits: "100000000",
+        gate: "open",
+        verifier: "poster",
+        openCheck: "vapi-id",
+      };
+      Object.assign(f.view.workOrder, {
+        terms: { shape: "pool", pool: { ...pool, ...poolChange } },
+        market: { ...f.view.workOrder.market, deadlineAt: DEADLINE },
+        v2State: undefined,
+      });
+      authorizedFunding(f);
+      await expect(
+        f.execute({
+          ...f.input,
+          write: { action: "fund" },
+          postedOrder: {
+            title: f.view.workOrder.title,
+            description: f.view.workOrder.description,
+            deadlineAt: DEADLINE,
+            shape: "pool",
+            pool,
+            ...postChange,
+          },
+        }),
+      ).rejects.toThrow(/differs from what this client posted/u);
+      expect(f.typedSign).not.toHaveBeenCalled();
+      expect(f.sign).not.toHaveBeenCalled();
+    },
+  );
   it("refuses to sign when the pinned factory predicts another clone for the accepted terms", async () => {
     const f = await fixture("v2-fund");
     authorizedFunding(f);

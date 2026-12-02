@@ -63,6 +63,82 @@ import {
   taskV2VoteHostedError,
 } from "./v2-public.js";
 
+/**
+ * The order this client posted, for a funding that follows its own post. A first funding
+ * creates the clone from vAPI's copy of the order, so that copy must still be what was posted.
+ */
+export type TaskV2PostedOrder = {
+  title: string;
+  description: string;
+  deadlineAt: string;
+  shape?: string;
+  milestones?: ReadonlyArray<{ index: number; amountBaseUnits: string; deadlineAt: string }>;
+  bounty?: {
+    winners: number;
+    rewardPerWinnerBaseUnits: string;
+    deadlineAt: string;
+    choiceWindowSeconds?: number;
+  };
+  pool?: {
+    rewardPerClaimBaseUnits: string;
+    budgetBaseUnits: string;
+    gate?: string;
+    verifier?: string;
+    openCheck?: string;
+  };
+  workerBondBp?: number;
+};
+
+/** Refuses a funding whose hosted order no longer matches what this client posted. */
+export function assertPostedOrder(
+  order: { title?: unknown; description?: unknown; terms?: unknown; market?: unknown },
+  posted: TaskV2PostedOrder,
+) {
+  const terms = (order.terms ?? {}) as Partial<TaskV2PostedOrder>;
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : value);
+  const time = (value: unknown) => (typeof value === "string" ? Date.parse(value) : Number.NaN);
+  const milestones = (items: TaskV2PostedOrder["milestones"]) =>
+    items?.map((m) => [m.index, m.amountBaseUnits, time(m.deadlineAt)]) ?? null;
+  const bounty = (b: TaskV2PostedOrder["bounty"]) =>
+    b
+      ? [b.winners, b.rewardPerWinnerBaseUnits, time(b.deadlineAt), b.choiceWindowSeconds ?? null]
+      : null;
+  const pool = (p: TaskV2PostedOrder["pool"]) =>
+    p
+      ? [
+          p.rewardPerClaimBaseUnits,
+          p.budgetBaseUnits,
+          p.gate ?? "proven",
+          p.verifier ?? "poster",
+          p.openCheck ?? null,
+        ]
+      : null;
+  const market = z.object({ deadlineAt: z.string() }).safeParse(order.market);
+  const differs = [
+    text(order.title) !== text(posted.title) && "title",
+    text(order.description) !== text(posted.description) && "brief",
+    (!market.success || time(market.data.deadlineAt) !== time(posted.deadlineAt)) && "deadline",
+    posted.shape !== undefined && (terms.shape ?? "task") !== posted.shape && "shape",
+    posted.milestones !== undefined &&
+      canonicalJson(milestones(terms.milestones)) !==
+        canonicalJson(milestones(posted.milestones)) &&
+      "milestones",
+    posted.bounty !== undefined &&
+      canonicalJson(bounty(terms.bounty)) !== canonicalJson(bounty(posted.bounty)) &&
+      "bounty terms",
+    posted.pool !== undefined &&
+      canonicalJson(pool(terms.pool)) !== canonicalJson(pool(posted.pool)) &&
+      "pool terms",
+    posted.workerBondBp !== undefined &&
+      (terms.workerBondBp ?? 0) !== posted.workerBondBp &&
+      "worker bond",
+  ].filter((field): field is string => typeof field === "string");
+  if (differs.length)
+    v2GuardFailure(
+      `vAPI's copy of this order differs from what this client posted (${differs.join(", ")}). Nothing was signed.`,
+    );
+}
+
 export type TaskV2ExecutionInput = {
   id: string;
   write?: TaskV2Action;
@@ -70,6 +146,8 @@ export type TaskV2ExecutionInput = {
   prepared?: TaskV2Prepared;
   preparationKey?: string;
   expectedGrossBaseUnits?: bigint;
+  /** The order this client just posted; a funding signs only for that order. */
+  postedOrder?: TaskV2PostedOrder;
   policy: { maxPerTaskUsd: number; approveAboveUsd: number };
   caps: SpendCaps;
   wallet: WalletName;
@@ -299,6 +377,8 @@ export function createTaskV2Executor(options: TasksChainOptions) {
         }
         const view = await client.getOrder(input.id);
         if (view.workOrder.id !== input.id) fail("The money view belongs to another task.");
+        if (action.action === "fund" && input.postedOrder)
+          assertPostedOrder(view.workOrder, input.postedOrder);
         const terms = view.workOrder.terms;
         const state = stateSchema.safeParse(view.workOrder.v2State);
         // An operation the API already holds as submitted or confirmed comes back without a
