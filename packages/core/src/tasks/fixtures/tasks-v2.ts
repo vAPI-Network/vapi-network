@@ -84,3 +84,46 @@ export const v2FundingUnavailable = {
   error: "funding_requires_accepted_scope",
   next: "award a worker, sign the scope, let the worker create the escrow, then call tasks.fund",
 } as const;
+
+/** An open pool that admits any wallet holding a live vAPI ID, as vapi-app v3.68.0 serves it. */
+export const v2PoolVapiIdTerms = {
+  shape: "pool",
+  proofSpec: { items: [{ preset: "text", label: "Phantom username" }], anyOf: false },
+  pool: {
+    rewardPerClaimBaseUnits: "500000",
+    budgetBaseUnits: "500000000",
+    gate: "open",
+    verifier: "poster",
+    openCheck: "vapi-id",
+  },
+} as const;
+export const v2PoolLifecycle = { shape: "pool", state: "Open" } as const;
+/** GET /v1/work-orders/:id/pool/claims for the poster: one paid claim and one waiting. */
+export const v2PoolClaims = {
+  workOrderId: V2_TASK_ID,
+  claims: [
+    {
+      claimId: "33333333-3333-4333-8333-333333333333",
+      claimant: "0x2222222222222222222222222222222222222222",
+      proof: [{ preset: "text", value: "phantom_alice" }],
+      checker: { status: "paid" },
+      confirmedPayout: {
+        worker: "0x2222222222222222222222222222222222222222",
+        gross: "500000",
+        fee: "0",
+        net: "500000",
+        txHash: `0x${"ab".repeat(32)}`,
+        logIndex: 3,
+      },
+      media: [],
+    },
+    {
+      claimId: "44444444-4444-4444-8444-444444444444",
+      claimant: "0x3333333333333333333333333333333333333333",
+      proof: [{ preset: "text", value: "phantom_bob" }],
+      checker: { status: "queued" },
+      confirmedPayout: null,
+      media: [],
+    },
+  ],
+} as const;

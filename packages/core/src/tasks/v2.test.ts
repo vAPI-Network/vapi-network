@@ -116,6 +116,31 @@ describe("Tasks v2 post terms", () => {
       ).terms.pool,
     ).toMatchObject({ gate: "open", openCheck: "invite", verifier: "vapi" });
   });
+  it("accepts the live vAPI ID open check from flags and from pool terms", () => {
+    const expected = {
+      rewardPerClaimBaseUnits: "10000",
+      budgetBaseUnits: "20000",
+      gate: "open",
+      verifier: "poster",
+      openCheck: "vapi-id",
+    } as const;
+    expect(
+      prepareTaskPost(
+        {
+          shape: "pool",
+          deadline: "1h",
+          rewardPerClaim: "0.01",
+          budget: "0.02",
+          gate: "open",
+          openCheck: "vapi-id",
+        },
+        now,
+      ).terms.pool,
+    ).toEqual(expected);
+    expect(
+      prepareTaskPost({ shape: "pool", deadline: "1h", pool: expected }, now).terms.pool,
+    ).toEqual(expected);
+  });
   it.each([
     { amountUsd: "1", milestones: [parseTaskMilestone("2|Done|3d", 1, now)] },
     {

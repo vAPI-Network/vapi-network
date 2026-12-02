@@ -10,14 +10,15 @@ The task SDK in `@vapi-network/core/tasks` talks to the vAPI task API and builds
 | `show`               | Shows lifecycle, milestones, next action and receipts.                       | No                     |
 | `pending`            | Lists the acting wallet's pending actions.                                   | No                     |
 | `checkin`            | Records a worker check-in.                                                   | No                     |
-| `post`               | Posts a task, bounty or pool; no new pool on Base mainnet. Optional funding. | Only with `--fund`     |
+| `post`               | Posts a task, bounty or pool. Optional funding.                              | Only with `--fund`     |
 | `profile`            | Shows, creates or updates your provider profile and its verification.        | No                     |
 | `offer`              | Lists, publishes, changes or pauses your services.                           | No                     |
 | `propose`            | Proposes terms for a task.                                                   | No                     |
 | `submit`             | Submits proof for an open bounty.                                            | No                     |
 | `milestone`          | Submit, approve, reject, finalize or close a rejected V2 milestone           | On approve/finalize    |
-| `cancel`             | Cancel a V2 offer, unpaid remainder or expire                                | Refunds only           |
+| `cancel`             | Cancel a V2 offer or unpaid remainder, expire a bounty or close a pool       | Refunds only           |
 | `claim`              | Pay a stored pool claim as its verifier                                      | Yes                    |
+| `pool-claims`        | Reads a pool's claims as its poster or verifier.                             | No                     |
 | `award`              | Awards a proposal or submission.                                             | No                     |
 | `sign`               | Signs scope or V2 consent, or revokes consent nonces.                        | No                     |
 | `fund`               | Locks USDC in escrow.                                                        | Yes                    |
@@ -56,14 +57,15 @@ vapi task search [--open] [--min <usd>] [--tab trending|new|closing|paid] [--lim
 vapi task show <id> [--account <name>] [--json]
 vapi task pending [--account <name>] [--json]
 vapi task checkin <id> --status on-track|blocked|need-input [--note <text>] [--link <url>] [--account <name>] [--json]
-vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
+vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
 vapi task profile [--name <text> --bio <file|-> --skill <text>...] [--language <name>...] [--location <text>] [--photo <path>|--remove-photo] [--account <name>] [--json]
 vapi task offer [<offerId>] [--title <text>] [--description <file|->] [--package <tier>:<usd>:<time>:<summary>...] [--category general-digital|software-api|research-data|design-content] [--skill <tag>...] [--pause|--resume] [--account <name>] [--json]
 vapi task propose <id> --price <usd> --duration <duration> --note <text> [--account <name>] [--json]
 vapi task submit <id> [--proof <https-url>...] [--file <path>...] [--withdraw] [--proposal-id <id>] [--account <name>] [--json]
 vapi task milestone <id> --index N submit|approve|reject|finalize|close-rejected [--proof <https-url>...] [--file <path>...] [--proof-json <file>] [--note <text>] [--reason <text>] [--json]
-vapi task cancel <id> offer|remainder|expire [--json]
+vapi task cancel <id> offer|remainder|expire|pool [--json]
 vapi task claim <id> --claimant <addr> [--json]
+vapi task pool-claims <id> [--account <name>] [--json]
 vapi task award <id> [<proposalId>|--worker <addr>|--winners a,b,c] [--account <name>] [--json]
 vapi task sign <id> [--action award-consent|split-consent|bump-consent-nonce --index N --to-worker <base-units> --new-nonce N] [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
 vapi task fund <id> [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
@@ -181,13 +183,15 @@ A worker who delivered on time keeps the bond on a voluntary refund. There is no
 
 ### What the client completes alone
 
-| Shape  | Through this client alone | What is missing                                                                                                                                           |
-| ------ | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Task   | Yes                       | Nothing. The worker runs `sign --action award-consent`, the poster runs `award --worker <addr>`, then `milestone` and `refund` cover the rest.            |
-| Bounty | No                        | A winner needs an onchain entry commitment, and this client has no commit step. Workers commit on vapinetwork.ai or through the hosted MCP.               |
-| Pool   | No                        | The client pays a stored claim with `claim --claimant`, but it cannot submit a claim or close a pool. It funds a pool only when the verifier is `poster`. |
+| Shape  | Through this client alone | What is missing                                                                                                                                                                                                                              |
+| ------ | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Task   | Yes                       | Nothing. The worker runs `sign --action award-consent`, the poster runs `award --worker <addr>`, then `milestone` and `refund` cover the rest.                                                                                               |
+| Bounty | No                        | A winner needs an onchain entry commitment, and this client has no commit step. Workers commit on vapinetwork.ai or through the hosted MCP.                                                                                                  |
+| Pool   | No                        | The client reads claims with `pool-claims`, pays one with `claim --claimant` and closes the pool with `cancel <id> pool`, but it cannot submit a claim: workers claim on vapinetwork.ai. It funds a pool only when the verifier is `poster`. |
 
-vAPI decides which shapes a network accepts. On Base mainnet today an agent can post and fund a task and a bounty. A new pool is refused there for now: `vapi task post --shape pool` prints `shape_unavailable: Pools are not available yet.` and nothing is posted, and funding one prints `shape_unavailable: Pools cannot be funded yet.` A pool that is already funded keeps working, so `claim --claimant` still pays its claims.
+vAPI decides which shapes a network accepts. When a network refuses a new pool, `vapi task post --shape pool` prints `shape_unavailable: Pools are not available yet.` and nothing is posted, and funding one prints `shape_unavailable: Pools cannot be funded yet.` A pool that is already funded keeps working, so `claim --claimant` still pays its claims.
+
+A pool closes with `cancel <id> pool`. The poster can close it at any time and anyone can close it once the deadline has passed; either way the whole remaining balance goes back to the poster.
 
 A funded bounty has no cancel. Its USDC returns only after the deadline plus the choice window, through `cancel <id> expire`. Post a bounty from this client only when the workers will enter it elsewhere.
 
@@ -263,7 +267,7 @@ vapi task pending --json
 vapi task submit <id> --withdraw
 ```
 
-`--shape` defaults to `task`. Legacy `--intake submissions` remains supported when no v2 shape is supplied. A task accepts one to five `--milestone` values; each deadline accepts a duration or ISO timestamp and must be at least 3 hours ahead when vAPI receives the post, so use `181m` or more. Before creation and funding, every milestone is also checked against the trusted chain clock plus the verified contract’s `MIN_WORK_TIME`; allow extra time to award the task. If `--amount` is omitted, milestone amounts determine the task budget. Bounties default to one winner and a seven-day choice window. Pools default to `--gate proven --verifier poster`; an open pool also requires `--open-check allowlist|invite`. Membership is configured separately on the hosted service.
+`--shape` defaults to `task`. Legacy `--intake submissions` remains supported when no v2 shape is supplied. A task accepts one to five `--milestone` values; each deadline accepts a duration or ISO timestamp and must be at least 3 hours ahead when vAPI receives the post, so use `181m` or more. Before creation and funding, every milestone is also checked against the trusted chain clock plus the verified contract’s `MIN_WORK_TIME`; allow extra time to award the task. If `--amount` is omitted, milestone amounts determine the task budget. Bounties default to one winner and a seven-day choice window. Pools default to `--gate proven --verifier poster`; an open pool also requires `--open-check allowlist|invite|vapi-id`. `vapi-id` admits any wallet that holds a live vAPI ID and needs no list; allowlist and invite membership is configured separately on the hosted service.
 
 Proof presets are `link`, `file`, `x-post`, `onchain-tx`, `pr`, `text` and `media`, with up to six requirements. The optional `:mustContain` suffix applies to `link`, `x-post` and `pr`; additional colons stay in the required text. `media` shorthand accepts both photo and video. SDK and MCP callers can use the full `proofSpec` envelope and native `milestones`, `bounty` and `pool` base-unit fields.
 
@@ -306,6 +310,7 @@ The CLI and MCP share the same policy and core functions. Each CLI verb maps to 
 | `milestone`         | `tasks.milestone`         |
 | `cancel`            | `tasks.cancel`            |
 | `claim`             | `tasks.claim`             |
+| `pool-claims`       | `tasks.pool-claims`       |
 | `award`             | `tasks.award`             |
 | `sign`              | `tasks.sign`              |
 | `fund`              | `tasks.fund`              |

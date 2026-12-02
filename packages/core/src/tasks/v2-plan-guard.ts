@@ -445,6 +445,11 @@ function verifyActor(
     case "pay-claim":
       permitted = verifier !== undefined && same(signer, verifier);
       break;
+    case "close":
+      // BountyPoolV1.close: the poster at any time, anyone at or after the deadline; the refund
+      // always goes to the poster, so a non-poster signer can only ever return the poster's money.
+      permitted = true;
+      break;
     case "award-consent":
       // Award consent is signed by the prospective worker before assignment.
       permitted = !isPoster && (worker === zeroAddress || isWorker);
@@ -1142,6 +1147,11 @@ export async function verifyV2Plan(
       taskOnly();
       name = "resolveWithSplit";
       expected = [action.i, BigInt(action.toWorker), args[2]];
+      break;
+    case "close":
+      if (!target.pool) return v2GuardFailure("Only a verified pool closes.");
+      name = "close";
+      expected = [];
       break;
     case "pay-claim":
       if (!target.pool) return v2GuardFailure("Only a verified pool pays claims.");

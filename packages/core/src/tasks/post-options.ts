@@ -3,6 +3,10 @@ import { TaskInputError, parseTaskDuration, TASK_LIMITS } from "./operation-supp
 import { formatBaseUnitsUsd, parseUsdToBaseUnits } from "./money.js";
 import { taskTermsSchema, type ProofRequirement, type TaskTerms } from "./v2.js";
 
+/** Open-gate checks an agent can choose. vapi-id admits any wallet holding a live vAPI ID. */
+export const POOL_OPEN_CHECKS = ["allowlist", "invite", "vapi-id"] as const;
+export type PoolOpenCheck = (typeof POOL_OPEN_CHECKS)[number];
+
 export type TaskPostOptions = {
   shape?: TaskTerms["shape"];
   amountUsd?: string;
@@ -19,7 +23,7 @@ export type TaskPostOptions = {
   budget?: string;
   gate?: "open" | "proven";
   verifier?: "poster" | "vapi";
-  openCheck?: "allowlist" | "invite";
+  openCheck?: PoolOpenCheck;
   /** Legacy intake. A post sent without shape terms and with `submissions` is a bounty on the API. */
   intake?: "proposals" | "submissions";
 };
@@ -59,8 +63,11 @@ export function prepareTaskPost(input: TaskPostOptions, now: Date) {
     Date.parse(input.bounty.deadlineAt) !== now.getTime() + parseTaskDuration(input.deadline, now)
   )
     throw new TaskInputError("The bounty and task deadlines must match.");
-  if (input.pool?.openCheck && !["allowlist", "invite"].includes(input.pool.openCheck))
-    throw new TaskInputError("Only allowlist and invite open checks are available.");
+  if (
+    input.pool?.openCheck &&
+    !(POOL_OPEN_CHECKS as readonly string[]).includes(input.pool.openCheck)
+  )
+    throw new TaskInputError("Only allowlist, invite and vapi-id open checks are available.");
   input = {
     ...input,
     winners: agree(input.winners, input.bounty?.winners, "winner count"),
@@ -94,7 +101,7 @@ export function prepareTaskPost(input: TaskPostOptions, now: Date) {
     verifier: agree(input.verifier, input.pool?.verifier, "pool verifier"),
     openCheck: agree(
       input.openCheck,
-      input.pool?.openCheck as "allowlist" | "invite" | undefined,
+      input.pool?.openCheck as PoolOpenCheck | undefined,
       "open check",
     ),
   };
@@ -147,7 +154,7 @@ export function prepareTaskPost(input: TaskPostOptions, now: Date) {
       throw new TaskInputError("Extra checks require --gate open.");
     if (input.gate === "open" && !input.openCheck)
       throw new TaskInputError(
-        "An open pool requires --open-check allowlist|invite (configure participants separately).",
+        "An open pool requires --open-check allowlist|invite|vapi-id (allowlist and invite need participants configured separately).",
       );
   } else {
     // A legacy submissions post becomes a bounty on the API (10-minute floor) only when it is

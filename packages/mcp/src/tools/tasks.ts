@@ -94,6 +94,7 @@ import {
   type TasksChain,
   type TasksClient,
   type TasksClientOptions,
+  POOL_OPEN_CHECKS,
 } from "@vapi-network/core/tasks";
 import {
   TASK_V2_JURY_RULES,
@@ -189,7 +190,7 @@ export const tasksPostTool = descriptor(
     budget: positiveUsd.optional(),
     gate: z.enum(["open", "proven"]).optional(),
     verifier: z.enum(["poster", "vapi"]).optional(),
-    openCheck: z.enum(["allowlist", "invite"]).optional(),
+    openCheck: z.enum(POOL_OPEN_CHECKS).optional(),
     deadline: z.string(),
     intake: z.enum(["proposals", "submissions"]).optional(),
     maxAwards: z
@@ -315,12 +316,16 @@ export const tasksMilestoneTool = descriptor(
   },
 );
 export const tasksCancelTool = descriptor(
-  "Execute the hosted-prepared V2 cancellation: offer, unpaid remainder or expiry. Refunds have no fee.",
-  { ...participant, scope: z.enum(["offer", "remainder", "expire"]) },
+  "Execute the hosted-prepared V2 cancellation: offer, unpaid remainder, bounty expiry, or pool close (the poster at any time, anyone after the deadline; the remainder returns to the poster). Refunds have no fee.",
+  { ...participant, scope: z.enum(["offer", "remainder", "expire", "pool"]) },
 );
 export const tasksClaimTool = descriptor(
   "Pay a stored pool claim as its verifier through the hosted-prepared V2 payout plan. Returns gross · fee · net. Admission remains separate.",
   { ...participant, action: z.literal("pay"), claimant: z.string().regex(/^0x[0-9a-fA-F]{40}$/u) },
+);
+export const tasksPoolClaimsTool = descriptor(
+  "Does not move money. Read a pool's claims as its poster or verifier: claimant, proof, checker status and confirmed payout.",
+  participant,
 );
 export const tasksAwardTool = descriptor(
   "Award a V1 proposal, select a V2 worker, or pay V2 bounty winners in one hosted-prepared transaction. Returns gross · fee · net.",
@@ -1063,12 +1068,28 @@ export function createTasksTools(options: TasksToolsOptions) {
       return v2(
         input,
         taskV2ActionSchema.parse({
-          action: input.scope === "expire" ? "expire" : `cancel-${input.scope}`,
+          action:
+            input.scope === "expire"
+              ? "expire"
+              : input.scope === "pool"
+                ? "close"
+                : `cancel-${input.scope}`,
         }),
       );
     },
     async claim(input: Input<typeof tasksClaimTool>) {
       return v2(input, taskV2ActionSchema.parse({ action: "pay-claim", claimant: input.claimant }));
+    },
+    async poolClaims(input: Input<typeof tasksPoolClaimsTool>) {
+      const ctx = await acting(input.wallet);
+      return taskResult(
+        await taskRequest(
+          "pool-claims",
+          "poolClaims",
+          () => requireTaskMethod(ctx.client, "poolClaims")(input.id),
+          ctx,
+        ),
+      );
     },
     async award(input: Input<typeof tasksAwardTool>) {
       if (input.worker || input.winners) {

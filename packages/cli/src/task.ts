@@ -37,6 +37,8 @@ import {
   parseTaskDuration as parseCoreTaskDuration,
   parseUsdToBaseUnits,
   postTask,
+  POOL_OPEN_CHECKS,
+  type PoolClaimsResponse,
   prepareTaskPost,
   parseTaskMilestone,
   parseTaskProof,
@@ -127,14 +129,15 @@ export const TASK_HELP = `Usage:
   vapi task show <id> [--account <name>] [--json]
   vapi task pending [--account <name>] [--json]
   vapi task checkin <id> --status on-track|blocked|need-input [--note <text>] [--link <url>] [--account <name>] [--json]
-  vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
+  vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
   vapi task profile [--name <text> --bio <file|-> --skill <text>...] [--language <name>...] [--location <text>] [--photo <path>|--remove-photo] [--account <name>] [--json]
   vapi task offer [<offerId>] [--title <text>] [--description <file|->] [--package <tier>:<usd>:<time>:<summary>...] [--category general-digital|software-api|research-data|design-content] [--skill <tag>...] [--pause|--resume] [--account <name>] [--json]
   vapi task propose <id> --price <usd> --duration <duration> --note <text> [--account <name>] [--json]
   vapi task submit <id> [--proof <https-url>...] [--file <path>...] [--withdraw] [--proposal-id <id>] [--account <name>] [--json]
   vapi task milestone <id> --index N submit|approve|reject|finalize|close-rejected [--proof <https-url>...] [--file <path>...] [--proof-json <file>] [--note <text>] [--reason <text>] [--json]
-  vapi task cancel <id> offer|remainder|expire [--json]
+  vapi task cancel <id> offer|remainder|expire|pool [--json]
   vapi task claim <id> --claimant <addr> [--json]
+  vapi task pool-claims <id> [--account <name>] [--json]
   vapi task award <id> [<proposalId>|--worker <addr>|--winners a,b,c] [--account <name>] [--json]
   vapi task sign <id> [--action award-consent|split-consent|bump-consent-nonce --index N --to-worker <base-units> --new-nonce N] [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
   vapi task fund <id> [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
@@ -750,7 +753,7 @@ async function taskCommandInner(
         budget: parsed.one("--budget"),
         gate: enumOption(parsed.one("--gate"), ["open", "proven"], "--gate"),
         verifier: enumOption(parsed.one("--verifier"), ["poster", "vapi"], "--verifier"),
-        openCheck: enumOption(parsed.one("--open-check"), ["allowlist", "invite"], "--open-check"),
+        openCheck: enumOption(parsed.one("--open-check"), POOL_OPEN_CHECKS, "--open-check"),
         intake: enumOption(parsed.one("--intake"), ["proposals", "submissions"], "--intake"),
       },
       now,
@@ -1056,6 +1059,15 @@ async function taskCommandInner(
       );
       taskOutput(io, json, context, verb, result, [`Check-in recorded: ${status}.`]);
     }
+    return;
+  }
+  if (verb === "pool-claims") {
+    const context = await taskContext(parsed, io, dependencies);
+    signedIn(context);
+    const result = await taskRequest(verb, "poolClaims", () =>
+      requireTaskMethod(context.client, "poolClaims")(id!),
+    );
+    taskOutput(io, json, context, verb, result, poolClaimLines(result));
     return;
   }
   if (verb === "questions") {
@@ -1883,4 +1895,19 @@ function questionLines(question: TaskQuestion): string[] {
     pushChildren(reply.id, Math.min(depth + 1, 3));
   }
   return lines;
+}
+
+function poolClaimLines(result: PoolClaimsResponse): string[] {
+  if (result.claims.length === 0) return ["No claims yet."];
+  return [
+    `${result.claims.length} ${result.claims.length === 1 ? "claim" : "claims"}.`,
+    ...result.claims.map((claim) => {
+      const proof = claim.proof.map((item) => item.value).join(" | ");
+      const checker = `checker ${claim.checker.status}${claim.checker.reason ? ` (${claim.checker.reason})` : ""}`;
+      const payout = claim.confirmedPayout
+        ? `paid $${formatBaseUnitsUsd(claim.confirmedPayout.net)} USDC (${claim.confirmedPayout.txHash})`
+        : "unpaid";
+      return `${claim.claimId} · ${claim.claimant} · ${proof} · ${checker} · ${payout}`;
+    }),
+  ];
 }

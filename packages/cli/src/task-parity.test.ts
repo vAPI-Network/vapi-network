@@ -26,6 +26,7 @@ describe("task interface parity", () => {
       "milestone",
       "cancel",
       "claim",
+      "pool-claims",
       "award",
       "sign",
       "fund",

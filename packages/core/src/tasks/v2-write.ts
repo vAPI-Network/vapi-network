@@ -91,6 +91,8 @@ export const taskV2ActionSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("expire") }),
   z.strictObject({ action: z.literal("refund") }),
   z.strictObject({ action: z.literal("pay-claim"), claimant: address }),
+  // Closes a pool and refunds its whole balance to the poster (poster any time, anyone after the deadline).
+  z.strictObject({ action: z.literal("close") }),
   z.strictObject({ action: z.literal("raise-dispute"), i, evidence: z.string().min(1).max(8000) }),
   z.strictObject({
     action: z.literal("counter-evidence"),
@@ -142,6 +144,7 @@ export const taskV2StepSchema = z.enum([
   "v2-expire",
   "v2-refund",
   "v2-pay-claim",
+  "v2-close",
   "v2-raise-dispute",
   "v2-counter-evidence",
   "v2-resolve-unmatched",

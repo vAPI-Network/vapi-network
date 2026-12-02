@@ -85,7 +85,7 @@ export const poolTermsSchema = z.strictObject({
   budgetBaseUnits: amount,
   gate: z.enum(["open", "proven"]).optional(),
   verifier: z.enum(["poster", "vapi"]).optional(),
-  openCheck: z.enum(["allowlist", "invite", "x-age", "phone"]).optional(),
+  openCheck: z.enum(["allowlist", "invite", "x-age", "phone", "vapi-id"]).optional(),
 });
 export const taskTermsFields = {
   shape: taskShapeSchema.optional(),

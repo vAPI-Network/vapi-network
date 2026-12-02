@@ -1790,6 +1790,52 @@ it.each(["poster", "vapi"] as const)(
   },
 );
 
+it("closes an open vAPI ID pool as its poster and refunds the remainder to the poster", async () => {
+  const f = await fixture("v2-close");
+  Object.assign(f.view.workOrder, {
+    terms: {
+      shape: "pool",
+      pool: {
+        rewardPerClaimBaseUnits: "20000000",
+        budgetBaseUnits: "100000000",
+        gate: "open",
+        verifier: "poster",
+        openCheck: "vapi-id",
+      },
+    },
+    market: { ...f.view.workOrder.market, deadlineAt: DEADLINE },
+  });
+  const original = f.rpc.readContract.getMockImplementation()!;
+  f.rpc.readContract.mockImplementation(async (call) => {
+    if (call.functionName === "poster") return f.view.workOrder.clientAddress;
+    if (call.functionName === "verifier") return account.address;
+    if (call.functionName === "rewardPerClaim") return 20000000n;
+    if (call.functionName === "deadline") return BigInt(Date.parse(DEADLINE) / 1000);
+    if (call.functionName === "gate") return 1;
+    return original(call);
+  });
+  f.prepared.operation.plan.data = encodeFunctionData({
+    abi: bountyPoolV1Abi,
+    functionName: "close",
+  });
+  expect(await f.execute({ ...f.input, write: { action: "close" } })).toMatchObject({
+    ok: true,
+    operation: { step: "v2-close", state: "confirmed" },
+  });
+  expect(f.sign).toHaveBeenCalledTimes(1);
+});
+
+it("refuses to sign a pool close against a task escrow", async () => {
+  const f = await fixture("v2-close");
+  f.prepared.operation.plan.data = encodeFunctionData({
+    abi: bountyPoolV1Abi,
+    functionName: "close",
+  });
+  await expect(f.execute({ ...f.input, write: { action: "close" } })).rejects.toThrow();
+  expect(f.sign).not.toHaveBeenCalled();
+  expect(f.rpc.sendRawTransaction).not.toHaveBeenCalled();
+});
+
 // Hashes recorded from the hosted v2TermsFromOrder + freezeScopeTerms path on tasks-v1.
 // The market budget is $20 per award; the frozen budget/milestone is $20 × winners.
 const bountyTermsHashes = {

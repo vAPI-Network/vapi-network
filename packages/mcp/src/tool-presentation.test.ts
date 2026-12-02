@@ -21,6 +21,7 @@ const readOnlyTools = [
   "tasks.pending",
   "tasks.thread",
   "tasks.questions",
+  "tasks.pool-claims",
   "tasks.status",
   "tasks.watch",
   "tasks.reviewer-status",

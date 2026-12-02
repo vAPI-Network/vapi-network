@@ -1070,6 +1070,37 @@ export const tasksResponseSchemas = {
   disputeEscrow: escrowActionResponseSchema,
   counterEvidenceEscrow: escrowActionResponseSchema,
   resolveUnmatchedEscrow: escrowActionResponseSchema,
+  poolClaims: z.looseObject({
+    workOrderId: uuidSchema,
+    claims: z.array(
+      z.looseObject({
+        claimId: uuidSchema,
+        claimant: addressSchema,
+        // The stored proof as the worker signed it (preset items, or a legacy url/file list).
+        proof: z.array(z.looseObject({ value: z.string() })),
+        checker: z.looseObject({ status: z.string(), reason: z.string().optional() }),
+        confirmedPayout: z
+          .looseObject({
+            worker: addressSchema,
+            gross: z.string().regex(/^\d+$/u),
+            fee: z.string().regex(/^\d+$/u),
+            net: z.string().regex(/^\d+$/u),
+            txHash: z.string(),
+            logIndex: z.number().int(),
+          })
+          .nullable(),
+        media: z
+          .array(
+            z.looseObject({
+              fileId: z.string(),
+              downloadUrl: z.string().nullable(),
+              expiresInSeconds: z.number(),
+            }),
+          )
+          .optional(),
+      }),
+    ),
+  }),
   chainState: z.looseObject({
     workOrderId: uuidSchema,
     milestones: z.array(
@@ -1223,6 +1254,7 @@ export type ResolveUnmatchedEscrowResponse = z.infer<
 >;
 export type DisputeEscrowResponse = z.infer<typeof tasksResponseSchemas.disputeEscrow>;
 export type ChainStateResponse = z.infer<typeof tasksResponseSchemas.chainState>;
+export type PoolClaimsResponse = z.infer<typeof tasksResponseSchemas.poolClaims>;
 export type CreateUploadResponse = z.infer<typeof tasksResponseSchemas.createUpload>;
 export type FinalizeUploadResponse = z.infer<typeof tasksResponseSchemas.finalizeUpload>;
 export type DeploymentResponse = z.infer<typeof tasksResponseSchemas.deployment>;

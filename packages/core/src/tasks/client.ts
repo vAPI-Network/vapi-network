@@ -685,6 +685,14 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
         { ...call, body: {} },
       );
     },
+    poolClaims(id: string, call: TasksRequestOptions = {}) {
+      return request(
+        `/v1/work-orders/${segment(id)}/pool/claims`,
+        "GET",
+        tasksResponseSchemas.poolClaims,
+        call,
+      );
+    },
     chainState(id: string, call: TasksRequestOptions = {}) {
       return request(
         `/v1/work-orders/${segment(id)}/chain-state`,
@@ -1028,6 +1036,8 @@ export type TasksClient = {
     id: string,
     call: TasksMutationOptions,
   ): Promise<TaskResponse<"resolveUnmatchedEscrow">>;
+  /** Claims on a pool, for its poster or verifier: proof, checker status and confirmed payout. */
+  poolClaims?(id: string, call?: TasksRequestOptions): Promise<TaskResponse<"poolClaims">>;
   chainState(id: string, call?: TasksRequestOptions): Promise<TaskResponse<"chainState">>;
   createUpload(
     input: CreateUploadInput,

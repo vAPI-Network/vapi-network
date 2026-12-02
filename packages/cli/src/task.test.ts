@@ -3549,6 +3549,41 @@ describe("Tasks v2 terminal verbs", () => {
       expect.any(Object),
     );
   });
+  it("posts an open pool gated by a live vAPI ID", async () => {
+    const { dependencies, client } = await fixture();
+    dependencies.readStdin = async () => BRIEF;
+    const result = await invoke(
+      [
+        ...postArgs,
+        "--shape",
+        "pool",
+        "--reward-per-claim",
+        "0.01",
+        "--budget",
+        "0.02",
+        "--gate",
+        "open",
+        "--open-check",
+        "vapi-id",
+        "--verifier",
+        "poster",
+      ],
+      dependencies,
+    );
+    expect(result.code).toBe(0);
+    expect(client.createOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pool: {
+          rewardPerClaimBaseUnits: "10000",
+          budgetBaseUnits: "20000",
+          gate: "open",
+          verifier: "poster",
+          openCheck: "vapi-id",
+        },
+      }),
+      expect.any(Object),
+    );
+  });
   it.each(["proven", "open"])("parses pool budget, reward, gate %s and verifier", async (gate) => {
     const { dependencies, client } = await fixture();
     dependencies.readStdin = async () => BRIEF;
@@ -3670,6 +3705,40 @@ describe("Tasks v2 terminal verbs", () => {
       ).toBe(0);
     },
   );
+  it("lists pool claims with proof, checker status and payout", async () => {
+    const { v2PoolClaims } = await import("../../core/src/tasks/fixtures/tasks-v2.js");
+    const poolClaims = vi.fn(async () => structuredClone(v2PoolClaims));
+    const { dependencies } = await fixture(
+      true,
+      fakeClient({ poolClaims } as unknown as Partial<TasksClient>),
+    );
+    const human = await invoke(["pool-claims", ID], dependencies, false);
+    expect(human.code).toBe(0);
+    expect(poolClaims).toHaveBeenCalledWith(ID);
+    expect(human.stdout.slice(-3)).toEqual([
+      "2 claims.",
+      `33333333-3333-4333-8333-333333333333 · 0x2222222222222222222222222222222222222222 · phantom_alice · checker paid · paid $0.50 USDC (0x${"ab".repeat(32)})`,
+      "44444444-4444-4444-8444-444444444444 · 0x3333333333333333333333333333333333333333 · phantom_bob · checker queued · unpaid",
+    ]);
+    const json = await invoke(["pool-claims", ID], dependencies);
+    expect(json.value).toMatchObject({
+      command: "task pool-claims",
+      workOrderId: ID,
+      claims: [
+        { claimant: "0x2222222222222222222222222222222222222222" },
+        { confirmedPayout: null },
+      ],
+    });
+  });
+  it("says so when a pool has no claims yet", async () => {
+    const poolClaims = vi.fn(async () => ({ workOrderId: ID, claims: [] }));
+    const { dependencies } = await fixture(
+      true,
+      fakeClient({ poolClaims } as unknown as Partial<TasksClient>),
+    );
+    const result = await invoke(["pool-claims", ID], dependencies, false);
+    expect(result.stdout.at(-1)).toBe("No claims yet.");
+  });
   it("renders one pending line with amount, due time and deep link", async () => {
     const { v2Pending } = await import("../../core/src/tasks/fixtures/tasks-v2.js");
     const client = fakeClient({
@@ -4001,6 +4070,7 @@ describe("Tasks V2 prepared write arguments", () => {
     ],
     [["resolve-unmatched", ID, "--index", "0"], { write: { action: "resolve-unmatched", i: 0 } }],
     [["claim", ID, "--claimant", worker], { write: { action: "pay-claim", claimant: worker } }],
+    [["cancel", ID, "pool"], { write: { action: "close" } }],
   ];
   it.each(cases)(
     "parses %j and retains lifecycle and operation in JSON",

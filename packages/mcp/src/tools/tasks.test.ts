@@ -252,6 +252,27 @@ describe("public task questions tools", () => {
     });
   });
 
+  it("reads pool claims for the poster", async () => {
+    const claims = {
+      workOrderId: ID,
+      claims: [
+        {
+          claimId: "33333333-3333-4333-8333-333333333333",
+          claimant: "0x2222222222222222222222222222222222222222",
+          proof: [{ preset: "text", value: "phantom_alice" }],
+          checker: { status: "queued" },
+          confirmedPayout: null,
+          media: [],
+        },
+      ],
+    };
+    const fetch = vi.fn(async () => Response.json(claims));
+    const { server } = await watchServer({ now: () => new Date(NOW) }, fetch);
+    const result = await server.callTool({ name: "tasks.pool-claims", arguments: { id: ID } });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toEqual(claims);
+  });
+
   it("surfaces pending answers for the poster", async () => {
     const answer = {
       orderId: ID,
@@ -2466,6 +2487,7 @@ describe("hosted-prepared V2 participant tools", () => {
       { write: { action: "reject", i: 0, reason: "Missing proof" } },
     ],
     ["cancel", { scope: "remainder" }, { write: { action: "cancel-remainder" } }],
+    ["cancel", { scope: "pool" }, { write: { action: "close" } }],
     ["award", { worker }, { write: { action: "award", worker } }],
     ["award", { winners: [worker] }, { write: { action: "award-bounty", winners: [worker] } }],
     ["sign", { action: "award-consent" }, { consent: { action: "award-consent" } }],

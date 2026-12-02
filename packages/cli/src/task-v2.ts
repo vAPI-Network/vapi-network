@@ -137,10 +137,10 @@ export async function taskV2Command(
       });
     } else if (verb === "cancel") {
       const scope = parsed.positionals[1];
-      if (!["offer", "remainder", "expire"].includes(scope!))
-        throw new UsageError("Cancel scope must be offer, remainder or expire.");
+      if (!["offer", "remainder", "expire", "pool"].includes(scope!))
+        throw new UsageError("Cancel scope must be offer, remainder, expire or pool.");
       write = taskV2ActionSchema.parse({
-        action: scope === "expire" ? "expire" : `cancel-${scope}`,
+        action: scope === "expire" ? "expire" : scope === "pool" ? "close" : `cancel-${scope}`,
       });
     } else if (verb === "award") {
       if (

@@ -368,6 +368,10 @@ export function createTaskV2Executor(options: TasksChainOptions) {
           );
           if (gross !== BigInt(terms!.pool!.rewardPerClaimBaseUnits))
             v2GuardFailure("Hosted pool reward differs from its verified on-chain amount.");
+        } else if (action.action === "close") {
+          if (!terms?.pool) fail("Hosted pool terms are unavailable.");
+          // The refund leaves the pool for the poster; the acting wallet pays nothing.
+          feeBp = 0;
         } else if (action.action === "close-rejected") {
           const milestone = target.milestones[action.i];
           if (!milestone) v2GuardFailure("The rejected milestone is unavailable.");
