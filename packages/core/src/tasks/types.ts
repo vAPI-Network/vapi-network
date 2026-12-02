@@ -341,12 +341,84 @@ export const feedQuerySchema = z.object({
   limit: z.number().int().positive().optional(),
 });
 
+// Mirrors the server's order-view payload (vapi-app workProposalPayloadViewSchema): a
+// pool order lists its pool claims as proposals with kind "claim" and preset proof fills.
+// Response proof is checked by shape only and never normalized, so the parsed payload keeps
+// the exact signed bytes.
+const proofLabelViewSchema = z.string().optional();
+const legacyProofViewSchema = z
+  .array(
+    z.discriminatedUnion("kind", [
+      z.strictObject({ kind: z.literal("url"), value: z.string(), label: proofLabelViewSchema }),
+      z.strictObject({ kind: z.literal("file"), value: z.string(), label: proofLabelViewSchema }),
+    ]),
+  )
+  .min(1)
+  .max(20);
+const presetProofViewSchema = z
+  .array(
+    z.strictObject({
+      preset: z.enum(["link", "file", "x-post", "onchain-tx", "pr", "text", "media"]),
+      value: z.string(),
+      label: proofLabelViewSchema,
+    }),
+  )
+  .min(1)
+  .max(20);
+const proposalPayloadViewSchema = z
+  .looseObject({
+    version: z.literal("work-proposal-v1"),
+    workOrderId: uuidSchema,
+    providerAddress: addressSchema,
+    pricingModel: z.literal("fixed"),
+    milestones: z.array(milestoneTermsBoundarySchema).length(1),
+    kind: z.enum(["proposal", "submission", "claim"]).optional(),
+    inviteCode: z
+      .string()
+      .regex(/^[A-Z2-7]{8}$/u)
+      .optional(),
+    proof: z.union([legacyProofViewSchema, presetProofViewSchema]).optional(),
+  })
+  .superRefine((payload, context) => {
+    if (
+      payload.kind !== "claim" &&
+      payload.proof !== undefined &&
+      !legacyProofViewSchema.safeParse(payload.proof).success
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["proof"],
+        message: "Preset proof fills require a pool claim",
+      });
+    }
+    if (
+      (payload.kind === "submission" || payload.kind === "claim") &&
+      payload.proof === undefined
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["proof"],
+        message: "Submission proof is required",
+      });
+    }
+    if (payload.inviteCode !== undefined && payload.kind !== "claim") {
+      context.addIssue({
+        code: "custom",
+        path: ["inviteCode"],
+        message: "Invite codes are only accepted with a pool claim",
+      });
+    }
+    if (payload.kind !== "submission" && payload.kind !== "claim" && payload.proof !== undefined) {
+      context.addIssue({ code: "custom", path: ["proof"], message: "Proposal proof is forbidden" });
+    }
+  });
+
 const proposalResponseSchema = z.looseObject({
   id: uuidSchema,
   workOrderId: uuidSchema,
   providerAddress: addressSchema,
   state: z.enum(["pending", "accepted", "rejected", "withdrawn"]),
-  signedPayload: proposalSigningPayloadSchema.loose(),
+  signedPayload: proposalPayloadViewSchema,
   signature: signatureSchema,
   signatureHash: bytes32Schema,
   proposedMilestones: z.array(milestoneTermsBoundarySchema).length(1),
@@ -846,7 +918,7 @@ export const publicTaskCardSchema = z.looseObject({
   id: z.string(),
   title: z.string(),
   brief: z.string(),
-  shape: z.enum(["task", "open-bounty"]),
+  shape: z.enum(["task", "open-bounty", "pool"]),
   amount: publicAmountSchema.nullable(),
   deadlineAt: z.string().nullable(),
   durationSeconds: z.number().nullable(),

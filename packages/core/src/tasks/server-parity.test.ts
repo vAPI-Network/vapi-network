@@ -5,6 +5,7 @@ import { prepareDeliveryManifest } from "./delivery-manifest.js";
 import { parseFeeBp, taskMoney } from "./money.js";
 import { missingTasksChain } from "./chain-port.js";
 import { postTask, searchTasks, submitTask } from "./operations.js";
+import { proofRequirementSchema } from "./v2.js";
 import {
   createOrderInputSchema,
   deliverEscrowInputSchema,
@@ -243,6 +244,110 @@ describe("merged server response contracts", () => {
       expect(parseFeeBp(parsed)).toBeNull();
     },
   );
+
+  it("parses a pool order whose proposals carry pool claims, as the server returns them", async () => {
+    // Server view schema (vapi-app order-view.ts workProposalPayloadViewSchema): kind
+    // proposal|submission|claim, a claim carries preset proof fills and an optional inviteCode.
+    const claim = (value: string, extra: Record<string, unknown> = {}) => ({
+      ...proposal,
+      signedPayload: {
+        ...proposal.signedPayload,
+        kind: "claim",
+        proof: [{ preset: "text", value }],
+        ...extra,
+      },
+    });
+    const parsed = tasksResponseSchemas.getOrder.parse({
+      workOrder: {
+        ...privateOrder,
+        state: "open",
+        proposals: [claim("dada"), claim("invited-user", { inviteCode: "ABCD2345" })],
+      },
+    });
+    expect(parsed.workOrder).toMatchObject({
+      proposals: [
+        { signedPayload: { kind: "claim", proof: [{ preset: "text", value: "dada" }] } },
+        { signedPayload: { kind: "claim", inviteCode: "ABCD2345" } },
+      ],
+    });
+    // The transport path `vapi task claim|show|cancel` uses parses the same order.
+    const fetch = vi.fn(async () => Response.json(parsed));
+    const client = createTasksClient({ baseUrl: "https://tasks.example", fetch });
+    expect(await client.getOrder(ORDER)).toEqual(parsed);
+    const order = (proposals: unknown[]) =>
+      tasksResponseSchemas.getOrder.safeParse({ workOrder: { ...privateOrder, proposals } });
+    // Signed proof bytes come back unchanged, never normalized.
+    const signedLink = "https://example.org/a\tb";
+    expect(
+      order([
+        {
+          ...proposal,
+          signedPayload: {
+            ...proposal.signedPayload,
+            kind: "claim",
+            proof: [{ preset: "link", value: signedLink }],
+          },
+        },
+      ]),
+    ).toMatchObject({
+      success: true,
+      data: { workOrder: { proposals: [{ signedPayload: { proof: [{ value: signedLink }] } }] } },
+    });
+    // Server rules: a malformed invite code, empty proof, and proof on a plain proposal fail.
+    expect(order([claim("x", { inviteCode: "ABCD-1234" })]).success).toBe(false);
+    expect(
+      order([
+        { ...proposal, signedPayload: { ...proposal.signedPayload, kind: "claim", proof: [] } },
+      ]).success,
+    ).toBe(false);
+    expect(
+      order([
+        {
+          ...proposal,
+          signedPayload: {
+            ...proposal.signedPayload,
+            proof: [{ kind: "url", value: "https://example.org/work" }],
+          },
+        },
+      ]).success,
+    ).toBe(false);
+    // A claim without proof stays invalid, as on the server.
+    expect(
+      tasksResponseSchemas.getOrder.safeParse({
+        workOrder: {
+          ...privateOrder,
+          proposals: [{ ...proposal, signedPayload: { ...proposal.signedPayload, kind: "claim" } }],
+        },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("parses public pool cards and repository-bound pull request requirements", () => {
+    expect(
+      tasksResponseSchemas.publicTask.parse({
+        ...card,
+        shape: "pool",
+        briefFull: card.brief,
+        children: [],
+      })?.shape,
+    ).toBe("pool");
+    expect(
+      proofRequirementSchema.parse({
+        preset: "pr",
+        repository: "vAPI-Network/vapi-network",
+        merged: true,
+        challenge: true,
+      }),
+    ).toEqual({
+      preset: "pr",
+      repository: "vAPI-Network/vapi-network",
+      merged: true,
+      challenge: true,
+    });
+    expect(
+      proofRequirementSchema.safeParse({ preset: "pr", repository: "not a repo" }).success,
+    ).toBe(false);
+  });
 
   it("allows 600-second terms in requests and nested proposal and scope responses", () => {
     expect(milestoneTermsSchema.parse(terms).workDurationSeconds).toBe(600);
