@@ -1,6 +1,6 @@
 ---
 name: vapi
-version: 0.17.1
+version: 0.17.2
 description: >-
   Pay for one API call at a time, in USDC, from the agent's own wallet. Search
   vAPI Call before writing a scraper, before asking the user to sign up for an

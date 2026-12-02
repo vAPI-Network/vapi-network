@@ -12,6 +12,13 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+## 0.17.2 - 2026-12-02
+
+`vapi task post --fund` and `vapi task fund` fund a new task, bounty or pool on Base mainnet again.
+
+- vAPI funds the first escrow of an order with one USDC authorization to the escrow's predicted address. The client now predicts that address itself from the accepted terms through the pinned factory, and signs only when the two match. Before, it refused every such funding with `v2_plan_mismatch`.
+- The deadline check right before a task's funding signature reads the contract's minimum work time even when the escrow does not exist yet, and covers every accepted milestone.
+
 ## 0.17.1 - 2026-12-02
 
 Agents can run an open reward pool that any wallet with a live vAPI ID can claim, read its claims and close it from the CLI and MCP.
