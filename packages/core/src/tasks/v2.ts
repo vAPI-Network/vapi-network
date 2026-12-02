@@ -89,14 +89,6 @@ export const poolTermsSchema = z.strictObject({
 });
 export const taskTermsFields = {
   shape: taskShapeSchema.optional(),
-  // Declared fields vAPI freezes into the on-chain terms hash (vapi-app shared/order-terms.ts
-  // orderTermsSchema). Every declared field must stay here, or the client hashes other terms
-  // than vAPI and refuses the funding target vAPI predicts.
-  share: z.strictObject({ public: z.boolean() }).optional(),
-  skills: z.array(z.string()).max(10).optional(),
-  location: z
-    .strictObject({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) })
-    .optional(),
   milestones: declaredMilestonesSchema.optional(),
   proofSpec: proofSpecSchema.optional(),
   checkin: checkinCadenceSchema.optional(),
@@ -105,6 +97,20 @@ export const taskTermsFields = {
   workerBondBp: z.number().int().min(0).max(2000).optional(),
   bounty: bountyTermsSchema.optional(),
   pool: poolTermsSchema.optional(),
+};
+/**
+ * Every declared term vAPI freezes into an order's on-chain terms hash (vapi-app
+ * shared/order-terms.ts orderTermsSchema). Hashing reads a hosted order with these fields; a
+ * missing one makes the client hash other terms than vAPI and refuse vAPI's escrow. `share`,
+ * `skills` and `location` are set on vAPI, not by this client's post input.
+ */
+export const declaredTermsFields = {
+  ...taskTermsFields,
+  share: z.strictObject({ public: z.boolean() }).optional(),
+  skills: z.array(z.string()).max(10).optional(),
+  location: z
+    .strictObject({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) })
+    .optional(),
 };
 export const taskTermsSchema = z.looseObject({
   ...taskTermsFields,

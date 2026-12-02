@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { acceptedV2TermsHash } from "./v2-plan-guard.js";
 import { TRUSTED_TASKS_V2_DEPLOYMENTS } from "./v2-trust.js";
+import { declaredTermsFields, taskTermsFields } from "./v2.js";
 import type { GetOrderResponse } from "./types.js";
 
 const BASE = TRUSTED_TASKS_V2_DEPLOYMENTS[8453]!;
@@ -81,5 +82,12 @@ describe("terms hash parity with vAPI's declared order terms", () => {
     expect(acceptedV2TermsHash(withTerms(task, { ...terms, ...extra }), BASE, 604800n)).not.toBe(
       acceptedV2TermsHash(task, BASE, 604800n),
     );
+  });
+
+  it("hashes vAPI's declared fields without offering them as post input", () => {
+    for (const field of ["share", "skills", "location"]) {
+      expect(Object.keys(declaredTermsFields)).toContain(field);
+      expect(Object.keys(taskTermsFields)).not.toContain(field);
+    }
   });
 });

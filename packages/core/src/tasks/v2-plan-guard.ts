@@ -18,7 +18,7 @@ import { canonicalJson } from "./canonical-json.js";
 import { getTrustedTasksDurations } from "./trusted-deployments.js";
 import { DEFAULT_ACCEPTANCE_WINDOW_SECONDS } from "./scope-terms.js";
 import { freezeScopeTerms } from "./scope-terms.js";
-import { taskTermsFields } from "./v2.js";
+import { declaredTermsFields } from "./v2.js";
 import { TaskOperationError } from "./operation-support.js";
 import {
   escrowFactoryV2Abi,
@@ -217,7 +217,7 @@ export function acceptedV2TermsHash(
   reviewWindow: bigint,
 ) {
   const order = view.workOrder;
-  const terms = z.object(taskTermsFields).parse(order.terms);
+  const terms = z.object(declaredTermsFields).parse(order.terms);
   const market = z
     .object({ budget: z.object({ network: z.string(), amountBaseUnits: z.string() }) })
     .parse(order.market);
@@ -282,7 +282,7 @@ export function acceptedV2TermsHash(
 
 /** The worker bond the accepted order declares (EscrowV2 accepts it only on a one-milestone task). */
 function acceptedWorkerBondBp(view: GetOrderResponse) {
-  const terms = z.object(taskTermsFields).parse(view.workOrder.terms);
+  const terms = z.object(declaredTermsFields).parse(view.workOrder.terms);
   return terms.bounty ? 0 : (terms.workerBondBp ?? 0);
 }
 
@@ -300,7 +300,7 @@ function acceptedCreationArgs(
   onchainVerifier?: Address,
 ): readonly unknown[] {
   const order = view.workOrder;
-  const terms = z.object(taskTermsFields).parse(order.terms);
+  const terms = z.object(declaredTermsFields).parse(order.terms);
   const poster = address.parse(order.clientAddress);
   const total = acceptedV2Total(view);
   const salt = keccak256(toHex(order.id));
