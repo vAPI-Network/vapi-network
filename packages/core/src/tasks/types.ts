@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { taskTermsFields, taskViewFields } from "./v2.js";
+import { taskV2ProofSchema } from "./v2-write.js";
 
 import {
   milestoneTermsSchema,
@@ -343,8 +344,8 @@ export const feedQuerySchema = z.object({
 
 // Mirrors the server's order-view payload (vapi-app workProposalPayloadViewSchema): a
 // pool order lists its pool claims as proposals with kind "claim" and preset proof fills.
-// Response proof is checked by shape only and never normalized, so the parsed payload keeps
-// the exact signed bytes.
+// Response proof is validated with the request validators but returned unchanged, so the
+// parsed payload keeps the exact signed bytes.
 const proofLabelViewSchema = z.string().optional();
 const legacyProofViewSchema = z
   .array(
@@ -354,7 +355,8 @@ const legacyProofViewSchema = z
     ]),
   )
   .min(1)
-  .max(20);
+  .max(20)
+  .refine((proof) => z.array(submissionProofSchema).safeParse(proof).success, "Invalid proof");
 const presetProofViewSchema = z
   .array(
     z.strictObject({
@@ -364,7 +366,8 @@ const presetProofViewSchema = z
     }),
   )
   .min(1)
-  .max(20);
+  .max(20)
+  .refine((proof) => taskV2ProofSchema.safeParse(proof).success, "Invalid proof");
 const proposalPayloadViewSchema = z
   .looseObject({
     version: z.literal("work-proposal-v1"),

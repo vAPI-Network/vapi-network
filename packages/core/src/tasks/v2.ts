@@ -21,17 +21,25 @@ export const proofRequirementSchema = z.discriminatedUnion("preset", [
     ...label,
     chain: z.enum(["base", "base-sepolia", "solana"]).optional(),
   }),
-  z.strictObject({
-    preset: z.literal("pr"),
-    ...label,
-    ...contains,
-    repository: z
-      .string()
-      .regex(/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/u)
-      .optional(),
-    merged: z.literal(true).optional(),
-    challenge: z.literal(true).optional(),
-  }),
+  z
+    .strictObject({
+      preset: z.literal("pr"),
+      ...label,
+      ...contains,
+      repository: z
+        .string()
+        .regex(/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/u)
+        .optional(),
+      merged: z.literal(true).optional(),
+      challenge: z.literal(true).optional(),
+    })
+    .refine(
+      // Server rule: a repository binding needs all three fields, or none.
+      (pr) =>
+        [pr.repository, pr.merged, pr.challenge].every((v) => v === undefined) ||
+        [pr.repository, pr.merged, pr.challenge].every((v) => v !== undefined),
+      "repository, merged and challenge go together",
+    ),
   z.strictObject({
     preset: z.literal("text"),
     ...label,

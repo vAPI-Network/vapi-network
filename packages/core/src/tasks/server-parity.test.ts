@@ -293,6 +293,31 @@ describe("merged server response contracts", () => {
       success: true,
       data: { workOrder: { proposals: [{ signedPayload: { proof: [{ value: signedLink }] } }] } },
     });
+    // Values are still validated: a bogus file hash or pr link fails, as on the server.
+    expect(
+      order([
+        {
+          ...proposal,
+          signedPayload: {
+            ...proposal.signedPayload,
+            kind: "submission",
+            proof: [{ kind: "file", value: "bogus" }],
+          },
+        },
+      ]).success,
+    ).toBe(false);
+    expect(
+      order([
+        {
+          ...proposal,
+          signedPayload: {
+            ...proposal.signedPayload,
+            kind: "claim",
+            proof: [{ preset: "pr", value: "bogus" }],
+          },
+        },
+      ]).success,
+    ).toBe(false);
     // Server rules: a malformed invite code, empty proof, and proof on a plain proposal fail.
     expect(order([claim("x", { inviteCode: "ABCD-1234" })]).success).toBe(false);
     expect(
@@ -344,6 +369,10 @@ describe("merged server response contracts", () => {
       merged: true,
       challenge: true,
     });
+    expect(
+      proofRequirementSchema.safeParse({ preset: "pr", repository: "vAPI-Network/vapi-network" })
+        .success,
+    ).toBe(false);
     expect(
       proofRequirementSchema.safeParse({ preset: "pr", repository: "not a repo" }).success,
     ).toBe(false);
