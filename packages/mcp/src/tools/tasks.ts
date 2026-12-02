@@ -886,17 +886,16 @@ export function createTasksTools(options: TasksToolsOptions) {
       const postedAt = now();
       const prepared = prepareTaskPost(input, postedAt);
       const ctx = await acting(input.wallet);
-      const order = {
-        title: input.title,
-        description: input.brief,
-        policyFamily: "general-digital" as const,
-        ...(input.shape !== undefined || input.milestones || input.proofSpec || input.checkin
-          ? prepared.terms
-          : {}),
-        ...(input.vendor === undefined ? {} : { invitedProviderAddress: input.vendor }),
-      };
       const outcome = await postTask(ctx, {
-        order,
+        order: {
+          title: input.title,
+          description: input.brief,
+          policyFamily: "general-digital",
+          ...(input.shape !== undefined || input.milestones || input.proofSpec || input.checkin
+            ? prepared.terms
+            : {}),
+          ...(input.vendor === undefined ? {} : { invitedProviderAddress: input.vendor }),
+        },
         amount: prepared.amount,
         deadlineAt: prepared.deadlineAt,
         ...(input.fund ? { fund: true } : {}),
@@ -924,7 +923,6 @@ export function createTasksTools(options: TasksToolsOptions) {
               prepared: v2Prepared.data,
               preparationKey: outcome.fundingIdempotencyKey,
               expectedGrossBaseUnits: prepared.escrowAmount,
-              postedOrder: { ...order, deadlineAt: prepared.deadlineAt },
               policy,
               caps: await spendCapsForWallet(options.wallets!, ctx.selected.name),
               wallet: ctx.selected.name,
