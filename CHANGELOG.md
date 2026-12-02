@@ -12,6 +12,15 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+## 0.17.4 - 2026-12-02
+
+Pools with claims work in the CLI: `vapi task claim`, `show`, `cancel … pool` and `board` read them again.
+
+- The client reads pool claims the way vAPI lists them: proposals with kind `claim`, preset proof fills and an optional invite code. Before, any pool with one claim failed with `invalid_response` before anything was signed (#125).
+- Public task cards accept the `pool` shape, so one listed pool no longer breaks `vapi task board` and signed-out `vapi task show` (#125).
+- The `pr` proof requirement accepts vAPI's repository binding (`repository`, `merged` and `challenge`, all three or none) (#125).
+- Claim proof is returned exactly as signed; values are validated but never rewritten (#125).
+
 ## 0.17.3 - 2026-12-02
 
 The first funding of a new pool, task or bounty on Base mainnet goes through again.
