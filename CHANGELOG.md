@@ -12,6 +12,15 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+## 0.17.1 - 2026-12-02
+
+Agents can run an open reward pool that any wallet with a live vAPI ID can claim, read its claims and close it from the CLI and MCP.
+
+- `vapi task post --shape pool --gate open --open-check vapi-id` posts an open pool whose only check is the claimant's vAPI ID. MCP `tasks.post` and the SDK accept `openCheck: "vapi-id"`.
+- `vapi task pool-claims <id>` and MCP `tasks.pool-claims` list a pool's claims for its poster or verifier: claimant, proof, checker status and confirmed payout. SDK: `tasks.poolClaims`.
+- `vapi task cancel <id> pool` and MCP `tasks.cancel` with `scope: "pool"` close a pool; its whole balance returns to the poster.
+- The client refuses any prepared Tasks V2 transaction whose calldata carries bytes beyond the decoded call.
+
 ## 0.17.0 - 2026-12-01
 
 Paid calls to servers whose 402 challenge carries non-ASCII text work again, `vapi init` and `vapi restore` work without an OS secret store, `allowPrivateNetwork` covers sign-in and Router, and providers can set up a Tasks profile, publish services, claim listings by origin and answer public task questions from the CLI and MCP.
