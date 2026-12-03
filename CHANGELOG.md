@@ -17,6 +17,7 @@ sentence under it is the summary shown on the
 - `vapi status` now shows the status screen. Before, the command the ceiling-sweep errors name failed with `Unknown command "status"`; only a bare `vapi` showed status.
 - The README quickstart now gives a setup command you can paste into Bash or Zsh.
 - `vapi agent run` and `vapi router chat` say why a Router request failed instead of only "The vAPI Router request failed." A rejected request (HTTP 400, 404 or 422) points you to `vapi router models` and the request settings; HTTP 402 or 5xx says the model's provider may be unavailable and suggests trying again later or another model; an answer that cannot be read says so. The Router's own error text is never shown.
+- The CLI reference now documents the accepted `--max-price-usd` alias for `vapi pay --max` and the `claude` alias for `vapi mcp install claude-desktop`.
 - `vapi router chat` says on stderr when the model reached its token limit, instead of printing an empty or cut-off answer with no explanation. A reasoning model can spend the whole `--max-tokens` budget on thinking and return no text. `--json` and MCP `router.chat` report the Router's stop reason as `finishReason`.
 
 ## 0.18.0 - 2026-12-04
