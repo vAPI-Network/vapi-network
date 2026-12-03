@@ -16,7 +16,7 @@ npm i vapi-network
 ```ts
 import { createVapiClient } from "vapi-network";
 
-const vapi = await createVapiClient({ account: "researcher" });
+const vapi = await createVapiClient({ account: "main" });
 const reply = await vapi.router.chat({
   model: "venice/claude-sonnet-5",
   messages: [{ role: "user", content: "Summarise Base DEX activity." }],
@@ -33,6 +33,10 @@ const receipt = purchase.receipt; // Keep the proof of payment.
 console.log(receipt, purchase.balance);
 for (const warning of purchase.warnings ?? []) console.warn(warning.message);
 ```
+
+The `account` name must already exist in your vault: `vapi setup` creates
+`main`, and `vapi accounts add <name>` creates more. Passing a name that does
+not exist throws `KeystoreError: No wallet named …`.
 
 Never repeat a purchase because of a warning; the receipt is the proof of payment.
 
