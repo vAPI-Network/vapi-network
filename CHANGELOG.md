@@ -12,6 +12,8 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+- The CLI reference now documents the accepted `--max-price-usd` alias for `vapi pay --max` and the `claude` alias for `vapi mcp install claude-desktop`.
+
 ## 0.17.4 - 2026-12-02
 
 Pools with claims work in the CLI: `vapi task claim`, `show`, `cancel … pool` and `board` read them again.
