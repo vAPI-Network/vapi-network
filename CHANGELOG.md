@@ -12,11 +12,15 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
-Pool claims can wait for indexing, and confirmed payouts and pool funding stay successful while vAPI catches up.
+## 0.18.0 - 2026-12-04
+
+Reward pools gain a claim cutoff, claim times and evidence downloads, and pool claims, payouts and funding wait for vAPI to index them.
 
 ### Added
 
-- Reward pools support an optional claim cutoff before the payout deadline. The CLI and MCP show when claims were recorded and can fetch fresh evidence links. The CLI can save and verify evidence files individually or for all listed claims.
+- `vapi task post --claims-close <time|duration>` and `claimsCloseAt` in MCP `tasks.post` set an optional claim cutoff before a reward pool's payout deadline. Funding is refused before signing when the posted cutoff differs from the one you asked for.
+- `vapi task pool-claims` and MCP `tasks.pool-claims` show when vAPI recorded each claim.
+- `vapi task pool-claim-file` and `vapi task pool-claims --download <dir>` save and verify claim evidence through a fresh link per file. MCP gains `tasks.pool-claim-media`.
 - `vapi task pool-claims --wait` and `waitSeconds` in MCP can wait for the pool to appear. Unindexed pool reads report `pool_not_indexed` with `retryable: true`.
 - CLI claim payouts and V2 pool funding wait for indexing by default. The MCP `tasks.claim` wait is optional. A confirmed payment remains successful if the wait expires or a read fails.
 
