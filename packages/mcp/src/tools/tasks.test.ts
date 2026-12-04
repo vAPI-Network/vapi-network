@@ -29,6 +29,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
+import {
+  poolPostFunding,
+  postedCutoffCases,
+} from "../../../core/src/tasks/fixtures/pool-post-funding.js";
 import { createVapiServer, type VapiServerOptions } from "../server.js";
 import { WalletSession } from "../wallet-session.js";
 
@@ -298,6 +302,28 @@ describe("public task questions tools", () => {
       `${API_BASE}/v1/work-orders/${ID}/pool/claims/${ESCROW}/media/${fileId}`,
     );
     expect(fetch.mock.calls[0]![1]?.method).toBe("GET");
+  });
+
+  it("refuses an HTTP pool claim media link", async () => {
+    const fileId = "55555555-5555-4555-8555-555555555555";
+    const input = { workOrderId: ID, claimId: ESCROW, fileId };
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({
+        ...input,
+        downloadUrl: "http://storage.example/private",
+        expiresInSeconds: 60,
+        mimeType: "image/png",
+        sizeBytes: 123,
+        sha256: null,
+      }),
+    );
+    const { server } = await watchServer({ now: () => new Date(NOW) }, fetch);
+    const result = await server.callTool({ name: "tasks.pool-claim-media", arguments: input });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+      code: "pool_claim_media_insecure",
+    });
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -3168,6 +3194,59 @@ describe("pool result contract", () => {
       }),
     };
   }
+
+  it.each(postedCutoffCases)(
+    "verifies a %s posted cutoff before funding",
+    async (scenario, requested, returned) => {
+      const time = clock();
+      const funding = poolPostFunding(privateKeyToAccount(PRIVATE_KEY), ID, returned);
+      const executeV2 = vi.fn<NonNullable<TasksChain["executeV2"]>>();
+      const { server, home } = await watchServer({
+        ...time,
+        client: funding.client as unknown as TasksClient,
+        chain: { ...missingTasksChain, executeV2 },
+        rpcFor: funding.rpcFor,
+        randomUUID: () => ESCROW,
+      });
+      executeV2.mockImplementation(funding.executor(home, time.now));
+      const result = await server.callTool({
+        name: "tasks.post",
+        arguments: {
+          title: "Record a proof",
+          brief: "Submit a working proof.",
+          deadline: "48h",
+          shape: "pool",
+          rewardPerClaim: "0.10",
+          budget: "0.50",
+          gate: "open",
+          verifier: "poster",
+          openCheck: "vapi-id",
+          fund: true,
+          ...(requested === undefined ? {} : { claimsCloseAt: requested }),
+        },
+      });
+      expect(funding.client.post.mock.calls[0]?.[0]).toMatchObject(
+        requested === undefined ? { shape: "pool" } : { claimsCloseAt: "2026-10-09T12:00:00.000Z" },
+      );
+      if (requested === undefined)
+        expect(funding.client.post.mock.calls[0]?.[0]).not.toHaveProperty("claimsCloseAt");
+      if (scenario === "matching") {
+        expect(result.isError, JSON.stringify(result)).toBeUndefined();
+        expect(result.structuredContent).toMatchObject({
+          ok: true,
+          operation: { step: "v2-fund", state: "confirmed" },
+        });
+        expect(funding.sign).toHaveBeenCalledOnce();
+        expect(funding.send).toHaveBeenCalledOnce();
+      } else {
+        expect(result.isError, JSON.stringify(result)).toBe(true);
+        expect(JSON.parse(result.content[0]!.text)).toMatchObject({ code: "v2_plan_mismatch" });
+        expect(funding.sign).not.toHaveBeenCalled();
+        expect(funding.send).not.toHaveBeenCalled();
+      }
+      expect(funding.signTyped).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([undefined, 0])(
     "returns a retryable pool conflict without waiting when waitSeconds is %s",

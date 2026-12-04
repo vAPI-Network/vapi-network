@@ -113,7 +113,13 @@ export class TasksClientError extends Error {
   }
 
   constructor(
-    readonly code: "invalid_input" | "http" | "invalid_response" | "network" | "timeout",
+    readonly code:
+      | "invalid_input"
+      | "http"
+      | "invalid_response"
+      | "network"
+      | "timeout"
+      | "pool_claim_media_insecure",
     message: string,
     readonly status?: number,
     readonly serverCode?: string,
@@ -300,6 +306,8 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
           );
           issue = branch[0];
         }
+        if (issue?.code === "custom" && issue.params?.code === "pool_claim_media_insecure")
+          throw new TasksClientError("pool_claim_media_insecure", issue.message);
         const path = issue?.path.join(".") || "<root>";
         throw new TasksClientError(
           "invalid_response",

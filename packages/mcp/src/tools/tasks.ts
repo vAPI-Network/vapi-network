@@ -970,6 +970,7 @@ export function createTasksTools(options: TasksToolsOptions) {
               prepared: v2Prepared.data,
               preparationKey: outcome.fundingIdempotencyKey,
               expectedGrossBaseUnits: prepared.escrowAmount,
+              expectedClaimsCloseAt: prepared.terms.claimsCloseAt ?? null,
               policy,
               caps: await spendCapsForWallet(options.wallets!, ctx.selected.name),
               wallet: ctx.selected.name,

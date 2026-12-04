@@ -26,6 +26,20 @@ const SIGNATURE = `0x${"cd".repeat(65)}`;
 const NOW = "2026-08-17T12:00:00.000Z";
 const CUID = "cmg0w1abc0000q8lc3rnl0u5t";
 
+it("rejects a non-HTTPS pool claim media URL in the response schema", () => {
+  const result = tasksResponseSchemas.poolClaimMedia.safeParse({
+    workOrderId: ID,
+    claimId: OTHER_ID,
+    fileId: KEY,
+    downloadUrl: "http://storage.example/private",
+    expiresInSeconds: 60,
+    mimeType: "image/png",
+    sizeBytes: 123,
+    sha256: null,
+  });
+  expect(result.success).toBe(false);
+});
+
 function scopeTerms() {
   return {
     version: "work-milestone-terms-v1" as const,

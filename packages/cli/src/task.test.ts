@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { build } from "esbuild";
-import { getAddress, keccak256, toBytes, verifyMessage } from "viem";
+import { getAddress, verifyMessage } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -41,6 +41,10 @@ import { HELP, runCli, parseArguments, type CliDependencies } from "./cli.js";
 import { parseTaskDuration, taskContext, TASK_HELP } from "./task.js";
 
 import { acceptedV2TermsHash } from "../../core/src/tasks/v2-plan-guard.js";
+import {
+  poolPostFunding,
+  postedCutoffCases,
+} from "../../core/src/tasks/fixtures/pool-post-funding.js";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const PROPOSAL_ID = "22222222-2222-4222-8222-222222222222";
@@ -786,6 +790,100 @@ describe("pool claim cutoff and evidence", () => {
     expect(await readFile(out)).toEqual(file);
   });
 
+  it.each([false, true])("publishes evidence with mode 0600 (force: %s)", async (force) => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) =>
+      new URL(String(input)).pathname === mediaPath ? Response.json(media) : new Response(file),
+    );
+    const { dependencies, home } = await transport(fetchImpl);
+    const out = join(home, "proof.png");
+    const previous = process.umask(0o022);
+    try {
+      if (force) await writeFile(out, "existing", { mode: 0o600 });
+      const result = await invoke(
+        ["pool-claim-file", ID, claimId, fileId, "--out", out, ...(force ? ["--force"] : [])],
+        dependencies,
+      );
+      expect(result.code).toBe(0);
+      expect(await readFile(out)).toEqual(file);
+      expect((await stat(out)).mode & 0o777).toBe(0o600);
+    } finally {
+      process.umask(previous);
+    }
+  });
+
+  it.each([
+    [
+      "short body without a digest",
+      { sha256: null },
+      () => new Response(file.subarray(0, -1)),
+      "media_digest_mismatch",
+    ],
+    [
+      "HTTPS redirect",
+      {},
+      () => Response.redirect("https://storage.example/redirected"),
+      "media_download_failed",
+    ],
+    [
+      "HTTP redirect",
+      {},
+      () => Response.redirect("http://storage.example/redirected"),
+      "pool_claim_media_insecure",
+    ],
+    [
+      "interrupted body",
+      {},
+      () => {
+        let sent = false;
+        return new Response(
+          new ReadableStream({
+            pull(controller) {
+              if (sent) controller.error(new Error("Connection interrupted."));
+              else {
+                sent = true;
+                controller.enqueue(file.subarray(0, 4));
+              }
+            },
+          }),
+        );
+      },
+      "media_download_failed",
+    ],
+    ["wrong claim ID", { claimId: ID }, undefined, "invalid_response"],
+    ["wrong file ID", { fileId: ID }, undefined, "invalid_response"],
+    [
+      "HTTP signed link",
+      { downloadUrl: "http://storage.example/fresh", sha256: null },
+      undefined,
+      "pool_claim_media_insecure",
+    ],
+  ] as const)(
+    "preserves an existing destination after %s",
+    async (_label, metadata, body, code) => {
+      const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+        const url = new URL(String(input));
+        if (url.pathname === mediaPath) return Response.json({ ...media, ...metadata });
+        expect(url.href).toBe(storageUrl);
+        expect(init?.redirect).toBe("manual");
+        return body?.() ?? new Response(file);
+      });
+      const { dependencies, home } = await transport(fetchImpl);
+      const dir = join(home, "evidence");
+      await mkdir(dir);
+      const out = join(dir, "proof.png");
+      await writeFile(out, "existing");
+      const result = await invoke(
+        ["pool-claim-file", ID, claimId, fileId, "--out", out, "--force"],
+        dependencies,
+      );
+      expect(await readdir(dir)).toEqual(["proof.png"]);
+      expect(await readFile(out, "utf8")).toBe("existing");
+      expect(fetchImpl).toHaveBeenCalledTimes(body === undefined ? 1 : 2);
+      expect(result.code).toBe(1);
+      expect(result.value).toMatchObject({ ok: false, error: { code } });
+    },
+  );
+
   it.each([
     ["pool_claim_not_found", "pool_claim_not_found"],
     ["pool_claim_media_not_found", "pool_claim_media_not_found"],
@@ -848,6 +946,8 @@ describe("pool claim cutoff and evidence", () => {
     expect(result.code).toBe(1);
     expect(result.value).toMatchObject({
       workOrderId: ID,
+      ok: false,
+      error: { code: "pool_claim_media_not_found", message: expect.any(String) },
       downloads: [
         { claimId, fileId, path: existing, ok: true },
         {
@@ -869,6 +969,48 @@ describe("pool claim cutoff and evidence", () => {
     ]);
     expect(await readFile(last)).toEqual(file);
   });
+
+  it.each([false, true])(
+    "reports the bulk error code when file errors differ: %s",
+    async (mixed) => {
+      const otherId = "66666666-6666-4666-8666-666666666666";
+      const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname === path)
+          return Response.json({
+            workOrderId: ID,
+            claims: [{ ...claim, media: [media, { ...media, fileId: otherId }] }],
+          });
+        if (mixed && url.pathname.endsWith(otherId))
+          return Response.json({ code: "pool_claim_media_not_found" }, { status: 404 });
+        return new Response("Not found", { status: 404 });
+      });
+      const { dependencies, home } = await transport(fetchImpl);
+      const result = await invoke(
+        ["pool-claims", ID, "--download", join(home, "review")],
+        dependencies,
+      );
+      expect(result.code).toBe(1);
+      expect(result.value).toMatchObject({
+        ok: false,
+        error: {
+          code: mixed ? "pool_claim_media_partial" : "pool_claim_media_unsupported",
+          message: expect.any(String),
+        },
+        downloads: [
+          { fileId, ok: false, path: null, error: { code: "pool_claim_media_unsupported" } },
+          {
+            fileId: otherId,
+            ok: false,
+            path: null,
+            error: {
+              code: mixed ? "pool_claim_media_not_found" : "pool_claim_media_unsupported",
+            },
+          },
+        ],
+      });
+    },
+  );
 });
 
 describe("vapi task", () => {
@@ -5765,11 +5907,10 @@ describe("pool result contract", () => {
     expect(f.executeV2).not.toHaveBeenCalled();
   });
 
-  async function submittedPoolFunding(claimsCloseAt?: string) {
+  async function submittedPoolFunding() {
     const { v2PoolVapiIdTerms } = await import("../../core/src/tasks/fixtures/tasks-v2.js");
     const terms = taskTermsSchema.parse({
       ...v2PoolVapiIdTerms,
-      ...(claimsCloseAt ? { claimsCloseAt } : {}),
       pool: {
         ...v2PoolVapiIdTerms.pool,
         rewardPerClaimBaseUnits: "20000000",
@@ -5856,18 +5997,7 @@ describe("pool result contract", () => {
       rewardPerClaim: 20000000n,
       deadline: BigInt(Date.parse(deadlineAt) / 1000),
       gate: 1,
-      termsHash: claimsCloseAt
-        ? keccak256(
-            toBytes(
-              canonicalJson({
-                version: "work-pool-terms-v2",
-                title: view.workOrder.title,
-                description: view.workOrder.description,
-                terms: { ...terms, claimsCloseAt },
-              }),
-            ),
-          )
-        : acceptedV2TermsHash(view, pin, 0n),
+      termsHash: acceptedV2TermsHash(view, pin, 0n),
       predictPool: ESCROW,
       maxPoolBudget: 500000000n,
       balanceOf: 200000000n,
@@ -5908,23 +6038,65 @@ describe("pool result contract", () => {
     };
   }
 
-  it("passes the posted cutoff through funded pool verification", async () => {
-    const claimsCloseAt = new Date(NOW.getTime() + 3_600_000).toISOString();
-    const { f, post, submitted, operationV2 } = await submittedPoolFunding(claimsCloseAt);
-    operationV2.mockReset().mockResolvedValue({
-      ...submitted,
-      operation: { ...submitted.operation, state: "confirmed" },
-    });
-    const result = await invoke([...poolPost, "--claims-close", "1h", "--no-wait"], f.dependencies);
-    expect(post).toHaveBeenCalledWith(expect.objectContaining({ claimsCloseAt }), {
-      idempotencyKey: KEY,
-    });
-    expect(result.code, JSON.stringify(result.value)).toBe(0);
-    expect(result.value).toMatchObject({
-      ok: true,
-      operation: { step: "v2-fund", state: "confirmed" },
-    });
-  });
+  it.each(postedCutoffCases)(
+    "verifies a %s posted cutoff before funding",
+    async (scenario, requested, returned) => {
+      const funding = poolPostFunding(scopeProposer, ID, returned);
+      const f = await fixture(true, fakeClient(funding.client));
+      f.dependencies.readStdin = async () => BRIEF;
+      f.dependencies.tasks!.rpcFor = funding.rpcFor;
+      f.dependencies.tasks!.chain = {
+        ...missingTasksChain,
+        executeV2: funding.executor(f.home, () => NOW),
+      };
+      const args = [
+        "post",
+        "--title",
+        "Record a proof",
+        "--brief",
+        "-",
+        "--deadline",
+        "48h",
+        "--shape",
+        "pool",
+        "--reward-per-claim",
+        "0.10",
+        "--budget",
+        "0.50",
+        "--gate",
+        "open",
+        "--open-check",
+        "vapi-id",
+        "--verifier",
+        "poster",
+        "--fund",
+        "--yes",
+        "--no-wait",
+        ...(requested === undefined ? [] : ["--claims-close", requested]),
+      ];
+      const result = await invoke(args, f.dependencies);
+      expect(funding.client.post.mock.calls[0]?.[0]).toMatchObject(
+        requested === undefined ? { shape: "pool" } : { claimsCloseAt: "2026-10-09T12:00:00.000Z" },
+      );
+      if (requested === undefined)
+        expect(funding.client.post.mock.calls[0]?.[0]).not.toHaveProperty("claimsCloseAt");
+      if (scenario === "matching") {
+        expect(result.code, JSON.stringify(result.value)).toBe(0);
+        expect(result.value).toMatchObject({
+          ok: true,
+          operation: { step: "v2-fund", state: "confirmed" },
+        });
+        expect(funding.sign).toHaveBeenCalledOnce();
+        expect(funding.send).toHaveBeenCalledOnce();
+      } else {
+        expect(result.code, JSON.stringify(result.value)).toBe(1);
+        expect(result.value).toMatchObject({ ok: false, error: { code: "v2_plan_mismatch" } });
+        expect(funding.sign).not.toHaveBeenCalled();
+        expect(funding.send).not.toHaveBeenCalled();
+      }
+      expect(funding.signTyped).not.toHaveBeenCalled();
+    },
+  );
 
   it("keeps confirmed operation progress when the order refresh after post funding fails", async () => {
     const { f, getOrder, view, submitted, operationV2, sign, signTyped, send } =

@@ -919,6 +919,7 @@ async function taskCommandInner(
             prepared: v2Prepared.data,
             preparationKey: outcome.fundingIdempotencyKey,
             expectedGrossBaseUnits: prepared.escrowAmount,
+            expectedClaimsCloseAt: prepared.terms.claimsCloseAt ?? null,
             policy,
             caps: await spendCapsForWallet(target.store, target.name),
             wallet: target.name,
@@ -1195,18 +1196,40 @@ async function taskCommandInner(
       taskOutput(io, json, context, verb, result, poolClaimLines(result));
     if (directory === undefined) return;
     const downloads = await downloadPoolClaims(context, result, directory);
-    const ok = downloads.every((download) => download.ok);
-    if (json) taskOutput(io, true, context, verb, { ...result, ok, downloads }, []);
-    else {
+    const firstError = downloads.find((download) => !download.ok)?.error;
+    if (json) {
+      const error =
+        firstError &&
+        downloads.some((download) => !download.ok && download.error.code !== firstError.code)
+          ? {
+              code: "pool_claim_media_partial",
+              message:
+                "Pool claim media downloads failed for different reasons. See downloads for details.",
+            }
+          : firstError;
+      taskOutput(
+        io,
+        true,
+        context,
+        verb,
+        {
+          ...result,
+          ok: error === undefined,
+          ...(error === undefined ? {} : { error }),
+          downloads,
+        },
+        [],
+      );
+    } else {
       for (const download of downloads) {
-        if (download.path !== null) io.stdout(`Ready: ${terminalText(download.path)}`);
+        if (download.ok) io.stdout(`Ready: ${terminalText(download.path)}`);
         else
           io.stderr(
-            `${terminalText(download.claimId)} / ${terminalText(download.fileId)}: ${terminalText(download.error?.message ?? "Download failed.")}`,
+            `${terminalText(download.claimId)} / ${terminalText(download.fileId)}: ${terminalText(download.error.message)}`,
           );
       }
     }
-    return ok ? undefined : 1;
+    return firstError === undefined ? undefined : 1;
   }
   if (verb === "questions") {
     const context = await taskContext(parsed, io, dependencies, true);

@@ -74,6 +74,8 @@ export type TaskV2ExecutionInput = {
   prepared?: TaskV2Prepared;
   preparationKey?: string;
   expectedGrossBaseUnits?: bigint;
+  /** null means the post omitted the cutoff; undefined means no post cutoff to verify. */
+  expectedClaimsCloseAt?: string | null;
   policy: { maxPerTaskUsd: number; approveAboveUsd: number };
   caps: SpendCaps;
   wallet: WalletName;
@@ -464,6 +466,7 @@ export function createTaskV2Executor(options: TasksChainOptions) {
           action,
           undefined,
           alreadyExecuted,
+          input.expectedClaimsCloseAt,
         );
         if (mined && mined.chainId !== target.chainId)
           fail("The saved transaction is for another chain than the verified task.");

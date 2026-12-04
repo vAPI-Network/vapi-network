@@ -514,7 +514,14 @@ export async function verifyV2Target(
   knownTarget?: Address,
   /** The funding is already mined, so no deadline can make it unsafe to sign: nothing is signed. */
   fundingMined = false,
+  expectedClaimsCloseAt?: string | null,
 ): Promise<VerifiedV2Target> {
+  const order = view.workOrder;
+  if (
+    expectedClaimsCloseAt !== undefined &&
+    (order.terms?.claimsCloseAt ?? null) !== expectedClaimsCloseAt
+  )
+    return v2GuardFailure("The order's claim cutoff differs from the posted cutoff.");
   const operation = taskV2OperationResponseSchema.safeParse(current);
   const intent = taskV2IntentSchema.safeParse(current);
   // The API returns no plan once a step is submitted or confirmed, and while a recovery scan
@@ -544,7 +551,6 @@ export async function verifyV2Target(
   const rpc = options.rpcFor(chainId);
   if ((await rpc.getChainId()) !== chainId)
     return v2GuardFailure("The RPC chain differs from the locally pinned V2 chain.");
-  const order = view.workOrder;
   const pool = order.terms?.shape === "pool";
   const bounty = order.terms?.shape === "bounty";
   const factory = pool ? pin.bountyPoolFactoryV1 : pin.escrowFactoryV2;

@@ -1195,10 +1195,16 @@ export const tasksResponseSchemas = {
     workOrderId: uuidSchema,
     claimId: uuidSchema,
     fileId: uuidSchema,
-    downloadUrl: z.url({ protocol: /^https?$/u }).refine((value) => {
-      const url = URL.parse(value);
-      return url !== null && !url.username && !url.password;
-    }),
+    downloadUrl: z
+      .url()
+      .refine((value) => URL.parse(value)?.protocol === "https:", {
+        error: "Pool claim media links must use HTTPS.",
+        params: { code: "pool_claim_media_insecure" },
+      })
+      .refine((value) => {
+        const url = URL.parse(value);
+        return url !== null && !url.username && !url.password;
+      }),
     expiresInSeconds: z.number().int().positive(),
     mimeType: z.string().min(1),
     sizeBytes: z.number().int().nonnegative(),

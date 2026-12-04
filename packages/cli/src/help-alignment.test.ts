@@ -52,6 +52,15 @@ const helpSwarmSubcommands = new Set(
 );
 
 describe("the help text and runCli list the same commands", () => {
+  it("lists the post cutoff in the CLI reference syntax", async () => {
+    const reference = await readFile(new URL("../../../docs/cli.md", import.meta.url), "utf8");
+    const syntax = reference
+      .split("\n")
+      .find((line) => line.startsWith("| `vapi task post`"))
+      ?.split(/(?<!\\)\|/u)[2];
+    expect(syntax).toContain("[--claims-close <duration\\|ISO>]");
+  });
+
   it("advertises only supported vault networks and explains Solana discovery", () => {
     const setupLines = HELP.split("\n").filter((line) => /^ {2}vapi (?:init|import)\b/u.test(line));
     expect(setupLines).toHaveLength(2);

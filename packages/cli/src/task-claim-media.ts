@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
-import { link, lstat, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { link, lstat, mkdir, mkdtemp, open, rename, rm, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 
@@ -35,10 +35,43 @@ function fileExists() {
   return new TaskOperationError("media_file_exists", "The output file already exists.");
 }
 
-async function fileDigest(path: string) {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
-  return hash.digest("hex");
+async function verifyExistingFile(path: string, bytes: number, expectedDigest?: string) {
+  try {
+    if (!expectedDigest || !constants.O_NOFOLLOW) {
+      await lstat(path);
+      throw fileExists();
+    }
+
+    // Nonblocking open also lets fstat reject a FIFO without waiting for a writer.
+    const handle = await open(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const file = await handle.stat();
+      if (!file.isFile() || file.size !== bytes) throw fileExists();
+      const hash = createHash("sha256");
+      for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk);
+      if (hash.digest("hex") !== expectedDigest) throw fileExists();
+
+      // The name must still refer to the regular file that was hashed.
+      const named = await lstat(path);
+      if (named.isFile() && named.dev === file.dev && named.ino === file.ino) return true;
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    if (isFileError(error, "ENOENT")) return false;
+    if (!isFileError(error, "ELOOP")) throw error;
+  }
+  throw fileExists();
+}
+
+function insecureMediaLink() {
+  return new TaskOperationError(
+    "pool_claim_media_insecure",
+    "Pool claim media links must use HTTPS.",
+  );
 }
 
 export async function downloadPoolClaimFile(
@@ -47,6 +80,7 @@ export async function downloadPoolClaimFile(
   options: DownloadOptions,
 ) {
   const media = await poolClaimMediaTask(context, ids);
+  if (URL.parse(media.downloadUrl)?.protocol !== "https:") throw insecureMediaLink();
   const extension = extensions.get(media.mimeType.toLowerCase()) ?? ".bin";
   const path =
     options.out ?? join(options.directory ?? ".", `${media.claimId}-${media.fileId}${extension}`);
@@ -69,23 +103,15 @@ export async function downloadPoolClaimFile(
   let temporaryDirectory: string | undefined;
   try {
     if (options.directory !== undefined) await mkdir(options.directory, { recursive: true });
-    if (!options.force) {
-      const current = await lstat(path).catch((error: unknown) => {
-        if (isFileError(error, "ENOENT")) return undefined;
-        throw error;
-      });
-      if (current) {
-        if (
-          options.directory !== undefined &&
-          expectedDigest &&
-          current.isFile() &&
-          current.size === bytes &&
-          (await fileDigest(path)) === expectedDigest
-        )
-          return result;
-        throw fileExists();
-      }
-    }
+    if (
+      !options.force &&
+      (await verifyExistingFile(
+        path,
+        bytes,
+        options.directory === undefined ? undefined : expectedDigest,
+      ))
+    )
+      return result;
 
     temporaryDirectory = await mkdtemp(join(dirname(path), ".vapi-evidence-"));
     const partial = join(temporaryDirectory, "download");
@@ -97,7 +123,12 @@ export async function downloadPoolClaimFile(
       signal,
     });
     if (!response.ok || !response.body) {
-      await response.body?.cancel();
+      await response.body?.cancel().catch(() => undefined);
+      const location = response.headers.get("location");
+      if (response.status >= 300 && response.status < 400 && location !== null) {
+        const redirect = URL.parse(location, media.downloadUrl);
+        if (redirect && redirect.protocol !== "https:") throw insecureMediaLink();
+      }
       throw new TaskOperationError(
         "media_download_failed",
         `Could not download the file (HTTP ${response.status}).`,
@@ -105,19 +136,29 @@ export async function downloadPoolClaimFile(
     }
     const hash = createHash("sha256");
     let received = 0;
-    await pipeline(
-      response.body,
-      async function* (chunks: AsyncIterable<Uint8Array>) {
-        for await (const chunk of chunks) {
-          received += chunk.byteLength;
-          if (received > bytes) throw mismatch();
-          if (expectedDigest) hash.update(chunk);
-          yield chunk;
-        }
-      },
-      createWriteStream(partial),
-      { signal },
-    );
+    let temporaryFile: FileHandle | undefined;
+    try {
+      temporaryFile = await open(partial, "wx", 0o600);
+      await temporaryFile.chmod(0o600);
+      await pipeline(
+        response.body,
+        async function* (chunks: AsyncIterable<Uint8Array>) {
+          for await (const chunk of chunks) {
+            received += chunk.byteLength;
+            if (received > bytes) throw mismatch();
+            if (expectedDigest) hash.update(chunk);
+            yield chunk;
+          }
+        },
+        temporaryFile.createWriteStream(),
+        { signal },
+      );
+    } catch (error) {
+      await response.body.cancel().catch(() => undefined);
+      throw error;
+    } finally {
+      await temporaryFile?.close();
+    }
     if (received !== bytes || (expectedDigest && hash.digest("hex") !== expectedDigest))
       throw mismatch();
 
@@ -142,10 +183,9 @@ export async function downloadPoolClaims(
   type Download = {
     claimId: string;
     fileId: string;
-    path: string | null;
-    ok: boolean;
-    error?: { code: string; message: string };
-  };
+  } & (
+    { path: string; ok: true } | { path: null; ok: false; error: { code: string; message: string } }
+  );
   const downloads: Download[] = [];
   for (const { claimId, media } of listing.claims) {
     for (const { fileId } of media ?? []) {
