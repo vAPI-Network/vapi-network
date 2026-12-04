@@ -1137,3 +1137,118 @@ describe("post-and-fund amount binding", () => {
     );
   });
 });
+
+describe("submission terms for a task without a duration (#143)", () => {
+  const deployment = {
+    configured: true as const,
+    network: "eip155:84532",
+    usdc: "0x1111111111111111111111111111111111111111",
+    escrowContract: "0x2222222222222222222222222222222222222222",
+  };
+
+  function setup(taskDuration: number | null) {
+    let recorded:
+      | {
+          signature: `0x${string}`;
+          signedPayload: { milestones: { workDurationSeconds: number }[] };
+        }
+      | undefined;
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+      recorded = JSON.parse(String(init?.body));
+      return Response.json({
+        proposal: {
+          id: KEY,
+          workOrderId: ORDER,
+          providerAddress: worker.address.toLowerCase(),
+          state: "pending",
+          signedPayload: recorded!.signedPayload,
+          signature: recorded!.signature,
+          signatureHash: HASH,
+          proposedMilestones: recorded!.signedPayload.milestones,
+          acceptedAt: null,
+          createdAt: NOW.toISOString(),
+          updatedAt: NOW.toISOString(),
+        },
+      });
+    });
+    const client = Object.assign(createTasksClient({ baseUrl: "https://tasks.example", fetch }), {
+      getOrder: vi.fn().mockResolvedValue({
+        workOrder: { id: ORDER, title: "Build an API", description: "Build the public API." },
+      }),
+      publicTask: vi.fn().mockResolvedValue({
+        id: ORDER,
+        title: "Build an API",
+        briefFull: "Build the complete public API.",
+        durationSeconds: taskDuration,
+        amount: { gross: "1000000" },
+      }),
+      deployment: vi.fn().mockResolvedValue(deployment),
+    });
+    return { context: { ...operationFixture(), client }, recorded: () => recorded };
+  }
+
+  const unlock = async () => ({
+    ...worker,
+    signMessage: (message: string) => worker.signMessage({ message }),
+  });
+
+  it("signs the caller's duration when the task has none", async () => {
+    const { context, recorded } = setup(null);
+    await submitTask(context, {
+      id: ORDER,
+      proof: [{ kind: "url", value: "https://example.com/proof" }],
+      files: [],
+      durationSeconds: 3600,
+      unlock,
+    });
+    expect(recorded()!.signedPayload.milestones[0]!.workDurationSeconds).toBe(3600);
+  });
+
+  it("prefers the caller's duration over the task's own", async () => {
+    const { context, recorded } = setup(172800);
+    await submitTask(context, {
+      id: ORDER,
+      proof: [{ kind: "url", value: "https://example.com/proof" }],
+      files: [],
+      durationSeconds: 604800,
+      unlock,
+    });
+    expect(recorded()!.signedPayload.milestones[0]!.workDurationSeconds).toBe(604800);
+  });
+
+  it("keeps the task's duration when the caller passes none", async () => {
+    const { context, recorded } = setup(172800);
+    await submitTask(context, {
+      id: ORDER,
+      proof: [{ kind: "url", value: "https://example.com/proof" }],
+      files: [],
+      unlock,
+    });
+    expect(recorded()!.signedPayload.milestones[0]!.workDurationSeconds).toBe(172800);
+  });
+
+  it.each([599, 7_776_001, 3600.5])("refuses an out-of-contract duration (%s)", async (value) => {
+    const { context } = setup(null);
+    await expect(
+      submitTask(context, {
+        id: ORDER,
+        proof: [{ kind: "url", value: "https://example.com/proof" }],
+        files: [],
+        durationSeconds: value,
+        unlock,
+      }),
+    ).rejects.toBeInstanceOf(TaskInputError);
+  });
+
+  it("still names the missing duration when neither side has one", async () => {
+    const { context } = setup(null);
+    await expect(
+      submitTask(context, {
+        id: ORDER,
+        proof: [{ kind: "url", value: "https://example.com/proof" }],
+        files: [],
+        unlock,
+      }),
+    ).rejects.toMatchObject({ code: "not_available" });
+  });
+});

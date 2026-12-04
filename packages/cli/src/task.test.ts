@@ -1042,6 +1042,28 @@ describe("vapi task", () => {
     expect(result.value!.proposal).toMatchObject({ id: PROPOSAL_ID });
   });
 
+  it("signs the caller's --duration when the task has none (#143)", async () => {
+    const { client, dependencies } = await fixture();
+    const result = await invoke(
+      ["submit", ID, "--proof", "https://example.com/proof", "--duration", "7d"],
+      dependencies,
+    );
+    expect(result.code).toBe(0);
+    const [, input] = vi.mocked(client.submit).mock.calls[0]!;
+    if (!("signedPayload" in input)) throw new Error("Expected signed submission");
+    expect(input.signedPayload.milestones[0]!.workDurationSeconds).toBe(604800);
+  });
+
+  it("refuses --duration with --withdraw and out-of-range durations", async () => {
+    const { dependencies } = await fixture();
+    expect((await invoke(["submit", ID, "--withdraw", "--duration", "7d"], dependencies)).code).not.toBe(0);
+    const short = await invoke(
+      ["submit", ID, "--proof", "https://example.com/proof", "--duration", "5m"],
+      dependencies,
+    );
+    expect(short.code, short.stdout.join(" ") + short.stderr.join(" ")).not.toBe(0);
+  });
+
   it.each([401, 403])("explains sign-in for participant HTTP %s", async (status) => {
     const { dependencies } = await fixture(
       true,

@@ -296,10 +296,11 @@ export const tasksProposeTool = descriptor(
   },
 );
 export const tasksSubmitTool = descriptor(
-  "Does not move money. Sign task submission terms locally with HTTPS proof and optional local files, or withdraw an existing bounty submission without a signature.",
+  "Does not move money. Sign task submission terms locally with HTTPS proof and optional local files, or withdraw an existing bounty submission without a signature. Pass duration when the task was created without one.",
   {
     ...participant,
     proofUrls: z.array(httpsUrl).min(1).optional(),
+    duration: z.string().min(1).optional(),
     withdraw: z.boolean().optional(),
     proposalId: id.optional(),
     files: z.array(localPath).optional(),
@@ -1033,11 +1034,25 @@ export function createTasksTools(options: TasksToolsOptions) {
         throw new TaskInputError("submit needs proofUrls or withdraw:true.");
       if (!input.withdraw && input.proposalId)
         throw new TaskInputError("proposalId requires withdraw:true.");
+      if (input.withdraw && input.duration !== undefined)
+        throw new TaskInputError("duration cannot be combined with withdraw:true.");
+      let durationSeconds: number | undefined;
+      if (input.duration !== undefined) {
+        const duration = parseTaskDuration(input.duration, now());
+        if (
+          duration < TASK_LIMITS.proposalDurationMinMs ||
+          duration > TASK_LIMITS.proposalDurationMaxMs ||
+          duration % TASK_LIMITS.proposalDurationUnitMs !== 0
+        )
+          throw new TaskInputError("duration must be whole seconds between 10 minutes and 90 days.");
+        durationSeconds = duration / TASK_LIMITS.proposalDurationUnitMs;
+      }
       const files = await Promise.all((input.files ?? []).map(readTaskFile));
       const ctx = await acting(input.wallet);
       return taskResult(
         await submitTask(ctx, {
           id: input.id,
+          ...(durationSeconds === undefined ? {} : { durationSeconds }),
           ...(input.withdraw
             ? {
                 withdraw: true,

@@ -133,7 +133,7 @@ export const TASK_HELP = `Usage:
   vapi task profile [--name <text> --bio <file|-> --skill <text>...] [--language <name>...] [--location <text>] [--photo <path>|--remove-photo] [--account <name>] [--json]
   vapi task offer [<offerId>] [--title <text>] [--description <file|->] [--package <tier>:<usd>:<time>:<summary>...] [--category general-digital|software-api|research-data|design-content] [--skill <tag>...] [--pause|--resume] [--account <name>] [--json]
   vapi task propose <id> --price <usd> --duration <duration> --note <text> [--account <name>] [--json]
-  vapi task submit <id> [--proof <https-url>...] [--file <path>...] [--withdraw] [--proposal-id <id>] [--account <name>] [--json]
+  vapi task submit <id> [--proof <https-url>...] [--file <path>...] [--duration <dur>] [--withdraw] [--proposal-id <id>] [--account <name>] [--json]
   vapi task milestone <id> --index N submit|approve|reject|finalize|close-rejected [--proof <https-url>...] [--file <path>...] [--proof-json <file>] [--note <text>] [--reason <text>] [--json]
   vapi task cancel <id> offer|remainder|expire|pool [--json]
   vapi task claim <id> --claimant <addr> [--json]
@@ -615,7 +615,7 @@ async function taskCommandInner(
             : verb === "propose"
               ? ["--price", "--duration", "--note"]
               : verb === "submit"
-                ? ["--proof", "--file", "--proposal-id"]
+                ? ["--proof", "--file", "--proposal-id", "--duration"]
                 : verb === "thread"
                   ? ["--after"]
                   : verb === "deliver"
@@ -985,6 +985,20 @@ async function taskCommandInner(
       throw new UsageError("--withdraw cannot be combined with proof or files.");
     if (!parsed.has("--withdraw") && !urls.length)
       throw new UsageError("submit needs at least one --proof <https-url>.");
+    const durationText = parsed.one("--duration");
+    if (parsed.has("--withdraw") && durationText !== undefined)
+      throw new UsageError("--duration cannot be combined with --withdraw.");
+    let durationSeconds: number | undefined;
+    if (durationText !== undefined) {
+      const duration = parseTaskDuration(durationText, now);
+      if (
+        duration < TASK_LIMITS.proposalDurationMinMs ||
+        duration > TASK_LIMITS.proposalDurationMaxMs ||
+        duration % TASK_LIMITS.proposalDurationUnitMs !== 0
+      )
+        throw new UsageError("--duration must be whole seconds between 10 minutes and 90 days.");
+      durationSeconds = duration / TASK_LIMITS.proposalDurationUnitMs;
+    }
     const proof: SubmissionProof[] = urls.map((url) => {
       httpsUrl(url, "--proof");
       return { kind: "url", value: url };
@@ -995,6 +1009,7 @@ async function taskCommandInner(
       target = signedIn(context);
     const result = await submitTask(context, {
       id: id!,
+      ...(durationSeconds === undefined ? {} : { durationSeconds }),
       ...(parsed.has("--withdraw")
         ? { withdraw: true, ...(target.address ? { address: target.address } : {}) }
         : {}),
