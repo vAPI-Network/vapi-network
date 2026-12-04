@@ -29,6 +29,7 @@ import {
 import { acceptedV2TermsHash } from "./v2-plan-guard.js";
 import { type TasksChainOptions } from "./chain.js";
 import { createPendingTransactions } from "./pending-transactions.js";
+import { taskPostFundingRecovery } from "./post-options.js";
 import {
   createTaskV2Executor,
   executeTaskV2,
@@ -1811,6 +1812,7 @@ it.each(["poster", "vapi"] as const)(
       await f.execute({ ...f.input, write: { action: "pay-claim", claimant: WORKER } }),
     ).toMatchObject({ ok: true, money: { gross: { usd: "20.00" }, escrow: state.escrow } });
     expect(f.sign).toHaveBeenCalledTimes(1);
+    await noLedger(f);
   },
 );
 
@@ -1849,6 +1851,7 @@ it("closes an open vAPI ID pool as its poster and refunds the remainder to the p
     operation: { step: "v2-close", state: "confirmed" },
   });
   expect(f.sign).toHaveBeenCalledTimes(1);
+  await noLedger(f);
 });
 
 it.each(["close", "pay-claim"] as const)(
@@ -2539,8 +2542,9 @@ describe("a new clone funded by one authorization (hosted ERC-3009 funding)", ()
     expect(f.sign.mock.calls[0]![0]).toMatchObject({ to: FACTORY.toLowerCase() });
     expect(clone.registered()).toBe(true);
   });
-  it("funds a new open vAPI ID pool: one authorization, then create and fund", async () => {
+  it("reserves an open vAPI ID pool budget once within the daily cap before funding", async () => {
     const f = await fixture("v2-fund");
+    f.input.caps = { ...f.input.caps, perDayAtomic: "100000000" };
     Object.assign(f.view.workOrder, {
       terms: {
         shape: "pool",
@@ -2629,7 +2633,18 @@ describe("a new clone funded by one authorization (hosted ERC-3009 funding)", ()
         },
       };
     });
-    expect(await f.execute({ ...f.input, write: { action: "fund" } })).toMatchObject({
+    const fundingInput = { ...f.input, write: { action: "fund" as const } };
+    expect(
+      await f.execute({
+        ...fundingInput,
+        caps: { ...f.input.caps, perDayAtomic: "99999999" },
+      }),
+    ).toMatchObject({ ok: false, reason: "policy.perDay" });
+    expect(f.typedSign).not.toHaveBeenCalled();
+    expect(f.sign).not.toHaveBeenCalled();
+    await noLedger(f);
+
+    expect(await f.execute(fundingInput)).toMatchObject({
       ok: true,
       operation: { step: "v2-fund", state: "confirmed" },
     });
@@ -2638,6 +2653,9 @@ describe("a new clone funded by one authorization (hosted ERC-3009 funding)", ()
     expect(f.sign).toHaveBeenCalledTimes(2);
     expect(creation).toMatchObject({ to: POOL_FACTORY.toLowerCase() });
     expect(funding).toMatchObject({ to: state.escrow });
+    expect(
+      (await readSpendLedger(f.input.ledgerPath, f.options.now!(), f.input.wallet)).spentAtomic,
+    ).toBe("100000000");
   });
   it("refuses to sign when the pinned factory predicts another clone for the accepted terms", async () => {
     const f = await fixture("v2-fund");
@@ -2886,18 +2904,23 @@ describe("refusals that need no signature come before any signature", () => {
       call.functionName === "balanceOf" ? 99_999_999n : read(call),
     );
     const ask = vi.fn(async () => true);
-    await expect(
-      f.execute({
-        ...f.input,
-        write: { action: "fund" },
-        prepared: intent,
-        policy: { ...f.input.policy, approveAboveUsd: 1 },
-        approval: { ask },
-      }),
-    ).rejects.toMatchObject({
+    const execution = f.execute({
+      ...f.input,
+      write: { action: "fund" },
+      prepared: intent,
+      policy: { ...f.input.policy, approveAboveUsd: 1 },
+      approval: { ask },
+    });
+    await expect(execution).rejects.toMatchObject({
       code: "insufficient_usdc",
       message:
         "This step pays $100.00 USDC, but the wallet holds $99.999999 on Base Sepolia. Nothing was signed and no money moved.",
+    });
+    expect(
+      taskPostFundingRecovery(await execution.catch((error: unknown) => error), f.input.id),
+    ).toEqual({
+      funding: { state: "not_started" },
+      next: { command: `vapi task fund ${f.input.id}` },
     });
     expect(f.rpc.readContract).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -2934,15 +2957,34 @@ describe("refusals that need no signature come before any signature", () => {
     const f = await fixture("v2-fund");
     const intent = authorizedFunding(f);
     Object.assign(f.rpc, { getBalance: vi.fn(async () => 0n) });
-    await expect(
-      f.execute({ ...f.input, write: { action: "fund" }, prepared: intent }),
-    ).rejects.toMatchObject({
+    const execution = f.execute({ ...f.input, write: { action: "fund" }, prepared: intent });
+    await expect(execution).rejects.toMatchObject({
       code: "insufficient_gas",
       message:
         "The wallet holds no ETH on Base Sepolia to pay for the transaction. Nothing was signed and no money moved.",
     });
+    expect(
+      taskPostFundingRecovery(await execution.catch((error: unknown) => error), f.input.id),
+    ).toEqual({
+      funding: { state: "not_started" },
+      next: { command: `vapi task fund ${f.input.id}` },
+    });
     nothingLeftTheMachine(f);
     await noLedger(f);
+  });
+  it("treats a hosted insufficient-gas error after sending a funding signature as unknown", async () => {
+    const f = await fixture("v2-fund");
+    const intent = authorizedFunding(f);
+    f.client.confirmV2Signature.mockImplementation(async () => {
+      expect(f.typedSign).toHaveBeenCalledExactlyOnceWith(intent.typedData);
+      throw new TasksClientError("http", "Gas unavailable", 409, "insufficient_gas");
+    });
+    const execution = f.execute({ ...f.input, write: { action: "fund" }, prepared: intent });
+    await expect(execution).rejects.toMatchObject({ code: "insufficient_gas" });
+    expect(f.client.confirmV2Signature).toHaveBeenCalledOnce();
+    expect(
+      taskPostFundingRecovery(await execution.catch((error: unknown) => error), f.input.id),
+    ).toEqual({ funding: { state: "unknown" }, next: { command: `vapi task show ${f.input.id}` } });
   });
   it("leaves the decision to the chain when the balance cannot be read", async () => {
     const f = await fixture("v2-fund");

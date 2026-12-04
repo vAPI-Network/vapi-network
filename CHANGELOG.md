@@ -12,6 +12,17 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+Pool claims can wait for indexing, and confirmed payouts and pool funding stay successful while vAPI catches up.
+
+### Added
+
+- `vapi task pool-claims --wait` and `waitSeconds` in MCP can wait for the pool to appear. Unindexed pool reads report `pool_not_indexed` with `retryable: true`.
+- CLI claim payouts and V2 pool funding wait for indexing by default. The MCP `tasks.claim` wait is optional. A confirmed payment remains successful if the wait expires or a read fails.
+
+### Fixed
+
+- After a funding failure on a created task, `post --fund` and MCP `tasks.post` set `next.command` to `vapi task fund <id>` when a local balance check stopped funding before signing. An unknown outcome points to `vapi task show <id>` so you can check the existing task before funding it.
+
 ## 0.17.5 - 2026-12-03
 
 `vapi task fund` can renew an expired, unused USDC authorization without counting the replacement twice against spend caps.

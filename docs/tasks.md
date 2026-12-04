@@ -64,8 +64,8 @@ vapi task propose <id> --price <usd> --duration <duration> --note <text> [--acco
 vapi task submit <id> [--proof <https-url>...] [--file <path>...] [--withdraw] [--proposal-id <id>] [--account <name>] [--json]
 vapi task milestone <id> --index N submit|approve|reject|finalize|close-rejected [--proof <https-url>...] [--file <path>...] [--proof-json <file>] [--note <text>] [--reason <text>] [--json]
 vapi task cancel <id> offer|remainder|expire|pool [--json]
-vapi task claim <id> --claimant <addr> [--json]
-vapi task pool-claims <id> [--account <name>] [--json]
+vapi task claim <id> --claimant <addr> [--no-wait] [--timeout 120s] [--json]
+vapi task pool-claims <id> [--wait [--timeout <duration>]] [--account <name>] [--json]
 vapi task award <id> [<proposalId>|--worker <addr>|--winners a,b,c] [--account <name>] [--json]
 vapi task sign <id> [--action award-consent|split-consent|bump-consent-nonce --index N --to-worker <base-units> --new-nonce N] [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
 vapi task fund <id> [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
@@ -205,7 +205,7 @@ The readiness document never decides which contract receives money. The chain ID
 
 Every other step acts on work that is already running. That covers milestone actions, `award --winners` for a bounty, cancel, refund, claim, dispute, counter-evidence, jury steps, votes and `claim-owed`. Those steps do not depend on `configured`, so a hosted flag cannot hold back a payout, a refund or an answer to a dispute.
 
-An operation that already signed something is not a first run. When a command is interrupted after a signature, for example after its transaction was sent, run the same command again. The client then resumes the saved operation, and it does not ask about availability, the size limit or the wallet balance, because the money may already have moved.
+When a command acting on an existing task is interrupted after a signature, for example after its transaction was sent, run the same command again. The client resumes the saved operation without checking availability, the size limit or the wallet balance, because the money may already have moved. If `post --fund` created the task and the funding outcome is unknown, check `vapi task show <id>` first. See [pool results and funding recovery](#pool-results-and-funding-recovery).
 
 What the rerun does depends on the saved transaction of the last step, the one that moves the money:
 
@@ -288,7 +288,15 @@ Signed-in `show` reads the hosted canonical lifecycle and next action; JSON pres
 
 `post --fund` posts once and uses the returned existing deposit intent with the local vault. It checks `maxPerTaskUsd`, the wallet's daily cap and `approveAboveUsd` before reserving spend or signing. `--yes` grants threshold approval and cannot override caps. The existing `maxPerTaskUsd` and `autoReleaseBelowUsd` profile fields are preserved; this change adds no new release automation. A returned intent must match the verified local escrow, signer, amount, token domain, type and deadline. The same scope binding and onchain verification as `task fund` apply.
 
-When vAPI reports Tasks as unavailable, `post --fund` stops before the task is posted. The client retains a created task when the server returns `funding.error`, and reports the funding failure. Do not post again to retry funding. V2 funding uses hosted preparation, local deployment verification and local signing. The legacy scope path remains award → sign → worker creates escrow → fund.
+When vAPI reports Tasks as unavailable, `post --fund` stops before the task is posted. V2 funding uses hosted preparation, local deployment verification and local signing. The legacy scope path remains award → sign → worker creates escrow → fund.
+
+### Pool results and funding recovery
+
+CLI exit `0` means the command completed its own effect. Exit `1` is an error with JSON `ok: false` and `error.code`. Exit `2` means policy refused the operation, and exit `3` means approval is needed.
+
+An unindexed pool returns `pool_not_indexed` with `error.retryable: true`. Use `vapi task pool-claims <id> --wait [--timeout <duration>]` to wait for the pool. The wait polls every three seconds and exits `1` if the pool is still unindexed when the deadline expires. After a confirmed `claim` payout or V2 pool funding through `fund` or `post --fund`, the CLI waits for vAPI to index the effect. All these waits default to 120 seconds. Use `--no-wait` to skip the wait after a write or `--timeout` to set its deadline. When reported, `wait.reached` tells you whether the result was indexed. A wait never signs or sends anything, and a wait timeout after a confirmed payment keeps exit code 0.
+
+If `post --fund` creates the task and exits `1`, follow `next.command`. If vAPI reports that funding preparation failed or a local balance check confirms that nothing was signed, `funding.state` is `"not_started"` and the command is `vapi task fund <id>`. When `funding.state` is `"unknown"`, the command is `vapi task show <id>`. If the task is still unfunded, `vapi task fund <id>` shows the amount before anything is signed. Never post the task again. After a successful post, a policy refusal (exit `2`) or approval request (exit `3`) carries neither `funding.state` nor `next`.
 
 `task fund` first probes `GET /v1/tasks/:id/fund`. A standard x402 `exact` challenge uses the same local payment implementation as Call, checks its network, USDC asset, destination and amount against the task, and applies task and daily spend policy. Local scope and escrow verification still apply. A missing challenge route keeps the existing signed deposit-intent path. Both protocols share a locked funding-attempt journal under the vault's `tasks/` directory. Before signing, it records the protocol, verified coordinates, amount, nonce and authorization expiry. An unresolved attempt blocks both protocols, including when a later challenge probe returns 404. A hosted funded observation retires the attempt without releasing accounted spend. An expired authorization can be released only after the trusted RPC returns `authorizationState(poster, nonce) = false`; a failed or ambiguous RPC read keeps it blocked. A signer failure that produces no authorization releases its reservation and permits retry. x402 funding is tested with recorded responses; availability depends on the server.
 

@@ -1,5 +1,10 @@
 import type { z } from "zod";
-import { TaskInputError, parseTaskDuration, TASK_LIMITS } from "./operation-support.js";
+import {
+  TaskInputError,
+  TaskOperationError,
+  parseTaskDuration,
+  TASK_LIMITS,
+} from "./operation-support.js";
 import { formatBaseUnitsUsd, parseUsdToBaseUnits } from "./money.js";
 import { taskTermsSchema, type ProofRequirement, type TaskTerms } from "./v2.js";
 
@@ -190,6 +195,16 @@ export function prepareTaskPost(input: TaskPostOptions, now: Date) {
   const escrowAmount = amount * BigInt(shape === "bounty" ? (input.winners ?? 1) : 1);
   if (escrowAmount >= 1n << 256n) throw new TaskInputError("Total escrow amount exceeds uint256.");
   return { terms: parsed.data, amount, escrowAmount, deadlineAt };
+}
+
+/** A failed funding attempt leaves the posted task available for recovery. */
+export function taskPostFundingRecovery(error: unknown, orderId: string) {
+  const nothingSigned =
+    error instanceof TaskOperationError && error.details?.nothingSigned === true;
+  return {
+    funding: { state: nothingSigned ? "not_started" : "unknown" },
+    next: { command: `vapi task ${nothingSigned ? "fund" : "show"} ${orderId}` },
+  } as const;
 }
 
 export function parseTaskMilestone(text: string, index: number, now: Date) {

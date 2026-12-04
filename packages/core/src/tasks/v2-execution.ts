@@ -656,7 +656,7 @@ export function createTaskV2Executor(options: TasksChainOptions) {
               "insufficient_usdc",
               `This step pays $${formatBaseUnitsUsd(pays)} USDC, but the wallet holds $${formatBaseUnitsUsd(balance)} on ${taskNetworkName(target.chainId)}. Nothing was signed and no money moved.`,
               undefined,
-              progress,
+              { ...progress, nothingSigned: true },
             );
           // Every paying step ends in a transaction from this wallet, so it needs gas.
           const gas = await Promise.resolve()
@@ -667,7 +667,7 @@ export function createTaskV2Executor(options: TasksChainOptions) {
               "insufficient_gas",
               `The wallet holds no ETH on ${taskNetworkName(target.chainId)} to pay for the transaction. Nothing was signed and no money moved.`,
               undefined,
-              progress,
+              { ...progress, nothingSigned: true },
             );
         }
         const reservationKey = journal.idempotencyKey;

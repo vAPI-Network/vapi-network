@@ -127,3 +127,21 @@ export const v2PoolClaims = {
     },
   ],
 } as const;
+
+const poolImageId = "55555555-5555-4555-8555-555555555555";
+export const v2PoolImageClaims = {
+  workOrderId: V2_TASK_ID,
+  claims: [
+    {
+      ...v2PoolClaims.claims[1],
+      proof: [{ preset: "media", value: poolImageId }],
+      media: [
+        {
+          fileId: poolImageId,
+          downloadUrl: "https://example.com/image.jpg",
+          expiresInSeconds: 300,
+        },
+      ],
+    },
+  ],
+};

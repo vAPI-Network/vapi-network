@@ -285,8 +285,8 @@ Usage:
   vapi task submit <id> [--proof <https-url>...] [--file <path>...] [--withdraw] [--proposal-id <id>] [--account <name>] [--json]
   vapi task milestone <id> --index N submit|approve|reject|finalize|close-rejected [--proof <https-url>...] [--file <path>...] [--proof-json <file>] [--note <text>] [--reason <text>] [--json]
   vapi task cancel <id> offer|remainder|expire|pool [--json]
-  vapi task claim <id> --claimant <addr> [--json]
-  vapi task pool-claims <id> [--account <name>] [--json]
+  vapi task claim <id> --claimant <addr> [--no-wait] [--timeout 120s] [--json]
+  vapi task pool-claims <id> [--wait [--timeout <duration>]] [--account <name>] [--json]
   vapi task award <id> [<proposalId>|--worker <addr>|--winners a,b,c] [--account <name>] [--json]
   vapi task sign <id> [--action award-consent|split-consent|bump-consent-nonce --index N --to-worker <base-units> --new-nonce N] [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
   vapi task fund <id> [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
@@ -351,6 +351,8 @@ Solana listings remain searchable; inspect and pay return \`unsupported_network\
 \`vapi docs\` asks the public vAPI documentation assistant; \`vapi docs search\` searches documentation excerpts and \`vapi docs read\` reads one Markdown page. They need no account, wallet or payment.
 
 \`vapi task --help\` lists task options and availability. Task exit codes: 0 ok, 1 error or invalid usage, 2 policy refusal, 3 approval needed in non-interactive mode. Tasks V2 is live on Base mainnet. Posting moves money only with --fund; task and daily caps apply before signing.
+
+If post --fund creates a task and funding fails, follow next.command. For "not_started", use vapi task fund <id>. For "unknown", check vapi task show <id> first. Fund the existing task only if it is unfunded. Do not post again.
 
 \`vapi check <url>\` grades an x402 API's 402 without paying: status, transport, declared version and its required fields, the exact scheme, canonical USDC, payTo, maxTimeoutSeconds, advertised extensions, and the origin's /.well-known/x402. It looks for OpenAPI beside the checked path, at /openapi.json, then through same-origin service-desc links in /.well-known/api-catalog. No wallet, no payment, no registry call. It exits 1 when a rule fails. A 402 that answers with Stripe/Tempo's MPP challenge (WWW-Authenticate: Payment) is recognised and reported as transport mpp; vapi pay cannot pay it.
 
@@ -634,14 +636,16 @@ export async function runCli(
       if (error instanceof SpendCapExceededError) {
         runIo.stdout(JSON.stringify({ error: error.toJSON(), exitCode: 1 }));
       } else if (taskInvocation) {
+        const taskCode =
+          error instanceof UsageError ? "usage_error" : (errorCodeOf(error) ?? "task_error");
         runIo.stdout(
           JSON.stringify({
             ok: false,
             ...(error instanceof TaskCommandError ? error.details : {}),
             error: {
-              code:
-                error instanceof UsageError ? "usage_error" : (errorCodeOf(error) ?? "task_error"),
+              code: taskCode,
               message,
+              ...(taskCode === "pool_not_indexed" ? { retryable: true } : {}),
             },
           }),
         );

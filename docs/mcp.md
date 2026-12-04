@@ -110,8 +110,8 @@ Local tools sign with the selected vault wallet after deployment and policy chec
 | `tasks.submit`             | `id, wallet, proofUrls?, files?, withdraw?, proposalId?`                                                                          | Store or withdraw a signed bounty entry. V2 onchain commitment and withdrawal are not yet supported.                                                     |
 | `tasks.milestone`          | `id, wallet, action, i, proof?, reason?`                                                                                          | Submit, approve, reject, finalize or close-rejected. The index is zero-based (0 to 4).                                                                   |
 | `tasks.cancel`             | `id, wallet, scope`                                                                                                               | Cancel offer, cancel remainder, expire a bounty or close a pool (`scope: pool`).                                                                         |
-| `tasks.claim`              | `id, wallet, action: pay, claimant`                                                                                               | Pay an existing stored pool claim as verifier. Claim admission is separate and unavailable locally.                                                      |
-| `tasks.pool-claims`        | `id, wallet`                                                                                                                      | Read a pool's claims as its poster or verifier: claimant, proof, checker status and confirmed payout.                                                    |
+| `tasks.claim`              | `id, wallet, action: pay, claimant, waitSeconds?`                                                                                 | Pay an existing stored pool claim as verifier. Claim admission is separate and unavailable locally.                                                      |
+| `tasks.pool-claims`        | `id, wallet, waitSeconds?`                                                                                                        | Read a pool's claims as its poster or verifier: claimant, proof, checker status and confirmed payout.                                                    |
 | `tasks.award`              | `id, wallet, proposalId? or worker? or winners?`                                                                                  | Award a proposal, select a worker, or pay bounty winners.                                                                                                |
 | `tasks.sign`               | `id, wallet, action?, i?, toWorker?, newNonce?, counterparty?, wait?`                                                             | Sign scope, award-consent or split-consent, or bump-consent-nonce. Legacy scope signing requires counterparty confirmation.                              |
 | `tasks.fund`               | `id, wallet, counterparty?, wait?`                                                                                                | Fund verified escrow with the local wallet. Task and daily caps apply before signing; MCP returns approval:true above the human approval threshold.      |
@@ -277,6 +277,14 @@ JSON with `error` containing the message, `code: "spend_cap_exceeded"`, `cap`,
 without changing the blocking limit. For account caps, `command` is the terminal command to run.
 For maximum price and run-budget caps, it is the `--max` or `--budget` flag to
 apply to the relevant command. The internal maximum-amount cap returns null.
+
+### Pool results and funding recovery
+
+`tasks.pool-claims` and `tasks.claim` accept an integer `waitSeconds` from 0 to 60. The default `0` returns without waiting. An unindexed pool read returns code `pool_not_indexed` with `retryable: true`, including when the read wait expires. `wait.reached` reports whether vAPI indexed the pool or the confirmed payout. A payout wait that expires or fails preserves the successful payment result. A polling failure adds `wait.error.code`.
+
+For CLI equivalents, `pool-claims` takes `--wait [--timeout <duration>]`. After a confirmed payout or V2 pool funding, `--no-wait` skips the wait and `--timeout` sets its duration. CLI exit `0` means the command completed its own effect, `1` is an error with JSON `ok: false` and `error.code`, `2` is policy refusal, and `3` means approval is needed. A wait never signs or sends anything, and a wait timeout after a confirmed payment keeps exit code 0.
+
+If `post --fund` or `tasks.post` with `fund: true` creates a task but funding fails, follow `next.command`. When vAPI creates the task and reports that funding preparation failed, `funding.state` is `"not_started"` and the command is `vapi task fund <id>`. With `funding.state: "unknown"`, it points to `vapi task show <id>`. Fund the existing task only if it is still unfunded. Never post it again. After a successful post, a policy refusal (CLI exit `2`) or approval request (CLI exit `3`) carries neither `funding.state` nor `next`.
 
 ### MCP registry
 

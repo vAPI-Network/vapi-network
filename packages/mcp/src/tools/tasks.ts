@@ -59,6 +59,7 @@ import {
   parseTaskDuration,
   parseUsdToBaseUnits,
   postTask,
+  poolClaimsTask,
   prepareTaskPost,
   taskTermsFields,
   checkinInputSchema,
@@ -76,11 +77,13 @@ import {
   submitTask,
   taskEventState,
   taskPolicyForWallet,
+  taskPostFundingRecovery,
   taskRequest,
   taskStateMatches,
   taskStatus,
   threadTask,
   waitForMilestone,
+  waitForPoolClaims,
   providerOfferTask,
   providerProfileTask,
   TASK_OFFER_CATEGORIES,
@@ -125,6 +128,13 @@ const waitForIndexer = z
   .boolean()
   .default(true)
   .describe("Wait up to 60 seconds for vAPI to index the chain result before returning.");
+const poolWaitSeconds = z
+  .number()
+  .int()
+  .min(0)
+  .max(60)
+  .default(0)
+  .describe("Seconds to wait for the pool or payout to be indexed. Defaults to 0.");
 const cursor = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 function usdWithinEscrow(value: string, positive = false): boolean {
   try {
@@ -320,12 +330,17 @@ export const tasksCancelTool = descriptor(
   { ...participant, scope: z.enum(["offer", "remainder", "expire", "pool"]) },
 );
 export const tasksClaimTool = descriptor(
-  "Pay a stored pool claim as its verifier through the hosted-prepared V2 payout plan. Returns gross · fee · net. Admission remains separate.",
-  { ...participant, action: z.literal("pay"), claimant: z.string().regex(/^0x[0-9a-fA-F]{40}$/u) },
+  "Pay a stored pool claim as its verifier through the hosted-prepared V2 payout plan. Returns gross · fee · net. An optional wait checks for the confirmed payout in pool claims.",
+  {
+    ...participant,
+    action: z.literal("pay"),
+    claimant: z.string().regex(/^0x[0-9a-fA-F]{40}$/u),
+    waitSeconds: poolWaitSeconds,
+  },
 );
 export const tasksPoolClaimsTool = descriptor(
-  "Does not move money. Read a pool's claims as its poster or verifier: claimant, proof, checker status and confirmed payout.",
-  participant,
+  "Does not move money. Read a pool's claims as its poster or verifier: claimant, proof, checker status and confirmed payout. An optional wait checks for the pool to be indexed.",
+  { ...participant, waitSeconds: poolWaitSeconds },
 );
 export const tasksAwardTool = descriptor(
   "Award a V1 proposal, select a V2 worker, or pay V2 bounty winners in one hosted-prepared transaction. Returns gross · fee · net.",
@@ -804,7 +819,7 @@ export function createTasksTools(options: TasksToolsOptions) {
     };
   }
   async function v2(
-    input: { id: string; wallet?: string },
+    input: { id: string; wallet?: string; waitSeconds?: number },
     write?: TaskV2Action,
     consent?: TaskV2Consent,
   ) {
@@ -814,6 +829,22 @@ export function createTasksTools(options: TasksToolsOptions) {
       ...(write ? { write } : {}),
       ...(consent ? { consent } : {}),
     });
+    if (
+      input.waitSeconds &&
+      write?.action === "pay-claim" &&
+      result.ok &&
+      "operation" in result &&
+      result.operation?.state === "confirmed"
+    ) {
+      const { wait } = await waitForPoolClaims(ctx, {
+        orderId: input.id,
+        payout: { claimant: write.claimant, transactionHash: result.operation.transactionHash },
+        timeoutMs: input.waitSeconds * 1000,
+        sleep: options.sleep,
+        now,
+      });
+      return taskResult({ ...result, wait: { ...wait, target: "payout-indexed" } });
+    }
     return taskResult(result, !result.ok);
   }
   async function maybeV2(input: { id: string; wallet?: string }, write: TaskV2Action) {
@@ -904,11 +935,21 @@ export function createTasksTools(options: TasksToolsOptions) {
         ...(input.webhookUrl === undefined ? {} : { webhook: input.webhookUrl }),
       });
       if (input.fund) {
-        if (outcome.funding?.error)
+        const orderId = outcome.result.workOrder.id;
+        if (outcome.funding?.error) {
+          const code = outcome.funding.error;
           return taskResult(
-            { ...outcome.result, ok: false, funding: outcome.funding, postingMovesMoney: false },
+            {
+              ...outcome.result,
+              ok: false,
+              error: { code, message: `Funding did not start: Funding unavailable: ${code}.` },
+              funding: { ...outcome.funding, state: "not_started" },
+              next: { command: `vapi task fund ${orderId}` },
+              postingMovesMoney: false,
+            },
             true,
           );
+        }
         try {
           const policy = await taskPolicyForWallet({
             directory: home,
@@ -963,7 +1004,10 @@ export function createTasksTools(options: TasksToolsOptions) {
             !funding.ok,
           );
         } catch (error) {
-          return tasksErrorResult(error, { ...outcome.result, funding: { state: "unknown" } });
+          return tasksErrorResult(error, {
+            ...outcome.result,
+            ...taskPostFundingRecovery(error, orderId),
+          });
         }
       }
       return taskResult({
@@ -1083,12 +1127,13 @@ export function createTasksTools(options: TasksToolsOptions) {
     async poolClaims(input: Input<typeof tasksPoolClaimsTool>) {
       const ctx = await acting(input.wallet);
       return taskResult(
-        await taskRequest(
-          "pool-claims",
-          "poolClaims",
-          () => requireTaskMethod(ctx.client, "poolClaims")(input.id),
-          ctx,
-        ),
+        await poolClaimsTask(ctx, {
+          orderId: input.id,
+          retryWith: "pass waitSeconds",
+          ...(input.waitSeconds ? { timeoutMs: input.waitSeconds * 1000 } : {}),
+          sleep: options.sleep,
+          now,
+        }),
       );
     },
     async award(input: Input<typeof tasksAwardTool>) {
@@ -1548,13 +1593,16 @@ function taskResult(value: object, isError = false) {
   };
 }
 
+function tasksErrorCode(error: unknown) {
+  return error instanceof z.ZodError
+    ? "invalid_input"
+    : error instanceof Error && "code" in error && typeof error.code === "string"
+      ? error.code
+      : "task_error";
+}
+
 export function tasksErrorResult(error: unknown, extra: Record<string, unknown> = {}) {
-  const code =
-    error instanceof z.ZodError
-      ? "invalid_input"
-      : error instanceof Error && "code" in error && typeof error.code === "string"
-        ? error.code
-        : "task_error";
+  const code = tasksErrorCode(error);
   const value = {
     code,
     message: error instanceof Error ? error.message : String(error),
@@ -1563,6 +1611,7 @@ export function tasksErrorResult(error: unknown, extra: Record<string, unknown> 
       ? { manifestHash: error.manifestHash }
       : {}),
     ...extra,
+    ...(code === "pool_not_indexed" ? { retryable: true } : {}),
   };
   return {
     isError: true as const,

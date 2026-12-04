@@ -14,7 +14,7 @@ import {
   type TaskV2Action,
   type TaskV2Consent,
 } from "@vapi-network/core/tasks";
-import { taskContext, TaskCommandError } from "./task.js";
+import { taskContext, taskIndexTimeout, TaskCommandError, waitAfterPoolAction } from "./task.js";
 import { parseArguments, UsageError, type CliDependencies, type CliIo } from "./cli.js";
 
 type Parsed = ReturnType<typeof parseArguments>;
@@ -25,6 +25,7 @@ export async function taskV2Command(
   json: boolean,
   io: CliIo,
   dependencies: CliDependencies,
+  now: Date,
 ): Promise<number | undefined | null> {
   const explicit =
     [
@@ -53,7 +54,24 @@ export async function taskV2Command(
   )
     return null;
   const context = await taskContext(parsed, io, dependencies);
-  if (!explicit && !(await taskUsesV2(context, id))) return null;
+  let poolFunding = false;
+  if (!explicit) {
+    const client = context.client;
+    const versionClient =
+      verb === "fund" && client.prepareV2
+        ? {
+            ...client,
+            prepareV2: client.prepareV2,
+            async getOrder(...args: Parameters<typeof client.getOrder>) {
+              const view = await client.getOrder(...args);
+              poolFunding = view.workOrder.terms?.shape === "pool";
+              return view;
+            },
+          }
+        : client;
+    if (!(await taskUsesV2({ client: versionClient }, id))) return null;
+  }
+  const waitTimeout = verb === "claim" || poolFunding ? taskIndexTimeout(parsed, now) : undefined;
   const target = context.target;
   if (!context.token || !target)
     throw new TaskCommandError(
@@ -202,8 +220,9 @@ export async function taskV2Command(
     schema: registeredAgentProfileSchema,
     warn: io.stderr,
   });
+  let result: Awaited<ReturnType<typeof executeTaskV2>>;
   try {
-    const result = await executeTaskV2(context, {
+    result = await executeTaskV2(context, {
       id,
       ...(write ? { write } : {}),
       ...(consent ? { consent } : {}),
@@ -216,18 +235,6 @@ export async function taskV2Command(
         io.stderr(money.line);
       },
     });
-    io.stdout(
-      json
-        ? JSON.stringify({
-            command: `task ${verb}`,
-            wallet: target.name,
-            ...result,
-          })
-        : result.ok
-          ? `Hosted ${"operation" in result ? (result.operation?.state ?? "pending") : "consent"} for task ${id}.`
-          : `Task action refused: ${"reason" in result ? result.reason : "approval required"}.`,
-    );
-    return result.ok ? undefined : "approval" in result ? 3 : 2;
   } catch (error) {
     if (
       !explicit &&
@@ -238,4 +245,36 @@ export async function taskV2Command(
       return null;
     throw error;
   }
+  const wait =
+    waitTimeout &&
+    !parsed.has("--no-wait") &&
+    result.ok &&
+    "operation" in result &&
+    result.operation?.state === "confirmed"
+      ? await waitAfterPoolAction(context, io, dependencies, {
+          orderId: id,
+          ...waitTimeout,
+          ...(write?.action === "pay-claim"
+            ? {
+                payout: {
+                  claimant: write.claimant,
+                  transactionHash: result.operation.transactionHash,
+                },
+              }
+            : {}),
+        })
+      : undefined;
+  io.stdout(
+    json
+      ? JSON.stringify({
+          command: `task ${verb}`,
+          wallet: target.name,
+          ...result,
+          ...(wait ? { wait } : {}),
+        })
+      : result.ok
+        ? `Hosted ${"operation" in result ? (result.operation?.state ?? "pending") : "consent"} for task ${id}.`
+        : `Task action refused: ${"reason" in result ? result.reason : "approval required"}.`,
+  );
+  return result.ok ? undefined : "approval" in result ? 3 : 2;
 }

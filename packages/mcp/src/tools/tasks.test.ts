@@ -2387,7 +2387,7 @@ describe("Tasks v2 local MCP parity", () => {
     expect(watched.isError, JSON.stringify(watched)).not.toBe(true);
     expect(watched.structuredContent).toMatchObject({ events, nextCursor: events.length });
   });
-  it("keeps the posted task when T7 funding is unavailable", async () => {
+  it("keeps the posted task when hosted funding is unavailable", async () => {
     const { v2FundingUnavailable } = await import("../../../core/src/tasks/fixtures/tasks-v2.js");
     const client = {
       deployment: vi.fn(async () => ({ configured: true, network: "eip155:8453", feeBp: 0 })),
@@ -2407,8 +2407,12 @@ describe("Tasks v2 local MCP parity", () => {
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toMatchObject({
       workOrder: { id: ID },
-      funding: v2FundingUnavailable,
+      funding: { ...v2FundingUnavailable, state: "not_started" },
+      next: { command: `vapi task fund ${ID}` },
     });
+    expect(result.content[0]!.text).toContain(
+      `Funding did not start: Funding unavailable: ${v2FundingUnavailable.error}.`,
+    );
   });
   it("never accepts model-supplied approval for post-and-fund", async () => {
     const client = {
@@ -3066,5 +3070,298 @@ describe("tasks.profile and tasks.offer", () => {
     expect(refused.isError).toBe(true);
     expect(JSON.parse(refused.content[0]!.text)).toMatchObject({ code: "invalid_input" });
     expect(chain.signScopeMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("pool result contract", () => {
+  const claimant = "0x2222222222222222222222222222222222222222";
+  const notIndexed = () =>
+    Response.json({ code: "pool_not_indexed" }, { status: 409, statusText: "Conflict" });
+  const denied = () =>
+    Response.json(
+      { code: "claims_unavailable", message: "Pool claims unavailable." },
+      { status: 422 },
+    );
+  const emptyClaims = { workOrderId: ID, claims: [] };
+  const retryMessage =
+    "vAPI has not indexed this pool yet. This is normal for a few minutes after funding. Nothing was paid or changed. Run the command again, or pass waitSeconds.";
+
+  function clock() {
+    let time = Date.parse(NOW);
+    return {
+      now: () => new Date(time),
+      sleep: vi.fn(async (ms: number) => {
+        time += ms;
+      }),
+    };
+  }
+
+  it.each([undefined, 0])(
+    "returns a retryable pool conflict without waiting when waitSeconds is %s",
+    async (waitSeconds) => {
+      const time = clock();
+      const fetchImpl = vi.fn(async () => notIndexed());
+      const { server } = await watchServer(time, fetchImpl);
+      const result = await server.callTool({
+        name: "tasks.pool-claims",
+        arguments: { id: ID, ...(waitSeconds === undefined ? {} : { waitSeconds }) },
+      });
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(result.content[0]!.text)).toEqual({
+        code: "pool_not_indexed",
+        message: retryMessage,
+        retryable: true,
+      });
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(time.sleep).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["indexed", () => Response.json(emptyClaims)],
+    ["read error", denied],
+    ["timeout", notIndexed],
+  ] as const)(
+    "returns pool claims or the correct error after waiting (%s)",
+    async (outcome, response) => {
+      const time = clock();
+      const fetchImpl = vi.fn().mockImplementationOnce(notIndexed).mockImplementation(response);
+      const { server } = await watchServer(time, fetchImpl);
+      const result = await server.callTool({
+        name: "tasks.pool-claims",
+        arguments: { id: ID, waitSeconds: 4 },
+      });
+      if (outcome === "indexed") {
+        expect(result.isError).toBeUndefined();
+        expect(result.structuredContent).toEqual({
+          ...emptyClaims,
+          wait: { reached: true, waitedMs: 3000 },
+        });
+      } else {
+        expect(result.isError).toBe(true);
+        expect(JSON.parse(result.content[0]!.text)).toEqual(
+          outcome === "timeout"
+            ? { code: "pool_not_indexed", message: expect.stringContaining("4s"), retryable: true }
+            : { code: "claims_unavailable", message: "Pool claims unavailable." },
+        );
+      }
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      expect(time.sleep.mock.calls).toEqual(outcome === "timeout" ? [[3000], [1000]] : [[3000]]);
+    },
+  );
+
+  it.each([
+    ["tasks.pool-claims", {}],
+    ["tasks.claim", { action: "pay", claimant }],
+  ] as const)(
+    "rejects waitSeconds outside 0 to 60 on %s before reading or paying",
+    async (name, args) => {
+      const fetchImpl = vi.fn();
+      const executeV2 = vi.fn();
+      const { server } = await watchServer(
+        { ...clock(), chain: { ...missingTasksChain, executeV2 } },
+        fetchImpl,
+      );
+      for (const waitSeconds of [-1, 61, 0.5, "1"]) {
+        const result = await server.callTool({ name, arguments: { id: ID, ...args, waitSeconds } });
+        expect(result.isError).toBe(true);
+        expect(result.content[0]!.text).toContain("waitSeconds");
+      }
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(executeV2).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["indexed", 60],
+    ["timeout", 4],
+    ["read error", 4],
+    ["sleep error", 4],
+    ["omitted", undefined],
+    ["zero", 0],
+  ] as const)("keeps a confirmed payout successful with wait %s", async (outcome, waitSeconds) => {
+    const { v2PoolClaims } = await import("../../../core/src/tasks/fixtures/tasks-v2.js");
+    const paid = v2PoolClaims.claims[0];
+    const time = clock();
+    if (outcome === "sleep error") {
+      const advance = time.sleep.getMockImplementation()!;
+      time.sleep.mockImplementationOnce(async (ms) => {
+        await advance(ms);
+        throw new Error("Sleep interrupted.");
+      });
+    }
+    const fetchImpl = vi
+      .fn()
+      .mockImplementationOnce(notIndexed)
+      .mockImplementation(() => {
+        if (outcome === "read error") return denied();
+        return Response.json(
+          outcome === "indexed"
+            ? {
+                workOrderId: ID,
+                claims: [
+                  {
+                    ...paid,
+                    confirmedPayout: { ...paid.confirmedPayout, txHash: TX.toUpperCase() },
+                  },
+                ],
+              }
+            : emptyClaims,
+        );
+      });
+    const executeV2 = vi.fn().mockResolvedValue({
+      ok: true,
+      orderId: ID,
+      operation: { id: ESCROW, step: "v2-pay-claim", state: "confirmed", transactionHash: TX },
+    });
+    const { server } = await watchServer(
+      {
+        ...time,
+        client: (options) => ({ poolClaims: createTasksClient(options).poolClaims }) as TasksClient,
+        chain: { ...missingTasksChain, executeV2 },
+      },
+      fetchImpl,
+    );
+    const result = await server.callTool({
+      name: "tasks.claim",
+      arguments: {
+        id: ID,
+        action: "pay",
+        claimant,
+        ...(waitSeconds === undefined ? {} : { waitSeconds }),
+      },
+    });
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({
+      ok: true,
+      operation: { step: "v2-pay-claim", state: "confirmed", transactionHash: TX },
+    });
+    if (waitSeconds) {
+      expect(result.structuredContent!.wait).toEqual({
+        reached: outcome === "indexed",
+        target: "payout-indexed",
+        waitedMs: outcome === "timeout" ? 4000 : 3000,
+        ...(outcome === "read error" ? { error: { code: "claims_unavailable" } } : {}),
+        ...(outcome === "sleep error" ? { error: { code: "wait_failed" } } : {}),
+      });
+      expect(fetchImpl).toHaveBeenCalledTimes(outcome === "sleep error" ? 1 : 2);
+    } else {
+      expect(result.structuredContent).not.toHaveProperty("wait");
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(time.sleep).not.toHaveBeenCalled();
+    }
+    expect(executeV2).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["insufficient_gas", true],
+    ["insufficient_usdc", true],
+    ["insufficient_gas", false],
+    ["operation_pending", false],
+  ] as const)(
+    "preserves the created task and supplies the recovery command after %s",
+    async (code, nothingSigned) => {
+      const time = clock();
+      const { v2PoolVapiIdTerms } = await import("../../../core/src/tasks/fixtures/tasks-v2.js");
+      const { v2WritePrepared } =
+        await import("../../../core/src/tasks/fixtures/tasks-v2-writes.js");
+      const order = {
+        id: ID,
+        version: "work-order-view-v1",
+        terms: v2PoolVapiIdTerms,
+        milestones: [],
+      };
+      const executeV2 = vi
+        .fn()
+        .mockRejectedValue(
+          new TaskOperationError(
+            code,
+            "Funding error.",
+            undefined,
+            nothingSigned ? { nothingSigned: true } : undefined,
+          ),
+        );
+      const client = {
+        deployment: vi.fn(async () => ({ configured: true, network: "eip155:8453", feeBp: 500 })),
+        post: vi.fn(async () => ({
+          task: { workOrder: order },
+          funding: { ...v2WritePrepared, kind: "transaction" },
+        })),
+        getOrder: vi.fn(async () => ({ workOrder: order })),
+        prepareV2: vi.fn(),
+      } as unknown as TasksClient;
+      const { server } = await watchServer({
+        ...time,
+        client,
+        chain: { ...missingTasksChain, executeV2 },
+        randomUUID: () => ESCROW,
+      });
+      const result = await server.callTool({
+        name: "tasks.post",
+        arguments: {
+          title: "Record a proof",
+          brief: "Submit a working proof.",
+          deadline: "48h",
+          shape: "pool",
+          rewardPerClaim: "0.5",
+          budget: "500",
+          gate: "open",
+          verifier: "poster",
+          openCheck: "vapi-id",
+          fund: true,
+        },
+      });
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+        code,
+        workOrder: { id: ID },
+        funding: { state: nothingSigned ? "not_started" : "unknown" },
+        next: { command: `vapi task ${nothingSigned ? "fund" : "show"} ${ID}` },
+      });
+      expect(executeV2).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("reads vAPI ID pool terms and the image proof with its signed download URL", async () => {
+    const { v2PoolVapiIdTerms, v2PoolLifecycle, v2PoolImageClaims } =
+      await import("../../../core/src/tasks/fixtures/tasks-v2.js");
+    const order = {
+      id: ID,
+      version: "work-order-view-v1",
+      state: "open",
+      title: "Record a proof",
+      description: "Submit a working proof.",
+      policyFamily: "general-digital",
+      clientAddress: claimant,
+      listingDeliveryTimeSeconds: 172800,
+      invitedProviderAddress: null,
+      acceptedProposalId: null,
+      threadId: null,
+      role: "client",
+      canFinalize: false,
+      review: null,
+      publishedAt: NOW,
+      completedAt: null,
+      createdAt: NOW,
+      updatedAt: NOW,
+      proposals: [],
+      milestones: [],
+      events: [],
+      terms: v2PoolVapiIdTerms,
+    };
+    const fetchImpl = vi.fn<typeof fetch>(async (input) =>
+      new URL(String(input)).pathname.endsWith("/pool/claims")
+        ? Response.json(v2PoolImageClaims)
+        : Response.json({
+            result: { structuredContent: { workOrder: order, lifecycle: v2PoolLifecycle } },
+          }),
+    );
+    const { server } = await watchServer(clock(), fetchImpl);
+    const shown = await server.callTool({ name: "tasks.show", arguments: { id: ID } });
+    expect(shown.structuredContent, JSON.stringify(shown)).toMatchObject({
+      workOrder: { terms: { pool: { openCheck: "vapi-id" } } },
+    });
+    const read = await server.callTool({ name: "tasks.pool-claims", arguments: { id: ID } });
+    expect(read.structuredContent).toEqual(v2PoolImageClaims);
   });
 });
