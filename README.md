@@ -29,7 +29,7 @@ The client needs Node.js 22 or newer.
 
 ```bash
 npm i -g vapi-network
-vapi setup [--no-cloud-backup]   # creates or restores the vault, derives main, links it to your owner wallet; safe to rerun
+vapi setup                       # creates or restores the vault, derives main, links it to your owner wallet; safe to rerun
 vapi fund                        # opens the hosted funding page for your address
 vapi search "weather"            # every catalogue, merged, with provenance
 vapi pay <listing-ref> --max 0.02
@@ -40,6 +40,7 @@ No install? Prefix any command with `npx vapi-network`, for example
 `npx vapi-network setup`. (`npx vapi` cannot work: the bare `vapi` name on npm
 belongs to an unrelated package.)
 
+To skip cloud backup during setup, run `vapi setup --no-cloud-backup`.
 Back up the recovery phrase only in a terminal; vAPI cannot recover it.
 Turn on encrypted cloud backup with `vapi backup --cloud`; only the owner can approve a restore.
 On a server, a container or GitHub Codespaces, read

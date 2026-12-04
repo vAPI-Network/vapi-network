@@ -12,6 +12,8 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+- The README quickstart now gives a setup command you can paste into Bash or Zsh.
+
 ## 0.18.0 - 2026-12-04
 
 Reward pools gain a claim cutoff, claim times and evidence downloads, and pool claims, payouts and funding wait for vAPI to index them.
