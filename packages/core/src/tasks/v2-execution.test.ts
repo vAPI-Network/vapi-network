@@ -1777,25 +1777,51 @@ describe("repair2: fresh createEscrow → approve → fund funding", () => {
   );
 });
 
-it.each(["poster", "vapi"] as const)(
+const POOL_CUTOFF = "2026-10-27T12:00:00Z";
+function frozenPoolHash(
+  order: { title: string; description: string },
+  terms: Record<string, unknown>,
+) {
+  return keccak256(
+    toHex(
+      canonicalJson({
+        version: "work-pool-terms-v2",
+        title: order.title,
+        description: order.description,
+        terms,
+      }),
+    ),
+  );
+}
+
+it.each([
+  ["poster", undefined],
+  ["vapi", undefined],
+  ["poster", POOL_CUTOFF],
+  ["vapi", POOL_CUTOFF],
+] as const)(
   "preserves a registered pool payout by its %s verifier with accepted terms",
-  async (verifier) => {
+  async (verifier, claimsCloseAt) => {
     const f = await fixture("v2-pay-claim");
     if (verifier === "vapi") f.view.workOrder.clientAddress = WORKER;
-    Object.assign(f.view.workOrder, {
-      terms: {
-        shape: "pool",
-        pool: {
-          rewardPerClaimBaseUnits: "20000000",
-          budgetBaseUnits: "100000000",
-          gate: "proven",
-          verifier,
-        },
+    const terms = {
+      shape: "pool",
+      ...(claimsCloseAt ? { claimsCloseAt } : {}),
+      pool: {
+        rewardPerClaimBaseUnits: "20000000",
+        budgetBaseUnits: "100000000",
+        gate: "proven",
+        verifier,
       },
+    };
+    const termsHash = frozenPoolHash(f.view.workOrder, terms);
+    Object.assign(f.view.workOrder, {
+      terms,
       market: { ...f.view.workOrder.market, deadlineAt: DEADLINE },
     });
     const original = f.rpc.readContract.getMockImplementation()!;
     f.rpc.readContract.mockImplementation(async (call) => {
+      if (call.functionName === "termsHash") return termsHash;
       if (call.functionName === "poster") return f.view.workOrder.clientAddress;
       if (call.functionName === "verifier") return account.address;
       if (call.functionName === "rewardPerClaim") return 20000000n;
@@ -1816,23 +1842,27 @@ it.each(["poster", "vapi"] as const)(
   },
 );
 
-it("closes an open vAPI ID pool as its poster and refunds the remainder to the poster", async () => {
+it.each([undefined, POOL_CUTOFF])("closes a vAPI ID pool with cutoff %s", async (cutoff) => {
   const f = await fixture("v2-close");
-  Object.assign(f.view.workOrder, {
-    terms: {
-      shape: "pool",
-      pool: {
-        rewardPerClaimBaseUnits: "20000000",
-        budgetBaseUnits: "100000000",
-        gate: "open",
-        verifier: "poster",
-        openCheck: "vapi-id",
-      },
+  const terms = {
+    shape: "pool",
+    ...(cutoff ? { claimsCloseAt: cutoff } : {}),
+    pool: {
+      rewardPerClaimBaseUnits: "20000000",
+      budgetBaseUnits: "100000000",
+      gate: "open",
+      verifier: "poster",
+      openCheck: "vapi-id",
     },
+  };
+  const termsHash = frozenPoolHash(f.view.workOrder, terms);
+  Object.assign(f.view.workOrder, {
+    terms,
     market: { ...f.view.workOrder.market, deadlineAt: DEADLINE },
   });
   const original = f.rpc.readContract.getMockImplementation()!;
   f.rpc.readContract.mockImplementation(async (call) => {
+    if (call.functionName === "termsHash") return termsHash;
     if (call.functionName === "poster") return f.view.workOrder.clientAddress;
     if (call.functionName === "verifier") return account.address;
     if (call.functionName === "rewardPerClaim") return 20000000n;
@@ -1853,6 +1883,45 @@ it("closes an open vAPI ID pool as its poster and refunds the remainder to the p
   expect(f.sign).toHaveBeenCalledTimes(1);
   await noLedger(f);
 });
+
+it.each([undefined, "2026-10-27T13:00:00Z"])(
+  "refuses to close a pool when its frozen cutoff is replaced with %s",
+  async (replacement) => {
+    const f = await fixture("v2-close");
+    const terms = {
+      shape: "pool",
+      pool: {
+        rewardPerClaimBaseUnits: "20000000",
+        budgetBaseUnits: "100000000",
+        gate: "proven",
+        verifier: "poster",
+      },
+    };
+    const termsHash = frozenPoolHash(f.view.workOrder, { ...terms, claimsCloseAt: POOL_CUTOFF });
+    Object.assign(f.view.workOrder, {
+      terms: { ...terms, ...(replacement ? { claimsCloseAt: replacement } : {}) },
+      market: { ...f.view.workOrder.market, deadlineAt: DEADLINE },
+    });
+    const original = f.rpc.readContract.getMockImplementation()!;
+    f.rpc.readContract.mockImplementation(async (call) => {
+      if (call.functionName === "termsHash") return termsHash;
+      if (call.functionName === "rewardPerClaim") return 20000000n;
+      if (call.functionName === "deadline") return BigInt(Date.parse(DEADLINE) / 1000);
+      if (call.functionName === "gate") return 0;
+      if (call.functionName === "verifier") return account.address;
+      return original(call);
+    });
+    f.prepared.operation.plan.data = encodeFunctionData({
+      abi: bountyPoolV1Abi,
+      functionName: "close",
+    });
+    await expect(f.execute({ ...f.input, write: { action: "close" } })).rejects.toMatchObject({
+      code: "v2_plan_mismatch",
+    });
+    expect(f.sign).not.toHaveBeenCalled();
+    expect(f.rpc.sendRawTransaction).not.toHaveBeenCalled();
+  },
+);
 
 it.each(["close", "pay-claim"] as const)(
   "refuses %s calldata with bytes beyond the decoded call",
@@ -2542,20 +2611,23 @@ describe("a new clone funded by one authorization (hosted ERC-3009 funding)", ()
     expect(f.sign.mock.calls[0]![0]).toMatchObject({ to: FACTORY.toLowerCase() });
     expect(clone.registered()).toBe(true);
   });
-  it("reserves an open vAPI ID pool budget once within the daily cap before funding", async () => {
+  it.each([undefined, POOL_CUTOFF])("reserves pool spend once with cutoff %s", async (cutoff) => {
     const f = await fixture("v2-fund");
     f.input.caps = { ...f.input.caps, perDayAtomic: "100000000" };
-    Object.assign(f.view.workOrder, {
-      terms: {
-        shape: "pool",
-        pool: {
-          rewardPerClaimBaseUnits: "20000000",
-          budgetBaseUnits: "100000000",
-          gate: "open",
-          verifier: "poster",
-          openCheck: "vapi-id",
-        },
+    const terms = {
+      shape: "pool",
+      ...(cutoff ? { claimsCloseAt: cutoff } : {}),
+      pool: {
+        rewardPerClaimBaseUnits: "20000000",
+        budgetBaseUnits: "100000000",
+        gate: "open",
+        verifier: "poster",
+        openCheck: "vapi-id",
       },
+    };
+    const termsHash = frozenPoolHash(f.view.workOrder, terms);
+    Object.assign(f.view.workOrder, {
+      terms,
       market: { ...f.view.workOrder.market, deadlineAt: DEADLINE },
       v2State: undefined,
     });
@@ -2563,6 +2635,7 @@ describe("a new clone funded by one authorization (hosted ERC-3009 funding)", ()
     let registered = false;
     const original = f.rpc.readContract.getMockImplementation()!;
     f.rpc.readContract.mockImplementation(async (call) => {
+      if (call.functionName === "termsHash") return termsHash;
       if (call.functionName === "isPool") return registered;
       if (!registered && call.address?.toLowerCase() === state.escrow.toLowerCase())
         throw new Error("Cannot read the pool before creation");
@@ -2585,7 +2658,7 @@ describe("a new clone funded by one authorization (hosted ERC-3009 funding)", ()
         20000000n,
         100000000n,
         BigInt(Date.parse(DEADLINE) / 1000),
-        acceptedV2TermsHash(f.view as unknown as import("./types.js").GetOrderResponse, PIN, 0n),
+        termsHash,
         1,
         account.address,
         keccak256(toHex(V2_WRITE_ORDER)),

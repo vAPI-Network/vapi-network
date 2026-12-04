@@ -252,12 +252,13 @@ describe("public task questions tools", () => {
     });
   });
 
-  it("reads pool claims for the poster", async () => {
+  it.each([NOW, undefined])("reads pool claims with admission time %s", async (claimedAt) => {
     const claims = {
       workOrderId: ID,
       claims: [
         {
           claimId: "33333333-3333-4333-8333-333333333333",
+          ...(claimedAt ? { claimedAt } : {}),
           claimant: "0x2222222222222222222222222222222222222222",
           proof: [{ preset: "text", value: "phantom_alice" }],
           checker: { status: "queued" },
@@ -270,7 +271,75 @@ describe("public task questions tools", () => {
     const { server } = await watchServer({ now: () => new Date(NOW) }, fetch);
     const result = await server.callTool({ name: "tasks.pool-claims", arguments: { id: ID } });
     expect(result.isError).not.toBe(true);
-    expect(result.structuredContent).toEqual(claims);
+    expect(result.structuredContent).toEqual({
+      ...claims,
+      claims: claims.claims.map((claim) => ({ ...claim, claimedAt: claimedAt ?? null })),
+    });
+  });
+
+  it("reads a fresh pool claim media link without downloading or signing", async () => {
+    const fileId = "55555555-5555-4555-8555-555555555555";
+    const input = { workOrderId: ID, claimId: ESCROW, fileId };
+    const media = {
+      ...input,
+      downloadUrl: "https://storage.example/private",
+      expiresInSeconds: 60,
+      mimeType: "image/png",
+      sizeBytes: 123,
+      sha256: null,
+    };
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(media));
+    const { server } = await watchServer({ now: () => new Date(NOW) }, fetch);
+    const result = await server.callTool({ name: "tasks.pool-claim-media", arguments: input });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toEqual(media);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(String(fetch.mock.calls[0]![0])).toBe(
+      `${API_BASE}/v1/work-orders/${ID}/pool/claims/${ESCROW}/media/${fileId}`,
+    );
+    expect(fetch.mock.calls[0]![1]?.method).toBe("GET");
+  });
+
+  it.each([
+    ["2026-10-09T12:00:00Z", "pool", true],
+    ["24h", "pool", true],
+    ["2026-10-09T12:00:00.1234Z", "pool", false],
+    [NOW, "pool", false],
+    ["48h", "pool", false],
+    ["24h", "task", false],
+  ] as const)("validates the post cutoff %s for %s", async (claimsCloseAt, shape, valid) => {
+    const client = {
+      deployment: vi.fn(async () => ({ configured: true, network: "eip155:8453", feeBp: 0 })),
+      createOrder: vi.fn(async () => ({ workOrder: { id: ID } })),
+    } as unknown as TasksClient;
+    const { server } = await watchServer({
+      client,
+      now: () => new Date(NOW),
+      randomUUID: () => ID,
+    });
+    const result = await server.callTool({
+      name: "tasks.post",
+      arguments: {
+        title: "Record a proof",
+        brief: "Submit working proof.",
+        deadline: "48h",
+        shape,
+        ...(shape === "pool" ? { budget: "100", rewardPerClaim: "1" } : { amountUsd: "100" }),
+        claimsCloseAt,
+      },
+    });
+    if (valid) {
+      expect(result.isError, JSON.stringify(result)).not.toBe(true);
+      expect(client.createOrder).toHaveBeenCalledWith(
+        expect.objectContaining({ claimsCloseAt: "2026-10-09T12:00:00.000Z" }),
+        { idempotencyKey: ID },
+      );
+    } else {
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(result.content[0]!.text)).toMatchObject({ code: "claims_close_invalid" });
+      expect(client.createOrder).not.toHaveBeenCalled();
+      expect(client.deployment).not.toHaveBeenCalled();
+    }
   });
 
   it("surfaces pending answers for the poster", async () => {
@@ -1635,7 +1704,9 @@ describe("task MCP tools", () => {
       );
       const tools = allTools.filter(({ name }) => name.startsWith("tasks."));
       expect(tools.map(({ name }) => name)).toEqual(
-        TASKS_CLIENT_VERBS.map((verb) => `tasks.${verb}`),
+        TASKS_CLIENT_VERBS.map(
+          (verb) => `tasks.${verb === "pool-claim-file" ? "pool-claim-media" : verb}`,
+        ),
       );
 
       for (const tool of tools) {
@@ -1731,7 +1802,9 @@ describe("task MCP tools", () => {
         ).not.toHaveProperty("wait");
       }
 
-      const idVerbs = TASKS_CLIENT_VERBS.filter((verb) => verb !== "search" && verb !== "post");
+      const idVerbs = TASKS_CLIENT_VERBS.filter(
+        (verb) => verb !== "search" && verb !== "post" && verb !== "pool-claim-file",
+      );
       for (const verb of idVerbs) {
         const result = await server.callTool({
           name: `tasks.${verb}`,

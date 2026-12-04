@@ -60,6 +60,7 @@ import {
   parseUsdToBaseUnits,
   postTask,
   poolClaimsTask,
+  poolClaimMediaTask,
   prepareTaskPost,
   taskTermsFields,
   checkinInputSchema,
@@ -185,7 +186,7 @@ export const tasksCheckinTool = descriptor(
   { ...participant, ...checkinInputSchema.shape, note: checkinInputSchema.shape.note.optional() },
 );
 export const tasksPostTool = descriptor(
-  "Posts a task with a budget. Optional fund uses the local vault within the configured task and daily policy; amounts requiring human approval return approval:true. Fresh posts may return a funding error until the hosted signing path is available.",
+  "Posts a task with a budget. A pool can set claimsCloseAt to a UTC time or duration before the payout deadline. Optional fund uses the local vault within the configured task and daily policy; amounts requiring human approval return approval:true. Fresh posts may return a funding error until the hosted signing path is available.",
   {
     ...walletArgument,
     title: z.string().trim().min(TASK_LIMITS.titleMin).max(TASK_LIMITS.titleMax),
@@ -202,6 +203,7 @@ export const tasksPostTool = descriptor(
     verifier: z.enum(["poster", "vapi"]).optional(),
     openCheck: z.enum(POOL_OPEN_CHECKS).optional(),
     deadline: z.string(),
+    claimsCloseAt: z.string().optional(),
     intake: z.enum(["proposals", "submissions"]).optional(),
     maxAwards: z
       .number()
@@ -339,8 +341,12 @@ export const tasksClaimTool = descriptor(
   },
 );
 export const tasksPoolClaimsTool = descriptor(
-  "Does not move money. Read a pool's claims as its poster or verifier: claimant, proof, checker status and confirmed payout. An optional wait checks for the pool to be indexed.",
+  "Does not move money. Read a pool's claims as its poster or verifier, including when vAPI recorded each claim, proof, checker status and confirmed payout. An optional wait checks for the pool to be indexed.",
   { ...participant, waitSeconds: poolWaitSeconds },
+);
+export const tasksPoolClaimMediaTool = descriptor(
+  "Does not move money. Read a fresh 60-second URL and the recorded metadata for one pool claim file as its poster or verifier.",
+  { ...walletArgument, workOrderId: id, claimId: id, fileId: id },
 );
 export const tasksAwardTool = descriptor(
   "Award a V1 proposal, select a V2 worker, or pay V2 bounty winners in one hosted-prepared transaction. Returns gross · fee · net.",
@@ -1135,6 +1141,9 @@ export function createTasksTools(options: TasksToolsOptions) {
           now,
         }),
       );
+    },
+    async poolClaimMedia(input: Input<typeof tasksPoolClaimMediaTool>) {
+      return taskResult(await poolClaimMediaTask(await acting(input.wallet), input));
     },
     async award(input: Input<typeof tasksAwardTool>) {
       if (input.worker || input.winners) {

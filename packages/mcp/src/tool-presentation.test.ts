@@ -22,6 +22,7 @@ const readOnlyTools = [
   "tasks.thread",
   "tasks.questions",
   "tasks.pool-claims",
+  "tasks.pool-claim-media",
   "tasks.status",
   "tasks.watch",
   "tasks.reviewer-status",

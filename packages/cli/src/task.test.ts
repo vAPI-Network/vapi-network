@@ -1,11 +1,12 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { build } from "esbuild";
-import { getAddress, verifyMessage } from "viem";
+import { getAddress, keccak256, toBytes, verifyMessage } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -543,6 +544,332 @@ const postArgs = [
   "--deadline",
   "48h",
 ];
+
+describe("pool claim cutoff and evidence", () => {
+  const cutoff = "2026-10-09T12:00:00.000Z";
+  const payoutDeadline = "2026-10-10T12:00:00.100Z";
+  const poolPost = [
+    ...postArgs.slice(0, -1),
+    payoutDeadline,
+    "--shape",
+    "pool",
+    "--reward-per-claim",
+    "10",
+  ];
+  const claimId = "33333333-3333-4333-8333-333333333333";
+  const fileId = "55555555-5555-4555-8555-555555555555";
+  const storageUrl = "https://storage.example/fresh";
+  const file = Buffer.from("recorded evidence");
+  const digest = createHash("sha256").update(file).digest("hex");
+  const media = {
+    workOrderId: ID,
+    claimId,
+    fileId,
+    downloadUrl: storageUrl,
+    expiresInSeconds: 60,
+    mimeType: "image/png",
+    sizeBytes: file.length,
+    sha256: digest,
+  };
+  const path = `/v1/work-orders/${ID}/pool/claims`;
+  const mediaPath = `${path}/${claimId}/media/${fileId}`;
+  const claim = {
+    claimId,
+    claimant: ADDRESS,
+    proof: [],
+    checker: { status: "queued" },
+    confirmedPayout: null,
+    media: [],
+  };
+
+  it.each(["2026-10-09T12:00:00Z", "24h"])("posts a normalized cutoff from %s", async (input) => {
+    const { dependencies, client } = await fixture();
+    dependencies.readStdin = async () => BRIEF;
+    expect((await invoke([...poolPost, "--claims-close", input], dependencies)).code).toBe(0);
+    expect(client.createOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        claimsCloseAt: cutoff,
+        pool: expect.not.objectContaining({ claimsCloseAt: expect.anything() }),
+      }),
+      { idempotencyKey: KEY },
+    );
+  });
+
+  it.each([
+    ["four fraction digits", "2026-10-09T12:00:00.1234Z"],
+    ["UTC offset", "2026-10-09T12:00:00+00:00"],
+    ["past", "2026-10-08T11:00:00Z"],
+    ["now", "2026-10-08T12:00:00Z"],
+    ["equal to the whole-second payout deadline", "2026-10-10T12:00:00Z"],
+    ["after the whole-second payout deadline", "2026-10-10T12:00:00.050Z"],
+    ["non-pool shape", cutoff],
+  ])("rejects a cutoff at %s before any request", async (label, input) => {
+    const { dependencies, client } = await fixture();
+    dependencies.readStdin = async () => BRIEF;
+    const result = await invoke(
+      [...(label === "non-pool shape" ? postArgs : poolPost), "--claims-close", input],
+      dependencies,
+    );
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({ ok: false, error: { code: "claims_close_invalid" } });
+    expect(client.deployment).not.toHaveBeenCalled();
+    expect(client.createOrder).not.toHaveBeenCalled();
+    expect(dependencies.fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("reports the server cutoff validation code", async () => {
+    const createOrder = vi.fn(async () => {
+      throw new TasksClientError("http", "Invalid cutoff.", 400, "claims_close_invalid");
+    });
+    const { dependencies } = await fixture(true, fakeClient({ createOrder }));
+    dependencies.readStdin = async () => BRIEF;
+    const result = await invoke([...poolPost, "--claims-close", cutoff], dependencies);
+    expect(createOrder).toHaveBeenCalledOnce();
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({ ok: false, error: { code: "claims_close_invalid" } });
+  });
+
+  it("reports a refused claim with the recorded cutoff", async () => {
+    const submit = vi.fn(async () => {
+      throw new TasksClientError("http", "The claim period has ended.", 409, "pool_claims_closed");
+    });
+    const { dependencies } = await fixture(
+      true,
+      fakeClient({
+        publicTask: vi.fn(async () => ({
+          ...card(),
+          shape: "pool" as const,
+          claimsCloseAt: cutoff,
+        })),
+        submit,
+      }),
+    );
+    const result = await invoke(
+      ["submit", ID, "--proof", "https://example.com/proof"],
+      dependencies,
+    );
+    expect(submit).toHaveBeenCalledOnce();
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({
+      ok: false,
+      error: {
+        code: "pool_claims_closed",
+        message: `Claims for this pool closed at ${cutoff}. Nothing was submitted.`,
+      },
+    });
+  });
+
+  it.each([true, false])("shows the two pool deadlines (signed in: %s)", async (linked) => {
+    const view = order();
+    Object.assign(view.workOrder, {
+      terms: { shape: "pool", claimsCloseAt: cutoff },
+      market: { deadlineAt: payoutDeadline },
+    });
+    const { dependencies } = await fixture(
+      linked,
+      fakeClient({
+        getOrder: vi.fn(async () => view),
+        publicTask: vi.fn(async () => ({
+          ...card(),
+          shape: "pool" as const,
+          claimsCloseAt: cutoff,
+          deadlineAt: payoutDeadline,
+        })),
+      }),
+    );
+    const human = await invoke(["show", ID], dependencies, false);
+    expect(human.stdout.join("\n")).toContain(
+      `Claims close ${cutoff}\nPayout deadline ${payoutDeadline}`,
+    );
+    const json = await invoke(["show", ID], dependencies);
+    expect(json.value).toMatchObject(
+      linked
+        ? { workOrder: { terms: { claimsCloseAt: cutoff } } }
+        : { task: { claimsCloseAt: cutoff } },
+    );
+  });
+
+  async function transport(fetchImpl: typeof fetch) {
+    const f = await fixture();
+    f.dependencies.tasks!.client = createTasksClient;
+    f.dependencies.fetchImpl = fetchImpl;
+    return f;
+  }
+
+  it("lists the server's admission time and reports unknown for an older claim in the same list", async () => {
+    const otherClaim = { ...claim, claimId: PROPOSAL_ID };
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      Response.json({
+        workOrderId: ID,
+        claims: [{ ...claim, claimedAt: cutoff }, otherClaim],
+      }),
+    );
+    const { dependencies } = await transport(fetchImpl);
+    const human = await invoke(["pool-claims", ID], dependencies, false);
+    expect(human.stdout.slice(-2)).toEqual([
+      expect.stringContaining(`claimed: ${cutoff}`),
+      expect.stringContaining("claimed: unknown"),
+    ]);
+    expect((await invoke(["pool-claims", ID], dependencies)).value?.claims).toEqual([
+      { ...claim, claimedAt: cutoff },
+      { ...otherClaim, claimedAt: null },
+    ]);
+  });
+
+  it.each([digest, null])("downloads a file with recorded digest %s", async (sha256) => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = new URL(String(input));
+      expect(init?.method).toBe("GET");
+      if (url.pathname === mediaPath) {
+        expect(new Headers(init?.headers).get("Authorization")).toMatch(/^Bearer /u);
+        return Response.json({ ...media, sha256 });
+      }
+      expect(url.href).toBe(storageUrl);
+      expect(new Headers(init?.headers).has("Authorization")).toBe(false);
+      return new Response(file);
+    });
+    const { dependencies, home, store } = await transport(fetchImpl);
+    const unlock = vi.spyOn(store, "unlock");
+    const out = join(home, "proof.png");
+    const result = await invoke(
+      ["pool-claim-file", ID, claimId, fileId, "--out", out],
+      dependencies,
+    );
+    expect(result.code).toBe(0);
+    expect(result.value).toMatchObject({
+      ok: true,
+      path: out,
+      bytes: file.length,
+      contentType: "image/png",
+      sha256,
+      sha256Verified: sha256 !== null,
+    });
+    expect(await readFile(out)).toEqual(file);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(unlock).not.toHaveBeenCalled();
+  });
+
+  it.each(["size", "digest"])("cleans up a download whose %s does not match", async (failure) => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) =>
+      new URL(String(input)).pathname === mediaPath
+        ? Response.json({
+            ...media,
+            ...(failure === "digest"
+              ? { sha256: "ab".repeat(32) }
+              : { sizeBytes: file.length - 1 }),
+          })
+        : new Response(file),
+    );
+    const { dependencies, home } = await transport(fetchImpl);
+    const dir = join(home, "evidence");
+    await mkdir(dir);
+    const result = await invoke(
+      ["pool-claim-file", ID, claimId, fileId, "--out", join(dir, "proof.png")],
+      dependencies,
+    );
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({ ok: false, error: { code: "media_digest_mismatch" } });
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it("refuses an existing file without force and replaces it with force", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) =>
+      new URL(String(input)).pathname === mediaPath ? Response.json(media) : new Response(file),
+    );
+    const { dependencies, home } = await transport(fetchImpl);
+    const out = join(home, "proof.png");
+    await writeFile(out, "existing");
+    const args = ["pool-claim-file", ID, claimId, fileId, "--out", out];
+    expect((await invoke(args, dependencies)).code).toBe(1);
+    expect(await readFile(out, "utf8")).toBe("existing");
+    expect((await invoke([...args, "--force"], dependencies)).code).toBe(0);
+    expect(await readFile(out)).toEqual(file);
+  });
+
+  it.each([
+    ["pool_claim_not_found", "pool_claim_not_found"],
+    ["pool_claim_media_not_found", "pool_claim_media_not_found"],
+    ["task_not_found", "task_not_found"],
+    ["unrecognized_404", "pool_claim_media_unsupported"],
+    [undefined, "pool_claim_media_unsupported"],
+  ])("maps per-file 404 %s to %s", async (serverCode, code) => {
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      serverCode
+        ? Response.json({ error: { code: serverCode, message: "Missing." } }, { status: 404 })
+        : new Response("<html>Not found</html>", { status: 404 }),
+    );
+    const { dependencies } = await transport(fetchImpl);
+    const result = await invoke(["pool-claim-file", ID, claimId, fileId], dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({ ok: false, error: { code } });
+    if (code === "pool_claim_media_unsupported")
+      expect(result.value?.error).toMatchObject({
+        message: expect.stringContaining("does not offer per-file links yet"),
+      });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("uses fresh links in bulk, skips existing verified files, and continues after errors", async () => {
+    const badId = "66666666-6666-4666-8666-666666666666";
+    const lastId = "77777777-7777-4777-8777-777777777777";
+    const ids = [fileId, badId, lastId];
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === path)
+        return Response.json({
+          workOrderId: ID,
+          claims: [
+            {
+              ...claim,
+              media: ids.map((id) => ({
+                ...media,
+                fileId: id,
+                downloadUrl: "https://storage.example/stale",
+              })),
+            },
+          ],
+        });
+      if (url.pathname.startsWith(`${path}/`)) {
+        const id = url.pathname.split("/").at(-1);
+        if (id === badId)
+          return Response.json({ error: { code: "pool_claim_media_not_found" } }, { status: 404 });
+        return Response.json({ ...media, fileId: id });
+      }
+      if (url.href === storageUrl) return new Response(file);
+      throw new Error("Unexpected download destination");
+    });
+    const { dependencies, home } = await transport(fetchImpl);
+    const dir = join(home, "review");
+    await mkdir(dir);
+    const existing = join(dir, `${claimId}-${fileId}.png`);
+    const last = join(dir, `${claimId}-${lastId}.png`);
+    await writeFile(existing, file);
+    const result = await invoke(["pool-claims", ID, "--download", dir], dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({
+      workOrderId: ID,
+      downloads: [
+        { claimId, fileId, path: existing, ok: true },
+        {
+          claimId,
+          fileId: badId,
+          path: null,
+          ok: false,
+          error: { code: "pool_claim_media_not_found" },
+        },
+        { claimId, fileId: lastId, path: last, ok: true },
+      ],
+    });
+    expect(fetchImpl.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+      path,
+      mediaPath,
+      `${path}/${claimId}/media/${badId}`,
+      `${path}/${claimId}/media/${lastId}`,
+      "/fresh",
+    ]);
+    expect(await readFile(last)).toEqual(file);
+  });
+});
 
 describe("vapi task", () => {
   it("documents implemented verbs and the exit codes without opening a wallet", async () => {
@@ -3722,8 +4049,8 @@ describe("Tasks v2 terminal verbs", () => {
     expect(poolClaims).toHaveBeenCalledWith(ID);
     expect(human.stdout.slice(-3)).toEqual([
       "2 claims.",
-      `33333333-3333-4333-8333-333333333333 · 0x2222222222222222222222222222222222222222 · phantom_alice · checker paid · paid $0.50 USDC (0x${"ab".repeat(32)})`,
-      "44444444-4444-4444-8444-444444444444 · 0x3333333333333333333333333333333333333333 · phantom_bob · checker queued · unpaid",
+      `33333333-3333-4333-8333-333333333333 · 0x2222222222222222222222222222222222222222 · phantom_alice · claimed: unknown · checker paid · paid $0.50 USDC (0x${"ab".repeat(32)})`,
+      "44444444-4444-4444-8444-444444444444 · 0x3333333333333333333333333333333333333333 · phantom_bob · claimed: unknown · checker queued · unpaid",
     ]);
     const json = await invoke(["pool-claims", ID], dependencies);
     expect(json.value).toMatchObject({
@@ -5438,10 +5765,11 @@ describe("pool result contract", () => {
     expect(f.executeV2).not.toHaveBeenCalled();
   });
 
-  async function submittedPoolFunding() {
+  async function submittedPoolFunding(claimsCloseAt?: string) {
     const { v2PoolVapiIdTerms } = await import("../../core/src/tasks/fixtures/tasks-v2.js");
     const terms = taskTermsSchema.parse({
       ...v2PoolVapiIdTerms,
+      ...(claimsCloseAt ? { claimsCloseAt } : {}),
       pool: {
         ...v2PoolVapiIdTerms.pool,
         rewardPerClaimBaseUnits: "20000000",
@@ -5528,7 +5856,18 @@ describe("pool result contract", () => {
       rewardPerClaim: 20000000n,
       deadline: BigInt(Date.parse(deadlineAt) / 1000),
       gate: 1,
-      termsHash: acceptedV2TermsHash(view, pin, 0n),
+      termsHash: claimsCloseAt
+        ? keccak256(
+            toBytes(
+              canonicalJson({
+                version: "work-pool-terms-v2",
+                title: view.workOrder.title,
+                description: view.workOrder.description,
+                terms: { ...terms, claimsCloseAt },
+              }),
+            ),
+          )
+        : acceptedV2TermsHash(view, pin, 0n),
       predictPool: ESCROW,
       maxPoolBudget: 500000000n,
       balanceOf: 200000000n,
@@ -5568,6 +5907,24 @@ describe("pool result contract", () => {
       hostedFailure,
     };
   }
+
+  it("passes the posted cutoff through funded pool verification", async () => {
+    const claimsCloseAt = new Date(NOW.getTime() + 3_600_000).toISOString();
+    const { f, post, submitted, operationV2 } = await submittedPoolFunding(claimsCloseAt);
+    operationV2.mockReset().mockResolvedValue({
+      ...submitted,
+      operation: { ...submitted.operation, state: "confirmed" },
+    });
+    const result = await invoke([...poolPost, "--claims-close", "1h", "--no-wait"], f.dependencies);
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ claimsCloseAt }), {
+      idempotencyKey: KEY,
+    });
+    expect(result.code, JSON.stringify(result.value)).toBe(0);
+    expect(result.value).toMatchObject({
+      ok: true,
+      operation: { step: "v2-fund", state: "confirmed" },
+    });
+  });
 
   it("keeps confirmed operation progress when the order refresh after post funding fails", async () => {
     const { f, getOrder, view, submitted, operationV2, sign, signTyped, send } =

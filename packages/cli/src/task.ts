@@ -109,6 +109,7 @@ import {
   type WalletTarget,
 } from "./cli.js";
 import { commandFetch } from "./cli-context.js";
+import { downloadPoolClaimFile, downloadPoolClaims } from "./task-claim-media.js";
 
 import { taskV2Command } from "./task-v2.js";
 import { TASK_JURY_VERBS, taskJuryCommand } from "./task-jury.js";
@@ -132,7 +133,7 @@ export const TASK_HELP = `Usage:
   vapi task show <id> [--account <name>] [--json]
   vapi task pending [--account <name>] [--json]
   vapi task checkin <id> --status on-track|blocked|need-input [--note <text>] [--link <url>] [--account <name>] [--json]
-  vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
+  vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--claims-close <duration|ISO>] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
   vapi task profile [--name <text> --bio <file|-> --skill <text>...] [--language <name>...] [--location <text>] [--photo <path>|--remove-photo] [--account <name>] [--json]
   vapi task offer [<offerId>] [--title <text>] [--description <file|->] [--package <tier>:<usd>:<time>:<summary>...] [--category general-digital|software-api|research-data|design-content] [--skill <tag>...] [--pause|--resume] [--account <name>] [--json]
   vapi task propose <id> --price <usd> --duration <duration> --note <text> [--account <name>] [--json]
@@ -140,7 +141,8 @@ export const TASK_HELP = `Usage:
   vapi task milestone <id> --index N submit|approve|reject|finalize|close-rejected [--proof <https-url>...] [--file <path>...] [--proof-json <file>] [--note <text>] [--reason <text>] [--json]
   vapi task cancel <id> offer|remainder|expire|pool [--json]
   vapi task claim <id> --claimant <addr> [--no-wait] [--timeout 120s] [--json]
-  vapi task pool-claims <id> [--wait [--timeout <duration>]] [--account <name>] [--json]
+  vapi task pool-claims <id> [--wait [--timeout <duration>]] [--download <dir>] [--account <name>] [--json]
+  vapi task pool-claim-file <taskId> <claimId> <fileId> [--out <path>] [--force] [--account <name>] [--json]
   vapi task award <id> [<proposalId>|--worker <addr>|--winners a,b,c] [--account <name>] [--json]
   vapi task sign <id> [--action award-consent|split-consent|bump-consent-nonce --index N --to-worker <base-units> --new-nonce N] [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
   vapi task fund <id> [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
@@ -286,6 +288,7 @@ export async function waitAfterPoolAction(
 
 export type TaskContext = {
   client: TasksClient;
+  fetchImpl: typeof fetch;
   limitsV2?: TaskV2LimitsReader;
   chain: TasksChain;
   pending?: PendingTransactions;
@@ -497,6 +500,7 @@ export async function taskContext(
         ));
   return {
     client,
+    fetchImpl,
     limitsV2: (chainId, shape) => readTaskV2Limits({ chainId, shape, rpcFor: readRpcFor, env }),
     baseUrl,
     ...(target === undefined ? {} : { target }),
@@ -636,6 +640,8 @@ async function taskCommandInner(
       ...(["sign", "dispute"].includes(verb!) ? ["--action", "--to-worker"] : []),
       ...(["dispute", "counter-evidence"].includes(verb!) ? ["--evidence"] : []),
       ...(verb === "claim" ? ["--claimant"] : []),
+      ...(verb === "pool-claim-file" ? ["--out"] : []),
+      ...(verb === "pool-claims" ? ["--download"] : []),
       ...(verb === "status" ? ["--operation", "--step"] : []),
       ...([
         "sign",
@@ -658,6 +664,7 @@ async function taskCommandInner(
               "--brief",
               "--amount",
               "--deadline",
+              "--claims-close",
               "--intake",
               "--max-awards",
               "--webhook",
@@ -704,6 +711,7 @@ async function taskCommandInner(
       ...(["sign", "fund", "dispute", "counter-evidence"].includes(verb!) ? ["--yes"] : []),
       ...(["sign", "fund", "deliver", "release", "claim"].includes(verb!) ? ["--no-wait"] : []),
       ...(verb === "pool-claims" ? ["--wait"] : []),
+      ...(verb === "pool-claim-file" ? ["--force"] : []),
       ...(verb === "watch" ? ["--auto-release"] : []),
       ...(verb === "vote" ? ["--reveal"] : []),
       ...(verb === "approve-bond" ? ["--yes"] : []),
@@ -718,7 +726,7 @@ async function taskCommandInner(
     ]),
     maximumPositionals: ["search", "post", "pending", "reviewer-status", "profile"].includes(verb!)
       ? 0
-      : ["answer", "reply"].includes(verb!)
+      : ["answer", "reply", "pool-claim-file"].includes(verb!)
         ? 3
         : ["award", "ask", "message", "milestone", "cancel"].includes(verb!)
           ? 2
@@ -798,6 +806,7 @@ async function taskCommandInner(
         shape: enumOption(parsed.one("--shape"), ["task", "bounty", "pool"], "--shape"),
         amountUsd: parsed.one("--amount"),
         deadline: required(parsed, "--deadline"),
+        claimsCloseAt: parsed.one("--claims-close"),
         ...(parsed.many("--milestone").length
           ? {
               milestones: parsed
@@ -1148,6 +1157,26 @@ async function taskCommandInner(
     }
     return;
   }
+  if (verb === "pool-claim-file") {
+    const claimId = taskId(parsed.positionals[1], "claimId");
+    const fileId = taskId(parsed.positionals[2], "fileId");
+    const context = await taskContext(parsed, io, dependencies);
+    signedIn(context);
+    const result = await downloadPoolClaimFile(
+      context,
+      { workOrderId: id!, claimId, fileId },
+      {
+        out: parsed.one("--out"),
+        force: parsed.has("--force"),
+      },
+    );
+    if (json) io.stdout(JSON.stringify(result));
+    else
+      taskOutput(io, false, context, verb, result, [
+        `Downloaded ${terminalText(result.path)} (${result.bytes} bytes).`,
+      ]);
+    return;
+  }
   if (verb === "pool-claims") {
     const shouldWait = parsed.has("--wait");
     if (!shouldWait && parsed.one("--timeout") !== undefined)
@@ -1161,8 +1190,23 @@ async function taskCommandInner(
       now: dependencies.now ?? (() => new Date()),
       sleep: context.sleep,
     });
-    taskOutput(io, json, context, verb, result, poolClaimLines(result));
-    return;
+    const directory = parsed.one("--download");
+    if (!json || directory === undefined)
+      taskOutput(io, json, context, verb, result, poolClaimLines(result));
+    if (directory === undefined) return;
+    const downloads = await downloadPoolClaims(context, result, directory);
+    const ok = downloads.every((download) => download.ok);
+    if (json) taskOutput(io, true, context, verb, { ...result, ok, downloads }, []);
+    else {
+      for (const download of downloads) {
+        if (download.path !== null) io.stdout(`Ready: ${terminalText(download.path)}`);
+        else
+          io.stderr(
+            `${terminalText(download.claimId)} / ${terminalText(download.fileId)}: ${terminalText(download.error?.message ?? "Download failed.")}`,
+          );
+      }
+    }
+    return ok ? undefined : 1;
   }
   if (verb === "questions") {
     const context = await taskContext(parsed, io, dependencies, true);
@@ -1214,9 +1258,13 @@ async function taskCommandInner(
     if (verb === "show" && context.token) {
       const result = await showTask(context, { id: id!, signedIn: true });
       const receipts = result.receipts;
+      const { market, terms } = result.workOrder;
+      const deadlineAt =
+        market && typeof market === "object" && "deadlineAt" in market ? market.deadlineAt : null;
       taskOutput(io, json, context, verb, { ...result, receipts, ...(receipts[0] ?? {}) }, [
         `${result.workOrder.title} · ${result.lifecycle?.state ?? result.workOrder.state}${result.lifecycle?.substate ? ` / ${result.lifecycle.substate}` : ""}`,
-        ...taskDetailLines(result.lifecycle, result.nextAction, result.workOrder.terms),
+        ...poolDeadlineLines(terms?.claimsCloseAt, deadlineAt),
+        ...taskDetailLines(result.lifecycle, result.nextAction, terms),
         ...receipts.map((receipt) => `Receipt (from escrow): ${receipt.receiptUrl}`),
       ]);
     } else {
@@ -1260,6 +1308,7 @@ async function taskCommandInner(
         },
         [
           `${task.title} · ${result.lifecycle?.state ?? task.state}`,
+          ...poolDeadlineLines(task.claimsCloseAt ?? task.terms?.claimsCloseAt, task.deadlineAt),
           ...taskDetailLines(result.lifecycle, result.nextAction, task.terms),
           ...(task.receiptUrl ? [`Receipt (from server): ${task.receiptUrl}`] : []),
         ],
@@ -1929,6 +1978,15 @@ function enumOption<const T extends string>(
   if (!options.includes(value as T)) throw new UsageError(`${flag} must be ${options.join("|")}.`);
   return value as T;
 }
+function poolDeadlineLines(claimsCloseAt: string | undefined, deadlineAt: unknown): string[] {
+  if (!claimsCloseAt) return [];
+  const payout = typeof deadlineAt === "string" ? Date.parse(deadlineAt) : NaN;
+  return [
+    `Claims close ${new Date(claimsCloseAt).toISOString()}`,
+    ...(Number.isFinite(payout) ? [`Payout deadline ${new Date(payout).toISOString()}`] : []),
+  ];
+}
+
 function taskDetailLines(
   lifecycle: import("@vapi-network/core/tasks").TaskLifecycle | null | undefined,
   nextAction: import("@vapi-network/core/tasks").TaskNextAction | undefined,
@@ -2005,7 +2063,8 @@ function poolClaimLines(result: PoolClaimsResponse): string[] {
       const payout = claim.confirmedPayout
         ? `paid $${formatBaseUnitsUsd(claim.confirmedPayout.net)} USDC (${terminalText(claim.confirmedPayout.txHash, "label")})`
         : "unpaid";
-      return `${claim.claimId} · ${claim.claimant} · ${proof} · ${checker} · ${payout}`;
+      const claimed = claim.claimedAt ? new Date(claim.claimedAt).toISOString() : "unknown";
+      return `${claim.claimId} · ${claim.claimant} · ${proof} · claimed: ${claimed} · ${checker} · ${payout}`;
     }),
   ];
 }

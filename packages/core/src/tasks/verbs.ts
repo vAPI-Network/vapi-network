@@ -13,6 +13,7 @@ export const TASKS_CLIENT_VERBS = [
   "cancel",
   "claim",
   "pool-claims",
+  "pool-claim-file",
   "award",
   "sign",
   "fund",

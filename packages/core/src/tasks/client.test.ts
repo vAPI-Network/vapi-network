@@ -856,6 +856,7 @@ describe("tasks client recorded HTTP contract", () => {
       "getScopes",
       "listMessages",
       "listOrders",
+      "poolClaimMedia",
       "poolClaims",
       "propose",
       "proposeScope",

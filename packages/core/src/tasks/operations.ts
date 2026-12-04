@@ -279,7 +279,7 @@ export async function proposeTask(
         { signedPayload: payload, signature },
         { idempotencyKey: context.randomUUID() },
       ),
-    context,
+    { ...context, claimsCloseAt: workOrder.terms?.claimsCloseAt },
   );
 }
 export async function submitTask(
@@ -415,6 +415,23 @@ export async function submitTask(
         input.id,
         { signedPayload: payload, signature },
         { idempotencyKey: context.randomUUID() },
+      ),
+    { ...context, claimsCloseAt: task.claimsCloseAt ?? task.terms?.claimsCloseAt },
+  );
+}
+
+export async function poolClaimMediaTask(
+  context: Pick<TaskOperationContext, "client" | "signInHint">,
+  input: { workOrderId: string; claimId: string; fileId: string },
+) {
+  return taskRequest(
+    "pool-claim-media",
+    "poolClaimMedia",
+    () =>
+      requireTaskMethod(context.client, "poolClaimMedia")(
+        input.workOrderId,
+        input.claimId,
+        input.fileId,
       ),
     context,
   );

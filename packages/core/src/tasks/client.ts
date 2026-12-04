@@ -702,6 +702,20 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
         throw new TasksClientError("invalid_response", "Pool claims are for another work order.");
       return result;
     },
+    async poolClaimMedia(id: string, claimId: string, fileId: string) {
+      const result = await request(
+        `/v1/work-orders/${segment(id)}/pool/claims/${segment(claimId)}/media/${segment(fileId)}`,
+        "GET",
+        tasksResponseSchemas.poolClaimMedia,
+      );
+      if (
+        result.workOrderId.toLowerCase() !== id.toLowerCase() ||
+        result.claimId.toLowerCase() !== claimId.toLowerCase() ||
+        result.fileId.toLowerCase() !== fileId.toLowerCase()
+      )
+        throw new TasksClientError("invalid_response", "The media link is for a different file.");
+      return result;
+    },
     chainState(id: string, call: TasksRequestOptions = {}) {
       return request(
         `/v1/work-orders/${segment(id)}/chain-state`,
@@ -1047,6 +1061,11 @@ export type TasksClient = {
   ): Promise<TaskResponse<"resolveUnmatchedEscrow">>;
   /** Claims on a pool, for its poster or verifier: proof, checker status and confirmed payout. */
   poolClaims?(id: string, call?: TasksRequestOptions): Promise<TaskResponse<"poolClaims">>;
+  poolClaimMedia?(
+    id: string,
+    claimId: string,
+    fileId: string,
+  ): Promise<TaskResponse<"poolClaimMedia">>;
   chainState(id: string, call?: TasksRequestOptions): Promise<TaskResponse<"chainState">>;
   createUpload(
     input: CreateUploadInput,
@@ -1111,6 +1130,7 @@ export type TasksClientV2 = TasksClient &
       | "pending"
       | "questions"
       | "poolClaims"
+      | "poolClaimMedia"
       | "ask"
       | "answer"
       | "reply"

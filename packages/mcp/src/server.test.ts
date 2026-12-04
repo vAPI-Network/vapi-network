@@ -274,6 +274,7 @@ describe("Agent Cash MCP marketplace tools", () => {
       "tasks.cancel",
       "tasks.claim",
       "tasks.pool-claims",
+      "tasks.pool-claim-media",
       "tasks.award",
       "tasks.sign",
       "tasks.fund",
