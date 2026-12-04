@@ -37,19 +37,26 @@ function fileExists() {
 
 async function verifyExistingFile(path: string, bytes: number, expectedDigest?: string) {
   try {
-    if (!expectedDigest || !constants.O_NOFOLLOW) {
+    if (!expectedDigest) {
       await lstat(path);
       throw fileExists();
     }
+    const noFollow = constants.O_NOFOLLOW ?? 0;
+    // Without O_NOFOLLOW (Windows), the name must be a regular file before opening, and the
+    // opened handle must be that same file.
+    const before = noFollow ? undefined : await lstat(path);
+    if (before && !before.isFile()) throw fileExists();
 
     // Nonblocking open also lets fstat reject a FIFO without waiting for a writer.
-    const handle = await open(
-      path,
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
+    const handle = await open(path, constants.O_RDONLY | noFollow | (constants.O_NONBLOCK ?? 0));
     try {
       const file = await handle.stat();
-      if (!file.isFile() || file.size !== bytes) throw fileExists();
+      if (
+        !file.isFile() ||
+        file.size !== bytes ||
+        (before && (before.dev !== file.dev || before.ino !== file.ino))
+      )
+        throw fileExists();
       const hash = createHash("sha256");
       for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk);
       if (hash.digest("hex") !== expectedDigest) throw fileExists();

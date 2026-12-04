@@ -6090,7 +6090,12 @@ describe("pool result contract", () => {
         expect(funding.send).toHaveBeenCalledOnce();
       } else {
         expect(result.code, JSON.stringify(result.value)).toBe(1);
-        expect(result.value).toMatchObject({ ok: false, error: { code: "v2_plan_mismatch" } });
+        expect(result.value).toMatchObject({
+          ok: false,
+          error: { code: "v2_plan_mismatch" },
+          funding: { state: "refused" },
+          next: { command: `vapi task show ${ID}` },
+        });
         expect(funding.sign).not.toHaveBeenCalled();
         expect(funding.send).not.toHaveBeenCalled();
       }

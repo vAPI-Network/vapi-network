@@ -562,6 +562,13 @@ function postFundingFailureLines(
   const posted = `Posted task ${id}.`;
   const existing = "The task exists; do not post it again.";
   const { command } = recovery.next;
+  if (recovery.funding.state === "refused") {
+    return [
+      posted,
+      `Funding was refused before anything was signed: ${message}`,
+      "vAPI returned terms that differ from what you posted. Do not fund this task; post it again or contact vAPI support.",
+    ];
+  }
   if (recovery.funding.state === "not_started") {
     return [
       posted,

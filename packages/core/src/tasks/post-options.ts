@@ -236,6 +236,13 @@ export function prepareTaskPost(input: TaskPostOptions, now: Date) {
 
 /** A failed funding attempt leaves the posted task available for recovery. */
 export function taskPostFundingRecovery(error: unknown, orderId: string) {
+  // A plan mismatch means vAPI returned terms other than the posted ones. Funding the same
+  // task again would fund those terms, so the only safe next step is to read it.
+  if (error instanceof TaskOperationError && error.code === "v2_plan_mismatch")
+    return {
+      funding: { state: "refused" },
+      next: { command: `vapi task show ${orderId}` },
+    } as const;
   const nothingSigned =
     error instanceof TaskOperationError && error.details?.nothingSigned === true;
   return {
