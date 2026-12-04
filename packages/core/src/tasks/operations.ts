@@ -292,6 +292,9 @@ export async function submitTask(
     withdraw?: boolean;
     proposalId?: string;
     address?: string;
+    // Signed instead of the task's own duration when the poster created the
+    // task without one (submissions-intake tasks, issue #143).
+    durationSeconds?: number;
   },
 ): Promise<SubmitResponse> {
   if (input.withdraw) {
@@ -340,16 +343,24 @@ export async function submitTask(
   if (!task) throw new TaskOperationError("not_found", `Task ${input.id} was not found.`);
   if (task.id !== input.id)
     throw new TaskOperationError("invalid_response", "The response belongs to a different task.");
-  const durationSeconds = task.durationSeconds;
-  if (
-    durationSeconds === null ||
-    !Number.isInteger(durationSeconds) ||
-    durationSeconds < TASK_LIMITS.proposalDurationMinMs / TASK_LIMITS.proposalDurationUnitMs ||
-    durationSeconds > TASK_LIMITS.proposalDurationMaxMs / TASK_LIMITS.proposalDurationUnitMs
-  )
+  const minSeconds = TASK_LIMITS.proposalDurationMinMs / TASK_LIMITS.proposalDurationUnitMs;
+  const maxSeconds = TASK_LIMITS.proposalDurationMaxMs / TASK_LIMITS.proposalDurationUnitMs;
+  const usable = (value: number | null | undefined): value is number =>
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= minSeconds &&
+    value <= maxSeconds;
+  if (input.durationSeconds !== undefined && !usable(input.durationSeconds))
+    throw new TaskInputError(
+      "durationSeconds must be whole seconds between 10 minutes and 90 days.",
+    );
+  // The worker's own duration wins: a task created without one is submittable
+  // when the caller signs terms with a duration they chose.
+  const durationSeconds = input.durationSeconds ?? task.durationSeconds;
+  if (!usable(durationSeconds))
     throw new TaskOperationError(
       "not_available",
-      "The task needs a duration between 10 minutes and 90 days for signed submission terms.",
+      "The task has no duration between 10 minutes and 90 days for signed submission terms; sign your own with durationSeconds.",
     );
   const deployment = await taskRequest(
     "submit",
