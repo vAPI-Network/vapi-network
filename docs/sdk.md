@@ -93,6 +93,7 @@ const paths = getVapiPaths();
 const config = await loadConfig(paths.config);
 const [listing] = await vapiRegistrySource(config.marketplaceDiscoveryUrl, {
   discoveryUrl: config.discoveryUrl,
+  allowPrivateNetwork: config.allowPrivateNetwork ?? false,
 }).search("weather");
 
 const store = await WalletStore.open(paths.directory);
