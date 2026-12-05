@@ -119,14 +119,19 @@ weather API":
 vapi mcp install <claude-code|claude-desktop|cursor|codex>
 ```
 
-Call the same client from TypeScript:
+Call the same client from TypeScript (needs a local wallet first — run
+`vapi setup`, or `vapi init` for a non-interactive setup; with no
+`account`, the client uses your default account):
 
 ```ts
 import { createVapiClient } from "vapi-network";
 
-const vapi = await createVapiClient({ account: "researcher" });
-const listings = await vapi.call.search("Base DEX volume");
-const result = await vapi.call.pay({ id: "base-dex-volume", maxPriceUsd: 0.05 });
+const vapi = await createVapiClient();
+const [listing] = (await vapi.call.search("Base DEX volume")) as Array<{
+  ref: string;
+}>;
+await vapi.call.inspect(listing.ref);
+const result = await vapi.call.pay({ id: listing.ref, maxPriceUsd: 0.05 });
 console.log(result.body);
 ```
 

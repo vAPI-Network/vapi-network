@@ -39,7 +39,7 @@ export type ResolvePassphraseOptions = {
 
 /** The two ways out of a run that cannot prompt, named for the wallet at hand. */
 export function noPassphraseHint(walletName: string): string {
-  return `Set ${PASSPHRASE_ENVIRONMENT_VARIABLE}, or store this wallet's passphrase once with vapi unlock --wallet ${walletName}.`;
+  return `Set ${PASSPHRASE_ENVIRONMENT_VARIABLE}, or store this wallet's passphrase once with vapi unlock --account ${walletName}.`;
 }
 
 /**
@@ -49,7 +49,7 @@ export function noPassphraseHint(walletName: string): string {
 export function staleStoredPassphraseMessage(walletName: string, store: SecretStore): string {
   return [
     `The passphrase stored in ${store.description} no longer opens wallet ${walletName}.`,
-    `Store the current one with vapi unlock --wallet ${walletName}, or remove it with vapi lock --wallet ${walletName}.`,
+    `Store the current one with vapi unlock --account ${walletName}, or remove it with vapi lock --account ${walletName}.`,
   ].join(" ");
 }
 

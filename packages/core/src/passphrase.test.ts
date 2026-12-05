@@ -68,7 +68,7 @@ describe("resolvePassphrase", () => {
     expect(resolved).toEqual({ passphrase: "typed-passphrase", source: "prompt" });
     expect(prompt).toHaveBeenCalledWith(
       "Passphrase for main: ",
-      expect.stringContaining("vapi unlock --wallet main"),
+      expect.stringContaining("vapi unlock --account main"),
     );
   });
 
@@ -119,7 +119,7 @@ describe("resolvePassphrase", () => {
     await expect(
       resolvePassphrase("agent-claude", { env: {}, store, prompt, interactive: false }),
     ).rejects.toThrow(
-      "No interactive terminal is available for the keystore prompt. Set VAPI_KEYSTORE_PASSWORD, or store this wallet's passphrase once with vapi unlock --wallet agent-claude.",
+      "No interactive terminal is available for the keystore prompt. Set VAPI_KEYSTORE_PASSWORD, or store this wallet's passphrase once with vapi unlock --account agent-claude.",
     );
     expect(prompt).not.toHaveBeenCalled();
   });

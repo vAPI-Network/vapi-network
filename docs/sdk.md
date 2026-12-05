@@ -13,21 +13,32 @@ local agents behind one API:
 npm i vapi-network
 ```
 
+The wallet-backed methods below need a local wallet: run `vapi setup`
+first (or `vapi init` for a non-interactive setup). With no `account`,
+the client uses your default account; pass `{ account: "researcher" }`
+only for an agent account you created, as in the
+[agents guide](./agents.md). The `docs` namespace further down needs
+no wallet.
+
 ```ts
 import { createVapiClient } from "vapi-network";
 
-const vapi = await createVapiClient({ account: "researcher" });
+const vapi = await createVapiClient();
 const reply = await vapi.router.chat({
   model: "venice/claude-sonnet-5",
   messages: [{ role: "user", content: "Summarise Base DEX activity." }],
 });
 console.log(reply.content);
 
-const listings = await vapi.call.search("Base DEX volume");
-console.log(listings);
-const result = await vapi.call.pay({ id: "base-dex-volume", maxPriceUsd: 0.05 });
+const [listing] = (await vapi.call.search("Base DEX volume")) as Array<{
+  ref: string;
+}>;
+console.log(listing);
+await vapi.call.inspect(listing.ref);
+const result = await vapi.call.pay({ id: listing.ref, maxPriceUsd: 0.05 });
 console.log(result.body);
 
+// This buys $5 of Router balance; skip it until you mean to spend.
 const purchase = await vapi.router.buy(5);
 const receipt = purchase.receipt; // Keep the proof of payment.
 console.log(receipt, purchase.balance);
@@ -129,7 +140,10 @@ payments use the class imported directly from `@vapi-network/core`.
 import { core } from "vapi-network";
 
 try {
-  await vapi.call.pay({ id: "weather", maxPriceUsd: 0.05 });
+  const [listing] = (await vapi.call.search("weather")) as Array<{
+    ref: string;
+  }>;
+  await vapi.call.pay({ id: listing.ref, maxPriceUsd: 0.05 });
 } catch (error) {
   if (!(error instanceof core.SpendCapExceededError)) throw error;
   console.error(error.cap, error.amountUsd, error.limitUsd, error.command);

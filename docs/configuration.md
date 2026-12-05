@@ -57,6 +57,12 @@ The `device` field in `config.json` names the device sent with link requests, us
 
 `allowPrivateNetwork` applies to every request the CLI makes to vAPI, including sign-in, Router, Tasks and cloud backup, as well as to discovery. A machine whose DNS answers with proxy addresses such as `198.18.0.0/15`, as behind a local proxy or a container egress gateway, needs it too; it turns the address check off for every destination, so only set it on a machine you trust.
 
+Edit the `config.json` the client generated — it already contains
+every field above, including `"allowPrivateNetwork": false`. A new
+file containing only some fields fails validation: `discoveryUrl`,
+`networks` and `spendCaps` are required in the file, even though the
+defaults in the table apply when no file exists.
+
 `BASE_RPC_URL` overrides the Base RPC. `ARC_RPC_URL` overrides the Arc mainnet RPC. `ARC_TESTNET_RPC_URL` and
 `SOLANA_RPC_URL` point those two networks at an endpoint you trust. On first
 use of the default home, the client copies an existing `~/.vapi/agent-cash/`

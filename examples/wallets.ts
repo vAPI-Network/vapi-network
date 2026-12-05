@@ -47,7 +47,7 @@ if (store.has(name)) {
     spendCaps: { perCallAtomic: String(usdToAtomic(0.05)), perDayAtomic: String(usdToAtomic(1)) },
   });
   console.log(`Created ${created.name} at ${created.account.address}.`);
-  console.log(`Write its recovery phrase down with: vapi backup --wallet ${created.name}`);
+  console.log(`Write its recovery phrase down with: vapi backup --account ${created.name}`);
 }
 
 // Caps belong to the wallet, so an agent's allowance is independent of yours.
@@ -60,4 +60,4 @@ console.log(
     BigInt(capped.spendCaps.perDayAtomic),
   )} per day.`,
 );
-console.log(`Unlock it for an agent with: vapi unlock --wallet ${name}`);
+console.log(`Unlock the vault for an agent with: vapi vault unlock`);

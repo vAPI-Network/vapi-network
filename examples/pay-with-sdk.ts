@@ -4,8 +4,9 @@
  *
  * Run it with `pnpm example:pay -- weather`. It uses the wallet `vapi init`
  * created: `VAPI_WALLET` or the machine default, unless you pass a name as the
- * second argument. The passphrase comes from `VAPI_KEYSTORE_PASSWORD`, then
- * from the OS secret store `vapi unlock` writes to, then from a prompt.
+ * second argument. Vault accounts need no passphrase; for a legacy keystore
+ * account the passphrase comes from `VAPI_KEYSTORE_PASSWORD`, then from the
+ * OS secret store, then from a prompt.
  */
 import { randomUUID } from "node:crypto";
 
@@ -41,7 +42,11 @@ if (!listing) throw new Error(`No payable listing found for ${JSON.stringify(que
 // caps that belong to that wallet rather than to the machine.
 const store = await WalletStore.open(paths.directory);
 const selected = store.resolve(requestedWallet === undefined ? {} : { name: requestedWallet });
-const { passphrase } = await resolvePassphrase(selected.name);
+// Vault accounts unlock with the device key; only legacy keystores
+// need a passphrase (same pattern as docs/sdk.md and the SDK client).
+const passphrase = (await store.hasVaultAccount(selected.name))
+  ? ""
+  : (await resolvePassphrase(selected.name)).passphrase;
 const account = await store.unlock(selected.name, passphrase);
 console.error(`Wallet: ${selected.name} (${account.address})`);
 
