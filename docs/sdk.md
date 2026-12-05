@@ -48,6 +48,12 @@ const page = await vapi.docs.read("/agents/quickstart");
 const answer = await vapi.docs.ask("How do agent spend caps work?");
 ```
 
+The docs namespace returns plain objects: `docs.search` returns
+`{ results: [{ title, url, excerpt }] }`, `docs.read` returns
+`{ url, markdown }` with the page's Markdown, and `docs.ask` returns
+`{ answer, sources }`. The examples above assign them without reading
+fields, which is easy to misread as an empty result.
+
 Lower-level code can import `searchDocs`, `readDocs` and `askDocs` directly
 from `@vapi-network/core`. Documentation reads are restricted to the configured
 docs origin, which defaults to `https://docs.vapinetwork.ai` and can be changed
