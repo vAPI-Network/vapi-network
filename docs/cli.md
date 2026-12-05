@@ -9,7 +9,9 @@ The Claude Code and Codex launchers are interactive and reject that flag.
 Task watch and a partially completed scope-signing flow can emit newline-delimited
 JSON; delivery emits one result after chain success. See [Task commands](./tasks.md#cli). Exit codes are
 `0` for success, `1` for an operational failure, and `2` for invalid usage or
-an announced preview-only command.
+an announced preview-only command. Task commands use their own codes: `1` for
+invalid usage, `2` for a policy refusal and `3` when approval is needed; the
+[Task results and waits](#task-results-and-waits) section lists them.
 Solana listings remain searchable. Inspecting or paying one returns
 `unsupported_network` (CLI exit `1`); vault payments on Solana arrive in a later release.
 Inspect shows the registry’s last observed quote; pay fetches a fresh quote before signing.

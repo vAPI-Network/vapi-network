@@ -134,6 +134,8 @@ vapi accounts caps <account> --per-call 0.50 --per-day 5
 | Insufficient USDC                                                             | Run `vapi fund` and tell the user the address and amount.                                                                                                                        |
 
 Exit codes are `0` for success, `1` for an operational failure and `2` for invalid usage.
+Task commands use `1` for invalid usage, `2` for a policy refusal and `3` when approval
+is needed, so read the code before retrying a failed task command.
 
 ## Slow providers
 
