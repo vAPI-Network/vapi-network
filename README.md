@@ -124,9 +124,10 @@ Call the same client from TypeScript:
 ```ts
 import { createVapiClient } from "vapi-network";
 
-const vapi = await createVapiClient({ account: "researcher" });
+const vapi = await createVapiClient({ account: "main" });
 const listings = await vapi.call.search("Base DEX volume");
-const result = await vapi.call.pay({ id: "base-dex-volume", maxPriceUsd: 0.05 });
+const [listing] = listings as Array<{ ref: string }>;
+const result = await vapi.call.pay({ id: listing.ref, maxPriceUsd: 0.05 });
 console.log(result.body);
 ```
 

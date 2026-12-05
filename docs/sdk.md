@@ -16,7 +16,7 @@ npm i vapi-network
 ```ts
 import { createVapiClient } from "vapi-network";
 
-const vapi = await createVapiClient({ account: "researcher" });
+const vapi = await createVapiClient({ account: "main" });
 const reply = await vapi.router.chat({
   model: "venice/claude-sonnet-5",
   messages: [{ role: "user", content: "Summarise Base DEX activity." }],
@@ -25,7 +25,8 @@ console.log(reply.content);
 
 const listings = await vapi.call.search("Base DEX volume");
 console.log(listings);
-const result = await vapi.call.pay({ id: "base-dex-volume", maxPriceUsd: 0.05 });
+const [listing] = listings as Array<{ ref: string }>;
+const result = await vapi.call.pay({ id: listing.ref, maxPriceUsd: 0.05 });
 console.log(result.body);
 
 const purchase = await vapi.router.buy(5);
