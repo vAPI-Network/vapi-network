@@ -14,7 +14,7 @@ The task SDK in `@vapi-network/core/tasks` talks to the vAPI task API and builds
 | `profile`            | Shows, creates or updates your provider profile and its verification.        | No                     |
 | `offer`              | Lists, publishes, changes or pauses your services.                           | No                     |
 | `propose`            | Proposes terms for a task.                                                   | No                     |
-| `submit`             | Submits proof for an open bounty.                                            | No                     |
+| `submit`             | Stores a bounty entry only; cannot enter bounties that need signed terms.    | No                     |
 | `milestone`          | Submit, approve, reject, finalize or close a rejected V2 milestone           | On approve/finalize    |
 | `cancel`             | Cancel a V2 offer or unpaid remainder, expire a bounty or close a pool       | Refunds only           |
 | `claim`              | Pay a stored pool claim as its verifier                                      | Yes                    |
