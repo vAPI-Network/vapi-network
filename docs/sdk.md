@@ -13,6 +13,11 @@ local agents behind one API:
 npm i vapi-network
 ```
 
+The client needs a wallet on this machine first: run `vapi init` (or
+`vapi setup`) once, and pass the name of an account that exists. On a fresh
+machine the example below throws `KeystoreError: No wallet yet. Run vapi init.`
+Only the `docs` namespace further down works without a wallet.
+
 ```ts
 import { createVapiClient } from "vapi-network";
 
