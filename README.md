@@ -124,11 +124,15 @@ Call the same client from TypeScript:
 ```ts
 import { createVapiClient } from "vapi-network";
 
-const vapi = await createVapiClient({ account: "researcher" });
+const vapi = await createVapiClient({ account: "main" });
 const listings = await vapi.call.search("Base DEX volume");
 const result = await vapi.call.pay({ id: "base-dex-volume", maxPriceUsd: 0.05 });
 console.log(result.body);
 ```
+
+The `account` name must already exist in your vault: `vapi setup` creates
+`main`, and `vapi accounts add <name>` creates more. Passing a name that does
+not exist throws `KeystoreError: No wallet named …`.
 
 The MCP server has no tool that reveals a recovery phrase or a private key, and no
 tool that creates or retires a Call registry listing. The tool list is in [docs/mcp.md](./docs/mcp.md#tools).
