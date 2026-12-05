@@ -133,7 +133,7 @@ vapi accounts caps <account> --per-call 0.50 --per-day 5
 | `unsupported_network`                                                         | The listing settles on Solana, which the vault does not pay yet. Pick a Base or Arc listing.                                                                                     |
 | Insufficient USDC                                                             | Run `vapi fund` and tell the user the address and amount.                                                                                                                        |
 
-Exit codes are `0` for success, `1` for an operational failure and `2` for invalid usage.
+Exit codes are `0` for success, `1` for an error (including invalid usage), `2` for a policy refusal, and `3` when approval is needed in non-interactive mode.
 
 ## Slow providers
 

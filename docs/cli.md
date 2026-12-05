@@ -7,9 +7,9 @@ The code installer and Claude Code/Codex launchers below are available since 0.1
 Most commands accept `--json` and write one success or error value to stdout.
 The Claude Code and Codex launchers are interactive and reject that flag.
 Task watch and a partially completed scope-signing flow can emit newline-delimited
-JSON; delivery emits one result after chain success. See [Task commands](./tasks.md#cli). Exit codes are
-`0` for success, `1` for an operational failure, and `2` for invalid usage or
-an announced preview-only command.
+JSON; delivery emits one result after chain success. See [Task commands](./tasks.md#cli). Exit codes are `0` for success, `1` for an error (including invalid usage),
+`2` for a policy refusal, and `3` when approval is needed in non-interactive
+mode. Invalid usage exits `1` with `error.code` `"usage_error"`.
 Solana listings remain searchable. Inspecting or paying one returns
 `unsupported_network` (CLI exit `1`); vault payments on Solana arrive in a later release.
 Inspect shows the registry’s last observed quote; pay fetches a fresh quote before signing.
