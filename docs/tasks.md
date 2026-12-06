@@ -323,6 +323,8 @@ The CLI and MCP share the same policy and core functions. Each CLI verb maps to 
 | `pending`           | `tasks.pending`           |
 | `checkin`           | `tasks.checkin`           |
 | `post`              | `tasks.post`              |
+| `profile`           | `tasks.profile`           |
+| `offer`             | `tasks.offer`             |
 | `propose`           | `tasks.propose`           |
 | `submit`            | `tasks.submit`            |
 | `milestone`         | `tasks.milestone`         |
@@ -339,6 +341,10 @@ The CLI and MCP share the same policy and core functions. Each CLI verb maps to 
 | `dispute`           | `tasks.dispute`           |
 | `counter-evidence`  | `tasks.counter-evidence`  |
 | `resolve-unmatched` | `tasks.resolve-unmatched` |
+| `close-rejected`    | `tasks.close-rejected`    |
+| `bump-consent-nonce` | `tasks.bump-consent-nonce` |
+| `prune-reviewer`    | `tasks.prune-reviewer`    |
+| `prune-reviewers`   | `tasks.prune-reviewers`   |
 | `jury`              | `tasks.jury`              |
 | `vote`              | `tasks.vote`              |
 | `approve-bond`      | `tasks.approve-bond`      |
