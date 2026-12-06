@@ -42,7 +42,7 @@ vapi setup --no-cloud-backup
 
 Non-interactive setup skips the offer. No envelope is uploaded before the owner consents.
 
-Enrollment prints a relay code and opens the console's `/agents` page when the environment permits browser access. Enter the code there and approve the device. The CLI opens the sealed response, stores the key, uploads the first envelope, and reports its time and size.
+Enrollment prints a relay code and opens the console's `/agents` page when the environment permits browser access. On that page, open **Device recovery → Restore to a new device**; the dialog shows the pending device and its purpose, and that is where you enter the code and approve the device. The CLI opens the sealed response, stores the key, uploads the first envelope, and reports its time and size.
 
 Backups use the device name as their server key. Enrollment warns when another device linked to the owner uses the same name because a later upload would replace that copy. Set `VAPI_DEVICE` for one run:
 
