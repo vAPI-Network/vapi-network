@@ -1,7 +1,17 @@
 import type { z } from "zod";
-import { TaskInputError, parseTaskDuration, TASK_LIMITS } from "./operation-support.js";
+import {
+  TaskInputError,
+  TaskOperationError,
+  parseTaskDuration,
+  TASK_LIMITS,
+} from "./operation-support.js";
 import { formatBaseUnitsUsd, parseUsdToBaseUnits } from "./money.js";
-import { taskTermsSchema, type ProofRequirement, type TaskTerms } from "./v2.js";
+import {
+  claimsCloseAtSchema,
+  taskTermsSchema,
+  type ProofRequirement,
+  type TaskTerms,
+} from "./v2.js";
 
 /** Open-gate checks an agent can choose. vapi-id admits any wallet holding a live vAPI ID. */
 export const POOL_OPEN_CHECKS = ["allowlist", "invite", "vapi-id"] as const;
@@ -11,6 +21,7 @@ export type TaskPostOptions = {
   shape?: TaskTerms["shape"];
   amountUsd?: string;
   deadline: string;
+  claimsCloseAt?: string;
   bounty?: TaskTerms["bounty"];
   pool?: TaskTerms["pool"];
   milestones?: TaskTerms["milestones"];
@@ -48,6 +59,31 @@ function positive(text: string | undefined, name: string): bigint {
   } catch {
     throw new TaskInputError(`${name} must be a positive USDC amount with at most six decimals.`);
   }
+}
+
+function prepareClaimCutoff(value: string, shape: TaskTerms["shape"], now: Date, deadline: Date) {
+  const invalid = () =>
+    new TaskOperationError(
+      "claims_close_invalid",
+      "The claim cutoff must be a future UTC timestamp or duration before the pool payout deadline.",
+    );
+  if (shape !== "pool") throw invalid();
+  let cutoff: number;
+  if (claimsCloseAtSchema.safeParse(value).success) {
+    cutoff = Date.parse(value);
+  } else if (/^\d+[smhd]$/u.test(value)) {
+    try {
+      cutoff = now.getTime() + parseTaskDuration(value, now);
+    } catch (error) {
+      if (error instanceof TaskInputError) throw invalid();
+      throw error;
+    }
+  } else {
+    throw invalid();
+  }
+  const payoutDeadline = Math.floor(deadline.getTime() / 1000) * 1000;
+  if (!(now.getTime() < cutoff && cutoff < payoutDeadline)) throw invalid();
+  return new Date(cutoff).toISOString();
 }
 
 /** Normalize UI amounts once. Bounty market budgets are per winner; escrow budgets are total. */
@@ -108,8 +144,13 @@ export function prepareTaskPost(input: TaskPostOptions, now: Date) {
   const duration = parseTaskDuration(input.deadline, now);
   if (duration < TASK_LIMITS.postDeadlineMinMs)
     throw new TaskInputError("--deadline must be at least 10 minutes from now.");
-  const deadlineAt = new Date(now.getTime() + duration).toISOString();
+  const deadline = new Date(now.getTime() + duration);
   const shape = input.shape ?? "task";
+  const claimsCloseAt =
+    input.claimsCloseAt === undefined
+      ? undefined
+      : prepareClaimCutoff(input.claimsCloseAt, shape, now, deadline);
+  const deadlineAt = deadline.toISOString();
   if (shape !== "task" && input.milestones !== undefined)
     throw new TaskInputError("Milestones require shape task.");
   if (
@@ -127,6 +168,7 @@ export function prepareTaskPost(input: TaskPostOptions, now: Date) {
   let amount: bigint;
   const terms: Record<string, unknown> = {
     shape,
+    ...(claimsCloseAt === undefined ? {} : { claimsCloseAt }),
     ...(input.milestones === undefined ? {} : { milestones: input.milestones }),
     ...(input.proofSpec === undefined ? {} : { proofSpec: input.proofSpec }),
     ...(input.checkin === undefined ? {} : { checkin: input.checkin }),
@@ -190,6 +232,23 @@ export function prepareTaskPost(input: TaskPostOptions, now: Date) {
   const escrowAmount = amount * BigInt(shape === "bounty" ? (input.winners ?? 1) : 1);
   if (escrowAmount >= 1n << 256n) throw new TaskInputError("Total escrow amount exceeds uint256.");
   return { terms: parsed.data, amount, escrowAmount, deadlineAt };
+}
+
+/** A failed funding attempt leaves the posted task available for recovery. */
+export function taskPostFundingRecovery(error: unknown, orderId: string) {
+  // A plan mismatch means vAPI returned terms other than the posted ones. Funding the same
+  // task again would fund those terms, so the only safe next step is to read it.
+  if (error instanceof TaskOperationError && error.code === "v2_plan_mismatch")
+    return {
+      funding: { state: "refused" },
+      next: { command: `vapi task show ${orderId}` },
+    } as const;
+  const nothingSigned =
+    error instanceof TaskOperationError && error.details?.nothingSigned === true;
+  return {
+    funding: { state: nothingSigned ? "not_started" : "unknown" },
+    next: { command: `vapi task ${nothingSigned ? "fund" : "show"} ${orderId}` },
+  } as const;
 }
 
 export function parseTaskMilestone(text: string, index: number, now: Date) {

@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { taskTermsFields, taskViewFields } from "./v2.js";
+import {
+  checkClaimCutoffShape,
+  claimsCloseAtSchema,
+  taskTermsFields,
+  taskViewFields,
+} from "./v2.js";
 import { taskV2ProofSchema } from "./v2-write.js";
 
 import {
@@ -138,7 +143,8 @@ export const createOrderInputSchema = z
       .strict()
       .optional(),
   })
-  .strict();
+  .strict()
+  .superRefine(checkClaimCutoffShape);
 
 export const proposeInputSchema = z.object({
   signedPayload: proposalSigningPayloadSchema,
@@ -924,6 +930,7 @@ export const publicTaskCardSchema = z.looseObject({
   shape: z.enum(["task", "open-bounty", "pool"]),
   amount: publicAmountSchema.nullable(),
   deadlineAt: z.string().nullable(),
+  claimsCloseAt: claimsCloseAtSchema.optional(),
   durationSeconds: z.number().nullable(),
   createdAt: z.string(),
   state: publicTaskStateSchema,
@@ -1151,6 +1158,7 @@ export const tasksResponseSchemas = {
       z.looseObject({
         claimId: uuidSchema,
         claimant: addressSchema,
+        claimedAt: isoDateTimeSchema.nullable().default(null),
         // The stored proof as the worker signed it (preset items, or a legacy url/file list).
         proof: z.array(z.looseObject({ value: z.string() })),
         checker: z.looseObject({ status: z.string(), reason: z.string().optional() }),
@@ -1169,12 +1177,41 @@ export const tasksResponseSchemas = {
             z.looseObject({
               fileId: z.string(),
               downloadUrl: z.string().nullable(),
-              expiresInSeconds: z.number(),
+              expiresInSeconds: z.number().optional(),
+              mimeType: z.string().optional(),
+              sizeBytes: z.number().int().nonnegative().optional(),
+              sha256: z
+                .string()
+                .regex(/^[a-f0-9]{64}$/iu)
+                .nullable()
+                .optional(),
             }),
           )
           .optional(),
       }),
     ),
+  }),
+  poolClaimMedia: z.object({
+    workOrderId: uuidSchema,
+    claimId: uuidSchema,
+    fileId: uuidSchema,
+    downloadUrl: z
+      .url()
+      .refine((value) => URL.parse(value)?.protocol === "https:", {
+        error: "Pool claim media links must use HTTPS.",
+        params: { code: "pool_claim_media_insecure" },
+      })
+      .refine((value) => {
+        const url = URL.parse(value);
+        return url !== null && !url.username && !url.password;
+      }),
+    expiresInSeconds: z.number().int().positive(),
+    mimeType: z.string().min(1),
+    sizeBytes: z.number().int().nonnegative(),
+    sha256: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/iu)
+      .nullable(),
   }),
   chainState: z.looseObject({
     workOrderId: uuidSchema,
@@ -1330,6 +1367,7 @@ export type ResolveUnmatchedEscrowResponse = z.infer<
 export type DisputeEscrowResponse = z.infer<typeof tasksResponseSchemas.disputeEscrow>;
 export type ChainStateResponse = z.infer<typeof tasksResponseSchemas.chainState>;
 export type PoolClaimsResponse = z.infer<typeof tasksResponseSchemas.poolClaims>;
+export type PoolClaimMediaResponse = z.infer<typeof tasksResponseSchemas.poolClaimMedia>;
 export type CreateUploadResponse = z.infer<typeof tasksResponseSchemas.createUpload>;
 export type FinalizeUploadResponse = z.infer<typeof tasksResponseSchemas.finalizeUpload>;
 export type DeploymentResponse = z.infer<typeof tasksResponseSchemas.deployment>;

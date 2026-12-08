@@ -39,6 +39,7 @@ import {
   postTask,
   POOL_OPEN_CHECKS,
   type PoolClaimsResponse,
+  poolClaimsTask,
   prepareTaskPost,
   parseTaskMilestone,
   parseTaskProof,
@@ -61,11 +62,13 @@ import {
   taskFeeReservationKey,
   taskMoneySnapshot,
   taskPolicyForWallet,
+  taskPostFundingRecovery,
   taskRequest as coreTaskRequest,
   taskStateMatches,
   taskStatus,
   threadTask,
   waitForMilestone,
+  waitForPoolClaims,
   TASK_LIMITS,
   TASK_WATCH_STATES,
   TASKS_CLIENT_VERBS,
@@ -106,6 +109,7 @@ import {
   type WalletTarget,
 } from "./cli.js";
 import { commandFetch } from "./cli-context.js";
+import { downloadPoolClaimFile, downloadPoolClaims } from "./task-claim-media.js";
 
 import { taskV2Command } from "./task-v2.js";
 import { TASK_JURY_VERBS, taskJuryCommand } from "./task-jury.js";
@@ -129,15 +133,16 @@ export const TASK_HELP = `Usage:
   vapi task show <id> [--account <name>] [--json]
   vapi task pending [--account <name>] [--json]
   vapi task checkin <id> --status on-track|blocked|need-input [--note <text>] [--link <url>] [--account <name>] [--json]
-  vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
+  vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--claims-close <duration|ISO>] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
   vapi task profile [--name <text> --bio <file|-> --skill <text>...] [--language <name>...] [--location <text>] [--photo <path>|--remove-photo] [--account <name>] [--json]
   vapi task offer [<offerId>] [--title <text>] [--description <file|->] [--package <tier>:<usd>:<time>:<summary>...] [--category general-digital|software-api|research-data|design-content] [--skill <tag>...] [--pause|--resume] [--account <name>] [--json]
   vapi task propose <id> --price <usd> --duration <duration> --note <text> [--account <name>] [--json]
   vapi task submit <id> [--proof <https-url>...] [--file <path>...] [--withdraw] [--proposal-id <id>] [--account <name>] [--json]
   vapi task milestone <id> --index N submit|approve|reject|finalize|close-rejected [--proof <https-url>...] [--file <path>...] [--proof-json <file>] [--note <text>] [--reason <text>] [--json]
   vapi task cancel <id> offer|remainder|expire|pool [--json]
-  vapi task claim <id> --claimant <addr> [--json]
-  vapi task pool-claims <id> [--account <name>] [--json]
+  vapi task claim <id> --claimant <addr> [--no-wait] [--timeout 120s] [--json]
+  vapi task pool-claims <id> [--wait [--timeout <duration>]] [--download <dir>] [--account <name>] [--json]
+  vapi task pool-claim-file <taskId> <claimId> <fileId> [--out <path>] [--force] [--account <name>] [--json]
   vapi task award <id> [<proposalId>|--worker <addr>|--winners a,b,c] [--account <name>] [--json]
   vapi task sign <id> [--action award-consent|split-consent|bump-consent-nonce --index N --to-worker <base-units> --new-nonce N] [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
   vapi task fund <id> [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
@@ -178,12 +183,14 @@ The thread cursor is the previous page's nextBeforeSeq; --after reads older mess
 Every command accepts --json. Watch and a partially completed sign may write more than one JSON value. Human diagnostics go to stderr.
 
 Exit codes:
-  0  ok
-  1  error, including invalid usage, unavailable routes and chain failures
+  0  the command completed its own effect
+  1  error (JSON ok:false with error.code), including invalid usage and unavailable routes
   2  policy refusal only (JSON ok:false with reason policy.perTask or policy.perDay)
   3  approval needed in non-interactive mode
 
-Fund, deliver, release, refund, dispute, counter-evidence, resolve-unmatched and watch auto-release sign with the local vault wallet. The CLI waits for two confirmations and records pending transactions for recovery. It never retries a chain mutation automatically. Sign, fund, deliver and release wait up to 120s for vAPI to index a confirmed transaction unless --no-wait is set; an indexing timeout keeps exit code 0.`;
+Fund, deliver, release, refund, dispute, counter-evidence, resolve-unmatched and watch auto-release sign with the local vault wallet. The CLI waits for two confirmations and records pending transactions for recovery. It never retries a chain mutation automatically. Sign, fund, deliver and release wait up to 120s for vAPI to index a confirmed transaction unless --no-wait is set. Claim waits for the payout to appear, and pool fund and post --fund wait for the pool to appear. Pool-claims waits only with --wait and reports an unindexed pool as retryable. Waits only read and report wait.reached when they return a wait result. A wait timeout after a confirmed payment keeps exit code 0.
+
+If post --fund creates a task and funding fails, follow next.command. For "not_started", use vapi task fund <id>. For "unknown", check vapi task show <id> first. Fund the existing task only if it is unfunded. Do not post again.`;
 
 const IMPLEMENTED_VERBS = TASKS_CLIENT_VERBS;
 const USAGE = `Usage: vapi task <${IMPLEMENTED_VERBS.join("|")}>. Run vapi task --help.`;
@@ -241,8 +248,47 @@ export function parseTaskDuration(text: string, now: Date): number {
   }
 }
 
+export function taskIndexTimeout(parsed: Parsed, now: Date) {
+  const timeoutLabel = parsed.one("--timeout") ?? "120s";
+  const timeoutMs = parseTaskDuration(timeoutLabel, now);
+  if (timeoutMs <= 0) throw new UsageError("--timeout must be positive.");
+  return { timeoutLabel, timeoutMs };
+}
+
+export async function waitAfterPoolAction(
+  context: TaskContext,
+  io: CliIo,
+  dependencies: CliDependencies,
+  input: ReturnType<typeof taskIndexTimeout> & {
+    orderId: string;
+    payout?: { claimant: string; transactionHash: string | null };
+  },
+) {
+  const target = input.payout ? "payout-indexed" : "pool-indexed";
+  const { wait } = await waitForPoolClaims(context, {
+    ...input,
+    ...(dependencies.now ? { now: dependencies.now } : {}),
+    sleep: context.sleep,
+  });
+  if (!wait.reached) {
+    const check = `Check later with vapi task pool-claims ${input.orderId} --wait.`;
+    const reason = wait.error
+      ? `vAPI could not be read (${terminalText(wait.error.code)})`
+      : input.payout
+        ? `vAPI has not listed it under pool-claims yet after ${input.timeoutLabel}`
+        : `vAPI has not indexed the pool yet after ${input.timeoutLabel}`;
+    io.stderr(
+      input.payout
+        ? `The payout is confirmed (${input.payout.transactionHash ?? "transaction hash unavailable"}). ${reason}; do not pay this wallet again. ${check}`
+        : `Funding is confirmed. ${reason}; do not fund or post again. ${check}`,
+    );
+  }
+  return { ...wait, target };
+}
+
 export type TaskContext = {
   client: TasksClient;
+  fetchImpl: typeof fetch;
   limitsV2?: TaskV2LimitsReader;
   chain: TasksChain;
   pending?: PendingTransactions;
@@ -454,6 +500,7 @@ export async function taskContext(
         ));
   return {
     client,
+    fetchImpl,
     limitsV2: (chainId, shape) => readTaskV2Limits({ chainId, shape, rpcFor: readRpcFor, env }),
     baseUrl,
     ...(target === undefined ? {} : { target }),
@@ -505,6 +552,35 @@ export function taskOutput(
       `Wallet: ${context.target.name}${context.target.address ? ` (${context.target.address})` : ""}`,
     );
   for (const line of lines) io.stdout(line);
+}
+
+function postFundingFailureLines(
+  id: string,
+  recovery: ReturnType<typeof taskPostFundingRecovery>,
+  message: string,
+) {
+  const posted = `Posted task ${id}.`;
+  const existing = "The task exists; do not post it again.";
+  const { command } = recovery.next;
+  if (recovery.funding.state === "refused") {
+    return [
+      posted,
+      `Funding was refused before anything was signed: ${message}`,
+      "vAPI returned terms that differ from what you posted. Do not fund this task; post it again or contact vAPI support.",
+    ];
+  }
+  if (recovery.funding.state === "not_started") {
+    return [
+      posted,
+      `Funding did not start: ${message}`,
+      `${existing} Add the missing funds to the wallet, then run ${command}.`,
+    ];
+  }
+  return [
+    posted,
+    `Funding did not complete: ${message}`,
+    `${existing} Check ${command} first. Only if it is not funded, run vapi task fund ${id}: it shows the amount before anything is signed.`,
+  ];
 }
 
 export function signedIn(context: TaskContext): WalletTarget {
@@ -571,6 +647,8 @@ async function taskCommandInner(
       ...(["sign", "dispute"].includes(verb!) ? ["--action", "--to-worker"] : []),
       ...(["dispute", "counter-evidence"].includes(verb!) ? ["--evidence"] : []),
       ...(verb === "claim" ? ["--claimant"] : []),
+      ...(verb === "pool-claim-file" ? ["--out"] : []),
+      ...(verb === "pool-claims" ? ["--download"] : []),
       ...(verb === "status" ? ["--operation", "--step"] : []),
       ...([
         "sign",
@@ -593,6 +671,7 @@ async function taskCommandInner(
               "--brief",
               "--amount",
               "--deadline",
+              "--claims-close",
               "--intake",
               "--max-awards",
               "--webhook",
@@ -625,7 +704,9 @@ async function taskCommandInner(
                       : verb === "watch"
                         ? ["--until", "--timeout", "--interval"]
                         : []),
-      ...(["sign", "fund", "deliver", "release"].includes(verb!) ? ["--timeout"] : []),
+      ...(["sign", "fund", "deliver", "release", "claim", "pool-claims"].includes(verb!)
+        ? ["--timeout"]
+        : []),
     ]),
     booleanOptions: new Set([
       ...(verb === "search" ? ["--open"] : []),
@@ -635,7 +716,9 @@ async function taskCommandInner(
       ...(verb === "post" ? ["--fund", "--yes", "--no-wait"] : []),
       ...(verb === "submit" ? ["--withdraw"] : []),
       ...(["sign", "fund", "dispute", "counter-evidence"].includes(verb!) ? ["--yes"] : []),
-      ...(["sign", "fund", "deliver", "release"].includes(verb!) ? ["--no-wait"] : []),
+      ...(["sign", "fund", "deliver", "release", "claim"].includes(verb!) ? ["--no-wait"] : []),
+      ...(verb === "pool-claims" ? ["--wait"] : []),
+      ...(verb === "pool-claim-file" ? ["--force"] : []),
       ...(verb === "watch" ? ["--auto-release"] : []),
       ...(verb === "vote" ? ["--reveal"] : []),
       ...(verb === "approve-bond" ? ["--yes"] : []),
@@ -650,7 +733,7 @@ async function taskCommandInner(
     ]),
     maximumPositionals: ["search", "post", "pending", "reviewer-status", "profile"].includes(verb!)
       ? 0
-      : ["answer", "reply"].includes(verb!)
+      : ["answer", "reply", "pool-claim-file"].includes(verb!)
         ? 3
         : ["award", "ask", "message", "milestone", "cancel"].includes(verb!)
           ? 2
@@ -678,7 +761,7 @@ async function taskCommandInner(
       dependencies,
     );
   if (id !== undefined) {
-    const v2 = await taskV2Command(verb!, id, parsed, json, io, dependencies);
+    const v2 = await taskV2Command(verb!, id, parsed, json, io, dependencies, now);
     if (v2 !== null) return v2;
   }
   if (
@@ -722,8 +805,7 @@ async function taskCommandInner(
     return;
   }
   if (verb === "post") {
-    if (parsed.has("--fund") && parseTaskDuration(parsed.one("--timeout") ?? "120s", now) <= 0)
-      throw new UsageError("--timeout must be positive.");
+    const fundingTimeout = parsed.has("--fund") ? taskIndexTimeout(parsed, now) : undefined;
     const title = required(parsed, "--title"),
       briefPath = required(parsed, "--brief");
     const prepared = prepareTaskPost(
@@ -731,6 +813,7 @@ async function taskCommandInner(
         shape: enumOption(parsed.one("--shape"), ["task", "bounty", "pool"], "--shape"),
         amountUsd: parsed.one("--amount"),
         deadline: required(parsed, "--deadline"),
+        claimsCloseAt: parsed.one("--claims-close"),
         ...(parsed.many("--milestone").length
           ? {
               milestones: parsed
@@ -800,21 +883,33 @@ async function taskCommandInner(
           "The fee could not be read from the Tasks contract or from vAPI. Funding shows it before anything is signed.",
         ),
     });
-    if (parsed.has("--fund")) {
+    if (fundingTimeout) {
+      const orderId = outcome.result.workOrder.id;
       if (outcome.funding?.error) {
+        const code = outcome.funding.error;
+        const message = `Funding unavailable: ${code}.`;
+        const recovery = {
+          funding: { state: "not_started" },
+          next: { command: `vapi task fund ${orderId}` },
+        } as const;
         taskOutput(
           io,
           json,
           context,
           verb,
-          { ...outcome.result, ok: false, funding: outcome.funding, postingMovesMoney: false },
-          [
-            `Posted task ${outcome.result.workOrder.id}.`,
-            `Funding unavailable: ${outcome.funding.error}.`,
-          ],
+          {
+            ...outcome.result,
+            ok: false,
+            error: { code, message },
+            ...recovery,
+            funding: { ...outcome.funding, ...recovery.funding },
+            postingMovesMoney: false,
+          },
+          postFundingFailureLines(orderId, recovery, message),
         );
         return 1;
       }
+      let v2Funding: Awaited<ReturnType<typeof executeTaskV2>>;
       try {
         const target = signedIn(context);
         const policy = await taskPolicyForWallet({
@@ -824,13 +919,14 @@ async function taskCommandInner(
           warn: io.stderr,
         });
         const v2Prepared = taskV2PreparedSchema.safeParse(outcome.funding);
-        if (v2Prepared.success && (await taskUsesV2(context, outcome.result.workOrder.id))) {
-          const funding = await executeTaskV2(context, {
-            id: outcome.result.workOrder.id,
+        if (v2Prepared.success && (await taskUsesV2(context, orderId))) {
+          v2Funding = await executeTaskV2(context, {
+            id: orderId,
             write: { action: "fund" },
             prepared: v2Prepared.data,
             preparationKey: outcome.fundingIdempotencyKey,
             expectedGrossBaseUnits: prepared.escrowAmount,
+            expectedClaimsCloseAt: prepared.terms.claimsCloseAt ?? null,
             policy,
             caps: await spendCapsForWallet(target.store, target.name),
             wallet: target.name,
@@ -840,71 +936,54 @@ async function taskCommandInner(
               io.stderr(money.line);
             },
           });
+        } else {
+          const funding = await fundTaskOperation(context, {
+            fundingIntent: outcome.funding,
+            expectedGrossBaseUnits: prepared.escrowAmount,
+            id: orderId,
+            policy,
+            caps: await spendCapsForWallet(target.store, target.name),
+            wallet: target.name,
+            ledgerPath: getVapiPaths().ledger,
+            now: dependencies.now ?? (() => new Date()),
+            approval: { granted: parsed.has("--yes") },
+          });
+          const wait = funding.ok
+            ? await waitForTaskIndex(
+                context,
+                dependencies,
+                parsed,
+                json,
+                io,
+                orderId,
+                funding.result,
+                "locked",
+                "funding",
+                fundingTimeout.timeoutLabel,
+                fundingTimeout.timeoutMs,
+              )
+            : null;
           taskOutput(
             io,
             json,
             context,
             verb,
-            {
-              ...outcome.result,
-              ...funding,
-              funding,
-              postingMovesMoney: funding.ok,
-            },
+            { ...outcome.result, ...funding, funding, wait, postingMovesMoney: funding.ok },
             [
-              `Posted task ${outcome.result.workOrder.id}.`,
+              `Posted task ${orderId}.`,
               funding.ok
-                ? "Hosted funding confirmed."
-                : "Funding requires policy approval or was refused.",
+                ? wait?.reached
+                  ? "escrow funded"
+                  : "Funding submitted; waiting for hosted confirmation."
+                : `Policy: ${funding.policyDecision}.`,
             ],
           );
-          return funding.ok ? undefined : "approval" in funding ? 3 : 2;
+          return funding.ok ? undefined : "reason" in funding ? 2 : "approval" in funding ? 3 : 1;
         }
-        const funding = await fundTaskOperation(context, {
-          fundingIntent: outcome.funding,
-          expectedGrossBaseUnits: prepared.escrowAmount,
-          id: outcome.result.workOrder.id,
-          policy,
-          caps: await spendCapsForWallet(target.store, target.name),
-          wallet: target.name,
-          ledgerPath: getVapiPaths().ledger,
-          now: dependencies.now ?? (() => new Date()),
-          approval: { granted: parsed.has("--yes") },
-        });
-        const wait = funding.ok
-          ? await waitForTaskIndex(
-              context,
-              dependencies,
-              parsed,
-              json,
-              io,
-              outcome.result.workOrder.id,
-              funding.result,
-              "locked",
-              "funding",
-              parsed.one("--timeout") ?? "120s",
-              parseTaskDuration(parsed.one("--timeout") ?? "120s", now),
-            )
-          : null;
-        taskOutput(
-          io,
-          json,
-          context,
-          verb,
-          { ...outcome.result, ...funding, funding, wait, postingMovesMoney: funding.ok },
-          [
-            `Posted task ${outcome.result.workOrder.id}.`,
-            funding.ok
-              ? wait?.reached
-                ? "escrow funded"
-                : "Funding submitted; waiting for hosted confirmation."
-              : `Policy: ${funding.policyDecision}.`,
-          ],
-        );
-        return funding.ok ? undefined : "reason" in funding ? 2 : "approval" in funding ? 3 : 1;
       } catch (error) {
         const mapped = mapTaskError(error);
         const detail = {
+          ...(mapped instanceof TaskCommandError ? mapped.details : {}),
           code:
             mapped instanceof TaskCommandError
               ? mapped.code
@@ -913,20 +992,45 @@ async function taskCommandInner(
                 : "task_error",
           message: mapped instanceof Error ? mapped.message : "Task funding failed.",
         };
+        const recovery = taskPostFundingRecovery(error, orderId);
         taskOutput(
           io,
           json,
           context,
           verb,
-          { ...outcome.result, ok: false, error: detail, funding: { state: "unknown" } },
-          [
-            `Posted task ${outcome.result.workOrder.id}.`,
-            `Funding did not complete: ${detail.message}`,
-            `Check vapi task show ${outcome.result.workOrder.id} before another payment.`,
-          ],
+          { ...outcome.result, ok: false, error: detail, ...recovery },
+          postFundingFailureLines(orderId, recovery, detail.message),
         );
         return 1;
       }
+      const wait =
+        prepared.terms.shape === "pool" &&
+        !parsed.has("--no-wait") &&
+        v2Funding.ok &&
+        "operation" in v2Funding &&
+        v2Funding.operation?.state === "confirmed"
+          ? await waitAfterPoolAction(context, io, dependencies, { orderId, ...fundingTimeout })
+          : undefined;
+      taskOutput(
+        io,
+        json,
+        context,
+        verb,
+        {
+          ...outcome.result,
+          ...v2Funding,
+          funding: v2Funding,
+          ...(wait ? { wait } : {}),
+          postingMovesMoney: v2Funding.ok,
+        },
+        [
+          `Posted task ${orderId}.`,
+          v2Funding.ok
+            ? "Hosted funding confirmed."
+            : "Funding requires policy approval or was refused.",
+        ],
+      );
+      return v2Funding.ok ? undefined : "approval" in v2Funding ? 3 : 2;
     }
     taskOutput(
       io,
@@ -1061,14 +1165,78 @@ async function taskCommandInner(
     }
     return;
   }
-  if (verb === "pool-claims") {
+  if (verb === "pool-claim-file") {
+    const claimId = taskId(parsed.positionals[1], "claimId");
+    const fileId = taskId(parsed.positionals[2], "fileId");
     const context = await taskContext(parsed, io, dependencies);
     signedIn(context);
-    const result = await taskRequest(verb, "poolClaims", () =>
-      requireTaskMethod(context.client, "poolClaims")(id!),
+    const result = await downloadPoolClaimFile(
+      context,
+      { workOrderId: id!, claimId, fileId },
+      {
+        out: parsed.one("--out"),
+        force: parsed.has("--force"),
+      },
     );
-    taskOutput(io, json, context, verb, result, poolClaimLines(result));
+    if (json) io.stdout(JSON.stringify(result));
+    else
+      taskOutput(io, false, context, verb, result, [
+        `Downloaded ${terminalText(result.path)} (${result.bytes} bytes).`,
+      ]);
     return;
+  }
+  if (verb === "pool-claims") {
+    const shouldWait = parsed.has("--wait");
+    if (!shouldWait && parsed.one("--timeout") !== undefined)
+      throw new UsageError("Unknown option --timeout.");
+    const context = await taskContext(parsed, io, dependencies);
+    signedIn(context);
+    const result = await poolClaimsTask(context, {
+      orderId: id!,
+      retryWith: "add --wait",
+      ...(shouldWait ? { timeoutMs: taskIndexTimeout(parsed, now).timeoutMs } : {}),
+      now: dependencies.now ?? (() => new Date()),
+      sleep: context.sleep,
+    });
+    const directory = parsed.one("--download");
+    if (!json || directory === undefined)
+      taskOutput(io, json, context, verb, result, poolClaimLines(result));
+    if (directory === undefined) return;
+    const downloads = await downloadPoolClaims(context, result, directory);
+    const firstError = downloads.find((download) => !download.ok)?.error;
+    if (json) {
+      const error =
+        firstError &&
+        downloads.some((download) => !download.ok && download.error.code !== firstError.code)
+          ? {
+              code: "pool_claim_media_partial",
+              message:
+                "Pool claim media downloads failed for different reasons. See downloads for details.",
+            }
+          : firstError;
+      taskOutput(
+        io,
+        true,
+        context,
+        verb,
+        {
+          ...result,
+          ok: error === undefined,
+          ...(error === undefined ? {} : { error }),
+          downloads,
+        },
+        [],
+      );
+    } else {
+      for (const download of downloads) {
+        if (download.ok) io.stdout(`Ready: ${terminalText(download.path)}`);
+        else
+          io.stderr(
+            `${terminalText(download.claimId)} / ${terminalText(download.fileId)}: ${terminalText(download.error.message)}`,
+          );
+      }
+    }
+    return firstError === undefined ? undefined : 1;
   }
   if (verb === "questions") {
     const context = await taskContext(parsed, io, dependencies, true);
@@ -1120,9 +1288,13 @@ async function taskCommandInner(
     if (verb === "show" && context.token) {
       const result = await showTask(context, { id: id!, signedIn: true });
       const receipts = result.receipts;
+      const { market, terms } = result.workOrder;
+      const deadlineAt =
+        market && typeof market === "object" && "deadlineAt" in market ? market.deadlineAt : null;
       taskOutput(io, json, context, verb, { ...result, receipts, ...(receipts[0] ?? {}) }, [
         `${result.workOrder.title} · ${result.lifecycle?.state ?? result.workOrder.state}${result.lifecycle?.substate ? ` / ${result.lifecycle.substate}` : ""}`,
-        ...taskDetailLines(result.lifecycle, result.nextAction, result.workOrder.terms),
+        ...poolDeadlineLines(terms?.claimsCloseAt, deadlineAt),
+        ...taskDetailLines(result.lifecycle, result.nextAction, terms),
         ...receipts.map((receipt) => `Receipt (from escrow): ${receipt.receiptUrl}`),
       ]);
     } else {
@@ -1166,6 +1338,7 @@ async function taskCommandInner(
         },
         [
           `${task.title} · ${result.lifecycle?.state ?? task.state}`,
+          ...poolDeadlineLines(task.claimsCloseAt ?? task.terms?.claimsCloseAt, task.deadlineAt),
           ...taskDetailLines(result.lifecycle, result.nextAction, task.terms),
           ...(task.receiptUrl ? [`Receipt (from server): ${task.receiptUrl}`] : []),
         ],
@@ -1835,6 +2008,15 @@ function enumOption<const T extends string>(
   if (!options.includes(value as T)) throw new UsageError(`${flag} must be ${options.join("|")}.`);
   return value as T;
 }
+function poolDeadlineLines(claimsCloseAt: string | undefined, deadlineAt: unknown): string[] {
+  if (!claimsCloseAt) return [];
+  const payout = typeof deadlineAt === "string" ? Date.parse(deadlineAt) : NaN;
+  return [
+    `Claims close ${new Date(claimsCloseAt).toISOString()}`,
+    ...(Number.isFinite(payout) ? [`Payout deadline ${new Date(payout).toISOString()}`] : []),
+  ];
+}
+
 function taskDetailLines(
   lifecycle: import("@vapi-network/core/tasks").TaskLifecycle | null | undefined,
   nextAction: import("@vapi-network/core/tasks").TaskNextAction | undefined,
@@ -1911,7 +2093,8 @@ function poolClaimLines(result: PoolClaimsResponse): string[] {
       const payout = claim.confirmedPayout
         ? `paid $${formatBaseUnitsUsd(claim.confirmedPayout.net)} USDC (${terminalText(claim.confirmedPayout.txHash, "label")})`
         : "unpaid";
-      return `${claim.claimId} · ${claim.claimant} · ${proof} · ${checker} · ${payout}`;
+      const claimed = claim.claimedAt ? new Date(claim.claimedAt).toISOString() : "unknown";
+      return `${claim.claimId} · ${claim.claimant} · ${proof} · claimed: ${claimed} · ${checker} · ${payout}`;
     }),
   ];
 }

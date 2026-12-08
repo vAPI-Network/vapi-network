@@ -34,6 +34,7 @@ const paths = getVapiPaths();
 const config = await loadConfig(paths.config);
 const source = vapiRegistrySource(config.marketplaceDiscoveryUrl, {
   discoveryUrl: config.discoveryUrl,
+  allowPrivateNetwork: config.allowPrivateNetwork ?? false,
 });
 const [listing] = await source.search(query);
 if (!listing) throw new Error(`No payable listing found for ${JSON.stringify(query)}.`);

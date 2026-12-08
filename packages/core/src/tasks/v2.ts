@@ -5,6 +5,7 @@ import { z } from "zod";
 
 const amount = z.string().regex(/^[1-9][0-9]*$/u);
 const instant = z.iso.datetime();
+export const claimsCloseAtSchema = instant.refine((value) => !/\.\d{4}/u.test(value));
 const label = { label: z.string().trim().min(1).max(200).optional() };
 const contains = { mustContain: z.string().min(1).max(8_000).optional() };
 export const proofRequirementSchema = z.discriminatedUnion("preset", [
@@ -115,6 +116,7 @@ export const taskTermsFields = {
   workerBondBp: z.number().int().min(0).max(2000).optional(),
   bounty: bountyTermsSchema.optional(),
   pool: poolTermsSchema.optional(),
+  claimsCloseAt: claimsCloseAtSchema.optional(),
 };
 /**
  * Every declared term vAPI freezes into an order's on-chain terms hash (vapi-app
@@ -130,16 +132,33 @@ export const declaredTermsFields = {
     .strictObject({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) })
     .optional(),
 };
-export const taskTermsSchema = z.looseObject({
-  ...taskTermsFields,
-  shape: taskShapeSchema,
-  liveness: z
-    .looseObject({
-      nextDueAt: instant.nullable().optional(),
-      stalledAt: instant.nullable().optional(),
-    })
-    .optional(),
-});
+export function checkClaimCutoffShape(
+  terms: { shape?: string; claimsCloseAt?: string },
+  context: z.RefinementCtx,
+) {
+  if (terms.claimsCloseAt !== undefined && terms.shape !== "pool")
+    context.addIssue({
+      code: "custom",
+      path: ["claimsCloseAt"],
+      message: "A claim cutoff requires a pool.",
+    });
+}
+
+export const declaredTaskTermsSchema = z
+  .object(declaredTermsFields)
+  .superRefine(checkClaimCutoffShape);
+export const taskTermsSchema = z
+  .looseObject({
+    ...taskTermsFields,
+    shape: taskShapeSchema,
+    liveness: z
+      .looseObject({
+        nextDueAt: instant.nullable().optional(),
+        stalledAt: instant.nullable().optional(),
+      })
+      .optional(),
+  })
+  .superRefine(checkClaimCutoffShape);
 export const checkinInputSchema = z.strictObject({
   status: z.enum(["on-track", "blocked", "need-input"]),
   note: z.string().trim().min(1).max(1_000),

@@ -43,6 +43,25 @@ describe("vapi status", () => {
     ]);
   });
 
+  it("dispatches the status command the error messages name", async () => {
+    const home = await temporaryHome("vapi-status-command-");
+    const captured = captureIo();
+
+    expect(await runCli(["status"], captured.io, dependencies(secretStoreStub()))).toBe(0);
+    expect(captured.stdout).toEqual([
+      `Run vapi setup to create a vault in ${home} and link your first account.`,
+      "Cloud backup: off",
+    ]);
+  });
+
+  it("rejects arguments to the status command", async () => {
+    await temporaryHome("vapi-status-arguments-");
+    const captured = captureIo();
+
+    expect(await runCli(["status", "extra"], captured.io, dependencies(secretStoreStub()))).toBe(2);
+    expect(captured.stderr.join("\n")).toContain("vapi status does not accept arguments.");
+  });
+
   it("renders two accounts, their balances, Router usage, caps, and link status", async () => {
     const fixture = await twoAccountFixture();
     const captured = captureIo();

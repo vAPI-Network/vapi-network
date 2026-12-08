@@ -27,6 +27,7 @@ describe("task interface parity", () => {
       "cancel",
       "claim",
       "pool-claims",
+      "pool-claim-file",
       "award",
       "sign",
       "fund",
@@ -67,7 +68,9 @@ describe("task interface parity", () => {
         .map(({ name }) => name)
         .filter((name) => name.startsWith("tasks."))
         .map((name) => name.slice("tasks.".length));
-      expect(mcpVerbs).toEqual(TASKS_CLIENT_VERBS);
+      expect(mcpVerbs).toEqual(
+        TASKS_CLIENT_VERBS.map((verb) => (verb === "pool-claim-file" ? "pool-claim-media" : verb)),
+      );
     } finally {
       await server.close();
     }

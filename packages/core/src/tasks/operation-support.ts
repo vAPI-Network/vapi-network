@@ -112,7 +112,7 @@ export async function taskRequest<T>(
   verb: string,
   route: TaskRoute,
   operation: () => Promise<T>,
-  options: { signInHint: string },
+  options: { signInHint: string; claimsCloseAt?: string },
 ): Promise<T> {
   try {
     return await operation();
@@ -136,6 +136,26 @@ export async function taskRequest<T>(
     }
     if (error instanceof TasksClientError) {
       if (error.code === "invalid_input") throw new TaskInputError(error.message);
+      if (error.status === 409 && error.serverCode === "pool_claims_closed") {
+        const cutoff = options.claimsCloseAt;
+        throw new TaskOperationError(
+          "pool_claims_closed",
+          cutoff
+            ? `Claims for this pool closed at ${cutoff}. Nothing was submitted.`
+            : "Claims for this pool have closed. Nothing was submitted.",
+        );
+      }
+      if (
+        route === "poolClaimMedia" &&
+        error.status === 404 &&
+        !["task_not_found", "pool_claim_not_found", "pool_claim_media_not_found"].includes(
+          error.serverCode ?? "",
+        )
+      )
+        throw new TaskOperationError(
+          "pool_claim_media_unsupported",
+          "This server does not offer per-file links yet.",
+        );
       if (error.status === 403 && error.serverCode === "insufficient_scope") {
         throw new TaskOperationError(
           "insufficient_scope",
@@ -155,7 +175,8 @@ export async function taskRequest<T>(
         );
       const posterRestriction =
         (route === "ask" && error.serverCode === "poster_cannot_ask") ||
-        (route === "answer" && error.serverCode === "not_poster");
+        (route === "answer" && error.serverCode === "not_poster") ||
+        (route === "poolClaimMedia" && error.serverCode === "pool_review_forbidden");
       if (
         (error.status === 401 || (error.status === 403 && !posterRestriction)) &&
         !["board", "publicTask", "receipt", "feed", "deployment", "questions"].includes(route)

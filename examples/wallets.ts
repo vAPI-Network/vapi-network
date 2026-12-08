@@ -60,4 +60,4 @@ console.log(
     BigInt(capped.spendCaps.perDayAtomic),
   )} per day.`,
 );
-console.log(`Unlock the vault for an agent with: vapi vault unlock`);
+console.log(`Unlock it for an agent with: vapi vault unlock`);

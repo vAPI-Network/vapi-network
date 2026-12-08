@@ -274,6 +274,7 @@ describe("Agent Cash MCP marketplace tools", () => {
       "tasks.cancel",
       "tasks.claim",
       "tasks.pool-claims",
+      "tasks.pool-claim-media",
       "tasks.award",
       "tasks.sign",
       "tasks.fund",
@@ -554,7 +555,7 @@ describe("Agent Cash MCP marketplace tools", () => {
           outcome: "paid",
           listing: { providerHost: "93.184.216.34", source: "direct" },
           policy: { capsApplied: false },
-          client: { name: "vapi-network", version: "0.17.4" },
+          client: { name: "vapi-network", version: "0.18.0" },
         },
       ],
     });

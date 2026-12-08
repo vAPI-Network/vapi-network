@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +19,9 @@ import {
   taskTermsSchema,
   taskLifecycleSchema,
   createTasksClient,
+  createTaskV2Executor,
+  getTrustedTasksV2Deployment,
+  TaskOperationError,
   TasksClientError,
   createPendingTransactions,
   freezeScopeTerms,
@@ -33,8 +37,14 @@ import {
   type TasksChainResult,
   type TasksClientOptions,
 } from "@vapi-network/core/tasks";
-import { runCli, parseArguments, type CliDependencies } from "./cli.js";
+import { HELP, runCli, parseArguments, type CliDependencies } from "./cli.js";
 import { parseTaskDuration, taskContext, TASK_HELP } from "./task.js";
+
+import { acceptedV2TermsHash } from "../../core/src/tasks/v2-plan-guard.js";
+import {
+  poolPostFunding,
+  postedCutoffCases,
+} from "../../core/src/tasks/fixtures/pool-post-funding.js";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const PROPOSAL_ID = "22222222-2222-4222-8222-222222222222";
@@ -538,6 +548,470 @@ const postArgs = [
   "--deadline",
   "48h",
 ];
+
+describe("pool claim cutoff and evidence", () => {
+  const cutoff = "2026-10-09T12:00:00.000Z";
+  const payoutDeadline = "2026-10-10T12:00:00.100Z";
+  const poolPost = [
+    ...postArgs.slice(0, -1),
+    payoutDeadline,
+    "--shape",
+    "pool",
+    "--reward-per-claim",
+    "10",
+  ];
+  const claimId = "33333333-3333-4333-8333-333333333333";
+  const fileId = "55555555-5555-4555-8555-555555555555";
+  const storageUrl = "https://storage.example/fresh";
+  const file = Buffer.from("recorded evidence");
+  const digest = createHash("sha256").update(file).digest("hex");
+  const media = {
+    workOrderId: ID,
+    claimId,
+    fileId,
+    downloadUrl: storageUrl,
+    expiresInSeconds: 60,
+    mimeType: "image/png",
+    sizeBytes: file.length,
+    sha256: digest,
+  };
+  const path = `/v1/work-orders/${ID}/pool/claims`;
+  const mediaPath = `${path}/${claimId}/media/${fileId}`;
+  const claim = {
+    claimId,
+    claimant: ADDRESS,
+    proof: [],
+    checker: { status: "queued" },
+    confirmedPayout: null,
+    media: [],
+  };
+
+  it.each(["2026-10-09T12:00:00Z", "24h"])("posts a normalized cutoff from %s", async (input) => {
+    const { dependencies, client } = await fixture();
+    dependencies.readStdin = async () => BRIEF;
+    expect((await invoke([...poolPost, "--claims-close", input], dependencies)).code).toBe(0);
+    expect(client.createOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        claimsCloseAt: cutoff,
+        pool: expect.not.objectContaining({ claimsCloseAt: expect.anything() }),
+      }),
+      { idempotencyKey: KEY },
+    );
+  });
+
+  it.each([
+    ["four fraction digits", "2026-10-09T12:00:00.1234Z"],
+    ["UTC offset", "2026-10-09T12:00:00+00:00"],
+    ["past", "2026-10-08T11:00:00Z"],
+    ["now", "2026-10-08T12:00:00Z"],
+    ["equal to the whole-second payout deadline", "2026-10-10T12:00:00Z"],
+    ["after the whole-second payout deadline", "2026-10-10T12:00:00.050Z"],
+    ["non-pool shape", cutoff],
+  ])("rejects a cutoff at %s before any request", async (label, input) => {
+    const { dependencies, client } = await fixture();
+    dependencies.readStdin = async () => BRIEF;
+    const result = await invoke(
+      [...(label === "non-pool shape" ? postArgs : poolPost), "--claims-close", input],
+      dependencies,
+    );
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({ ok: false, error: { code: "claims_close_invalid" } });
+    expect(client.deployment).not.toHaveBeenCalled();
+    expect(client.createOrder).not.toHaveBeenCalled();
+    expect(dependencies.fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("reports the server cutoff validation code", async () => {
+    const createOrder = vi.fn(async () => {
+      throw new TasksClientError("http", "Invalid cutoff.", 400, "claims_close_invalid");
+    });
+    const { dependencies } = await fixture(true, fakeClient({ createOrder }));
+    dependencies.readStdin = async () => BRIEF;
+    const result = await invoke([...poolPost, "--claims-close", cutoff], dependencies);
+    expect(createOrder).toHaveBeenCalledOnce();
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({ ok: false, error: { code: "claims_close_invalid" } });
+  });
+
+  it("reports a refused claim with the recorded cutoff", async () => {
+    const submit = vi.fn(async () => {
+      throw new TasksClientError("http", "The claim period has ended.", 409, "pool_claims_closed");
+    });
+    const { dependencies } = await fixture(
+      true,
+      fakeClient({
+        publicTask: vi.fn(async () => ({
+          ...card(),
+          shape: "pool" as const,
+          claimsCloseAt: cutoff,
+        })),
+        submit,
+      }),
+    );
+    const result = await invoke(
+      ["submit", ID, "--proof", "https://example.com/proof"],
+      dependencies,
+    );
+    expect(submit).toHaveBeenCalledOnce();
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({
+      ok: false,
+      error: {
+        code: "pool_claims_closed",
+        message: `Claims for this pool closed at ${cutoff}. Nothing was submitted.`,
+      },
+    });
+  });
+
+  it.each([true, false])("shows the two pool deadlines (signed in: %s)", async (linked) => {
+    const view = order();
+    Object.assign(view.workOrder, {
+      terms: { shape: "pool", claimsCloseAt: cutoff },
+      market: { deadlineAt: payoutDeadline },
+    });
+    const { dependencies } = await fixture(
+      linked,
+      fakeClient({
+        getOrder: vi.fn(async () => view),
+        publicTask: vi.fn(async () => ({
+          ...card(),
+          shape: "pool" as const,
+          claimsCloseAt: cutoff,
+          deadlineAt: payoutDeadline,
+        })),
+      }),
+    );
+    const human = await invoke(["show", ID], dependencies, false);
+    expect(human.stdout.join("\n")).toContain(
+      `Claims close ${cutoff}\nPayout deadline ${payoutDeadline}`,
+    );
+    const json = await invoke(["show", ID], dependencies);
+    expect(json.value).toMatchObject(
+      linked
+        ? { workOrder: { terms: { claimsCloseAt: cutoff } } }
+        : { task: { claimsCloseAt: cutoff } },
+    );
+  });
+
+  async function transport(fetchImpl: typeof fetch) {
+    const f = await fixture();
+    f.dependencies.tasks!.client = createTasksClient;
+    f.dependencies.fetchImpl = fetchImpl;
+    return f;
+  }
+
+  it("lists the server's admission time and reports unknown for an older claim in the same list", async () => {
+    const otherClaim = { ...claim, claimId: PROPOSAL_ID };
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      Response.json({
+        workOrderId: ID,
+        claims: [{ ...claim, claimedAt: cutoff }, otherClaim],
+      }),
+    );
+    const { dependencies } = await transport(fetchImpl);
+    const human = await invoke(["pool-claims", ID], dependencies, false);
+    expect(human.stdout.slice(-2)).toEqual([
+      expect.stringContaining(`claimed: ${cutoff}`),
+      expect.stringContaining("claimed: unknown"),
+    ]);
+    expect((await invoke(["pool-claims", ID], dependencies)).value?.claims).toEqual([
+      { ...claim, claimedAt: cutoff },
+      { ...otherClaim, claimedAt: null },
+    ]);
+  });
+
+  it.each([digest, null])("downloads a file with recorded digest %s", async (sha256) => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = new URL(String(input));
+      expect(init?.method).toBe("GET");
+      if (url.pathname === mediaPath) {
+        expect(new Headers(init?.headers).get("Authorization")).toMatch(/^Bearer /u);
+        return Response.json({ ...media, sha256 });
+      }
+      expect(url.href).toBe(storageUrl);
+      expect(new Headers(init?.headers).has("Authorization")).toBe(false);
+      return new Response(file);
+    });
+    const { dependencies, home, store } = await transport(fetchImpl);
+    const unlock = vi.spyOn(store, "unlock");
+    const out = join(home, "proof.png");
+    const result = await invoke(
+      ["pool-claim-file", ID, claimId, fileId, "--out", out],
+      dependencies,
+    );
+    expect(result.code).toBe(0);
+    expect(result.value).toMatchObject({
+      ok: true,
+      path: out,
+      bytes: file.length,
+      contentType: "image/png",
+      sha256,
+      sha256Verified: sha256 !== null,
+    });
+    expect(await readFile(out)).toEqual(file);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(unlock).not.toHaveBeenCalled();
+  });
+
+  it.each(["size", "digest"])("cleans up a download whose %s does not match", async (failure) => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) =>
+      new URL(String(input)).pathname === mediaPath
+        ? Response.json({
+            ...media,
+            ...(failure === "digest"
+              ? { sha256: "ab".repeat(32) }
+              : { sizeBytes: file.length - 1 }),
+          })
+        : new Response(file),
+    );
+    const { dependencies, home } = await transport(fetchImpl);
+    const dir = join(home, "evidence");
+    await mkdir(dir);
+    const result = await invoke(
+      ["pool-claim-file", ID, claimId, fileId, "--out", join(dir, "proof.png")],
+      dependencies,
+    );
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({ ok: false, error: { code: "media_digest_mismatch" } });
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it("refuses an existing file without force and replaces it with force", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) =>
+      new URL(String(input)).pathname === mediaPath ? Response.json(media) : new Response(file),
+    );
+    const { dependencies, home } = await transport(fetchImpl);
+    const out = join(home, "proof.png");
+    await writeFile(out, "existing");
+    const args = ["pool-claim-file", ID, claimId, fileId, "--out", out];
+    expect((await invoke(args, dependencies)).code).toBe(1);
+    expect(await readFile(out, "utf8")).toBe("existing");
+    expect((await invoke([...args, "--force"], dependencies)).code).toBe(0);
+    expect(await readFile(out)).toEqual(file);
+  });
+
+  it.each([false, true])("publishes evidence with mode 0600 (force: %s)", async (force) => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) =>
+      new URL(String(input)).pathname === mediaPath ? Response.json(media) : new Response(file),
+    );
+    const { dependencies, home } = await transport(fetchImpl);
+    const out = join(home, "proof.png");
+    const previous = process.umask(0o022);
+    try {
+      if (force) await writeFile(out, "existing", { mode: 0o600 });
+      const result = await invoke(
+        ["pool-claim-file", ID, claimId, fileId, "--out", out, ...(force ? ["--force"] : [])],
+        dependencies,
+      );
+      expect(result.code).toBe(0);
+      expect(await readFile(out)).toEqual(file);
+      expect((await stat(out)).mode & 0o777).toBe(0o600);
+    } finally {
+      process.umask(previous);
+    }
+  });
+
+  it.each([
+    [
+      "short body without a digest",
+      { sha256: null },
+      () => new Response(file.subarray(0, -1)),
+      "media_digest_mismatch",
+    ],
+    [
+      "HTTPS redirect",
+      {},
+      () => Response.redirect("https://storage.example/redirected"),
+      "media_download_failed",
+    ],
+    [
+      "HTTP redirect",
+      {},
+      () => Response.redirect("http://storage.example/redirected"),
+      "pool_claim_media_insecure",
+    ],
+    [
+      "interrupted body",
+      {},
+      () => {
+        let sent = false;
+        return new Response(
+          new ReadableStream({
+            pull(controller) {
+              if (sent) controller.error(new Error("Connection interrupted."));
+              else {
+                sent = true;
+                controller.enqueue(file.subarray(0, 4));
+              }
+            },
+          }),
+        );
+      },
+      "media_download_failed",
+    ],
+    ["wrong claim ID", { claimId: ID }, undefined, "invalid_response"],
+    ["wrong file ID", { fileId: ID }, undefined, "invalid_response"],
+    [
+      "HTTP signed link",
+      { downloadUrl: "http://storage.example/fresh", sha256: null },
+      undefined,
+      "pool_claim_media_insecure",
+    ],
+  ] as const)(
+    "preserves an existing destination after %s",
+    async (_label, metadata, body, code) => {
+      const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+        const url = new URL(String(input));
+        if (url.pathname === mediaPath) return Response.json({ ...media, ...metadata });
+        expect(url.href).toBe(storageUrl);
+        expect(init?.redirect).toBe("manual");
+        return body?.() ?? new Response(file);
+      });
+      const { dependencies, home } = await transport(fetchImpl);
+      const dir = join(home, "evidence");
+      await mkdir(dir);
+      const out = join(dir, "proof.png");
+      await writeFile(out, "existing");
+      const result = await invoke(
+        ["pool-claim-file", ID, claimId, fileId, "--out", out, "--force"],
+        dependencies,
+      );
+      expect(await readdir(dir)).toEqual(["proof.png"]);
+      expect(await readFile(out, "utf8")).toBe("existing");
+      expect(fetchImpl).toHaveBeenCalledTimes(body === undefined ? 1 : 2);
+      expect(result.code).toBe(1);
+      expect(result.value).toMatchObject({ ok: false, error: { code } });
+    },
+  );
+
+  it.each([
+    ["pool_claim_not_found", "pool_claim_not_found"],
+    ["pool_claim_media_not_found", "pool_claim_media_not_found"],
+    ["task_not_found", "task_not_found"],
+    ["unrecognized_404", "pool_claim_media_unsupported"],
+    [undefined, "pool_claim_media_unsupported"],
+  ])("maps per-file 404 %s to %s", async (serverCode, code) => {
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      serverCode
+        ? Response.json({ error: { code: serverCode, message: "Missing." } }, { status: 404 })
+        : new Response("<html>Not found</html>", { status: 404 }),
+    );
+    const { dependencies } = await transport(fetchImpl);
+    const result = await invoke(["pool-claim-file", ID, claimId, fileId], dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({ ok: false, error: { code } });
+    if (code === "pool_claim_media_unsupported")
+      expect(result.value?.error).toMatchObject({
+        message: expect.stringContaining("does not offer per-file links yet"),
+      });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("uses fresh links in bulk, skips existing verified files, and continues after errors", async () => {
+    const badId = "66666666-6666-4666-8666-666666666666";
+    const lastId = "77777777-7777-4777-8777-777777777777";
+    const ids = [fileId, badId, lastId];
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === path)
+        return Response.json({
+          workOrderId: ID,
+          claims: [
+            {
+              ...claim,
+              media: ids.map((id) => ({
+                ...media,
+                fileId: id,
+                downloadUrl: "https://storage.example/stale",
+              })),
+            },
+          ],
+        });
+      if (url.pathname.startsWith(`${path}/`)) {
+        const id = url.pathname.split("/").at(-1);
+        if (id === badId)
+          return Response.json({ error: { code: "pool_claim_media_not_found" } }, { status: 404 });
+        return Response.json({ ...media, fileId: id });
+      }
+      if (url.href === storageUrl) return new Response(file);
+      throw new Error("Unexpected download destination");
+    });
+    const { dependencies, home } = await transport(fetchImpl);
+    const dir = join(home, "review");
+    await mkdir(dir);
+    const existing = join(dir, `${claimId}-${fileId}.png`);
+    const last = join(dir, `${claimId}-${lastId}.png`);
+    await writeFile(existing, file);
+    const result = await invoke(["pool-claims", ID, "--download", dir], dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({
+      workOrderId: ID,
+      ok: false,
+      error: { code: "pool_claim_media_not_found", message: expect.any(String) },
+      downloads: [
+        { claimId, fileId, path: existing, ok: true },
+        {
+          claimId,
+          fileId: badId,
+          path: null,
+          ok: false,
+          error: { code: "pool_claim_media_not_found" },
+        },
+        { claimId, fileId: lastId, path: last, ok: true },
+      ],
+    });
+    expect(fetchImpl.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+      path,
+      mediaPath,
+      `${path}/${claimId}/media/${badId}`,
+      `${path}/${claimId}/media/${lastId}`,
+      "/fresh",
+    ]);
+    expect(await readFile(last)).toEqual(file);
+  });
+
+  it.each([false, true])(
+    "reports the bulk error code when file errors differ: %s",
+    async (mixed) => {
+      const otherId = "66666666-6666-4666-8666-666666666666";
+      const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname === path)
+          return Response.json({
+            workOrderId: ID,
+            claims: [{ ...claim, media: [media, { ...media, fileId: otherId }] }],
+          });
+        if (mixed && url.pathname.endsWith(otherId))
+          return Response.json({ code: "pool_claim_media_not_found" }, { status: 404 });
+        return new Response("Not found", { status: 404 });
+      });
+      const { dependencies, home } = await transport(fetchImpl);
+      const result = await invoke(
+        ["pool-claims", ID, "--download", join(home, "review")],
+        dependencies,
+      );
+      expect(result.code).toBe(1);
+      expect(result.value).toMatchObject({
+        ok: false,
+        error: {
+          code: mixed ? "pool_claim_media_partial" : "pool_claim_media_unsupported",
+          message: expect.any(String),
+        },
+        downloads: [
+          { fileId, ok: false, path: null, error: { code: "pool_claim_media_unsupported" } },
+          {
+            fileId: otherId,
+            ok: false,
+            path: null,
+            error: {
+              code: mixed ? "pool_claim_media_not_found" : "pool_claim_media_unsupported",
+            },
+          },
+        ],
+      });
+    },
+  );
+});
 
 describe("vapi task", () => {
   it("documents implemented verbs and the exit codes without opening a wallet", async () => {
@@ -3717,8 +4191,8 @@ describe("Tasks v2 terminal verbs", () => {
     expect(poolClaims).toHaveBeenCalledWith(ID);
     expect(human.stdout.slice(-3)).toEqual([
       "2 claims.",
-      `33333333-3333-4333-8333-333333333333 · 0x2222222222222222222222222222222222222222 · phantom_alice · checker paid · paid $0.50 USDC (0x${"ab".repeat(32)})`,
-      "44444444-4444-4444-8444-444444444444 · 0x3333333333333333333333333333333333333333 · phantom_bob · checker queued · unpaid",
+      `33333333-3333-4333-8333-333333333333 · 0x2222222222222222222222222222222222222222 · phantom_alice · claimed: unknown · checker paid · paid $0.50 USDC (0x${"ab".repeat(32)})`,
+      "44444444-4444-4444-8444-444444444444 · 0x3333333333333333333333333333333333333333 · phantom_bob · claimed: unknown · checker queued · unpaid",
     ]);
     const json = await invoke(["pool-claims", ID], dependencies);
     expect(json.value).toMatchObject({
@@ -3887,10 +4361,12 @@ describe("Tasks v2 terminal verbs", () => {
       reason: "policy.perTask",
       funding: { reason: "policy.perTask" },
     });
+    expect(result.value).not.toHaveProperty("funding.state");
+    expect(result.value).not.toHaveProperty("next");
     expect(chain.fund).not.toHaveBeenCalled();
     expect(await readFile(join(home, "spend-ledger.json"), "utf8").catch(() => null)).toBeNull();
   });
-  it("preserves the created task when T7 cannot yet fund a fresh post", async () => {
+  it("preserves the created task when hosted funding is unavailable", async () => {
     const { v2FundingUnavailable } = await import("../../core/src/tasks/fixtures/tasks-v2.js");
     const client = fakeClient({
       post: vi.fn(async () => ({
@@ -3904,7 +4380,10 @@ describe("Tasks v2 terminal verbs", () => {
     expect(result.code).toBe(1);
     expect(result.value).toMatchObject({
       workOrder: { id: ID },
-      funding: v2FundingUnavailable,
+      ok: false,
+      error: { code: v2FundingUnavailable.error },
+      funding: { ...v2FundingUnavailable, state: "not_started" },
+      next: { command: `vapi task fund ${ID}` },
       postingMovesMoney: false,
     });
   });
@@ -4153,18 +4632,20 @@ function v2TestMoney() {
     line: `$100.00 gross · $5.00 fee · $95.00 net · escrow ${ESCROW}`,
   };
 }
-function v2TestOperation(): import("@vapi-network/core/tasks").TaskV2Operation {
+function v2TestOperation(
+  step: import("@vapi-network/core/tasks").TaskV2Operation["step"] = "v2-approve",
+): import("@vapi-network/core/tasks").TaskV2Operation {
   return {
     id: KEY,
     kind: "tasks-v2-write" as const,
     state: "confirmed" as const,
-    step: "v2-approve" as const,
+    step,
     expectedActor: ADDRESS,
     transactionHash: `0x${"ab".repeat(32)}` as `0x${string}`,
     plan: {
       version: "work-transaction-plan-v2" as const,
       operationId: KEY,
-      step: "v2-approve" as const,
+      step,
       chainId: 8453,
       network: "eip155:8453",
       from: ADDRESS,
@@ -4230,6 +4711,8 @@ it("passes the original post funding key and prepared operation through an appro
     f.dependencies,
   );
   expect(result.code).toBe(3);
+  expect(result.value).not.toHaveProperty("funding.state");
+  expect(result.value).not.toHaveProperty("next");
   expect(post).toHaveBeenCalledWith(expect.any(Object), { idempotencyKey: KEY });
   expect(executeV2).toHaveBeenCalledWith(
     expect.objectContaining({ preparationKey: KEY, prepared: expect.objectContaining(prepared) }),
@@ -4906,5 +5389,832 @@ describe("vapi task profile and offer", () => {
     const result = await invoke(["profile", "--photo", join(home, "missing.png")], dependencies);
     expect(result.code).toBe(1);
     expect(result.value).toMatchObject({ ok: false, error: { code: "not_signed_in" } });
+  });
+});
+
+describe("pool result contract", () => {
+  const claimant = "0x2222222222222222222222222222222222222222";
+  const hash = `0x${"ab".repeat(32)}` as const;
+  const poolPost = [
+    "post",
+    "--title",
+    "Build a page",
+    "--brief",
+    "-",
+    "--deadline",
+    "48h",
+    "--shape",
+    "pool",
+    "--reward-per-claim",
+    "20",
+    "--budget",
+    "100",
+    "--gate",
+    "open",
+    "--open-check",
+    "vapi-id",
+    "--verifier",
+    "poster",
+    "--fund",
+    "--yes",
+  ];
+  const retryMessage =
+    "vAPI has not indexed this pool yet. This is normal for a few minutes after funding. Nothing was paid or changed. Run the command again, or add --wait.";
+  const notIndexed = () =>
+    Response.json({ code: "pool_not_indexed" }, { status: 409, statusText: "Conflict" });
+  const denied = () =>
+    Response.json(
+      { code: "pool_claims_denied", message: "Pool claims unavailable." },
+      { status: 422 },
+    );
+  const emptyClaims = { workOrderId: ID, claims: [] };
+  const fundingPreparation = {
+    orderId: ID,
+    kind: "transaction" as const,
+    operation: { ...v2TestOperation("v2-fund"), plan: null },
+  };
+
+  function clock(dependencies: CliDependencies) {
+    let time = NOW.getTime();
+    dependencies.now = () => new Date(time);
+    const sleep = vi.fn(async (ms: number) => {
+      time += ms;
+    });
+    dependencies.tasks!.sleep = sleep;
+    return sleep;
+  }
+
+  async function poolTransport(responses: Array<() => Response>) {
+    const { dependencies } = await fixture();
+    dependencies.tasks!.client = createTasksClient;
+    const sleep = clock(dependencies);
+    const fetchImpl = vi.fn<typeof fetch>(async () => {
+      const response = responses.shift();
+      if (!response) throw new Error("Unexpected pool read");
+      return response();
+    });
+    dependencies.fetchImpl = fetchImpl;
+    return { dependencies, fetchImpl, sleep };
+  }
+
+  async function confirmedV2(
+    shape: "task" | "bounty" | "pool",
+    poolClaims: NonNullable<TasksClient["poolClaims"]>,
+    step: "v2-fund" | "v2-pay-claim" = "v2-fund",
+    transactionHash = v2TestOperation().transactionHash,
+  ) {
+    const { v2PoolVapiIdTerms } = await import("../../core/src/tasks/fixtures/tasks-v2.js");
+    const view = order();
+    view.workOrder.terms = taskTermsSchema.parse(
+      shape === "pool"
+        ? v2PoolVapiIdTerms
+        : shape === "bounty"
+          ? {
+              shape,
+              bounty: {
+                winners: 2,
+                rewardPerWinnerBaseUnits: "50000000",
+                deadlineAt: NOW.toISOString(),
+              },
+            }
+          : { shape },
+    );
+    const f = await fixture(
+      true,
+      fakeClient({
+        poolClaims,
+        getOrder: vi.fn(async () => view),
+        prepareV2: vi.fn(async () => fundingPreparation),
+        post: vi.fn(async () => ({ task: view, funding: fundingPreparation })),
+      }),
+    );
+    f.dependencies.readStdin = async () => BRIEF;
+    f.dependencies.tasks!.rpcFor = () =>
+      ({
+        readContract: async () => {
+          throw new Error("No public limit in this fixture.");
+        },
+      }) as unknown as import("viem").PublicClient;
+    const result = {
+      ok: true as const,
+      orderId: ID,
+      money: v2TestMoney(),
+      operation: { ...v2TestOperation(step), transactionHash },
+      lifecycle: null,
+      nextAction: null,
+    };
+    const executeV2 = vi.fn(async () => result);
+    f.dependencies.tasks!.chain = { ...missingTasksChain, executeV2 };
+    return { ...f, executeV2, result, sleep: clock(f.dependencies) };
+  }
+
+  it.each([
+    ["pool conflict", notIndexed, "pool_not_indexed"],
+    ["malformed JSON", () => new Response("{"), "http_200"],
+    ["empty 200", () => new Response(null), "http_200"],
+    ["schema-invalid 200", () => Response.json({ workOrderId: ID, claims: {} }), "http_200"],
+    ["another server code", denied, "pool_claims_denied"],
+  ] as const)("returns exit 1 and one JSON error for %s", async (_label, response, code) => {
+    const f = await poolTransport([response]);
+    const result = await invoke(["pool-claims", ID], f.dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({ ok: false, error: { code } });
+    if (code === "pool_not_indexed") {
+      expect(result.value).toEqual({
+        ok: false,
+        error: { code, message: retryMessage, retryable: true },
+      });
+    } else {
+      expect(result.value!.error).not.toHaveProperty("retryable");
+    }
+    expect(f.fetchImpl).toHaveBeenCalledOnce();
+    expect(f.sleep).not.toHaveBeenCalled();
+  });
+
+  it("keeps --timeout unsupported for a pool read without --wait", async () => {
+    const f = await poolTransport([notIndexed]);
+    const result = await invoke(["pool-claims", ID, "--timeout", "4s"], f.dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toEqual({
+      ok: false,
+      error: { code: "usage_error", message: "Unknown option --timeout." },
+    });
+    expect(f.fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("retries pool claims until indexed and returns the successful read", async () => {
+    const f = await poolTransport([notIndexed, notIndexed, () => Response.json(emptyClaims)]);
+    const result = await invoke(["pool-claims", ID, "--wait"], f.dependencies);
+    expect(result.code).toBe(0);
+    expect(result.value).toMatchObject({ ...emptyClaims, wait: { reached: true, waitedMs: 6000 } });
+    expect(f.fetchImpl).toHaveBeenCalledTimes(3);
+    expect(f.sleep.mock.calls).toEqual([[3000], [3000]]);
+  });
+
+  it.each(["4s", new Date(NOW.getTime() + 4000).toISOString()])(
+    "reports a retryable pool conflict and time waited after timeout %s",
+    async (timeout) => {
+      const f = await poolTransport([notIndexed, notIndexed]);
+      const result = await invoke(
+        ["pool-claims", ID, "--wait", "--timeout", timeout],
+        f.dependencies,
+      );
+      expect(result.code).toBe(1);
+      expect(result.value).toEqual({
+        ok: false,
+        error: {
+          code: "pool_not_indexed",
+          message: expect.stringContaining("4s"),
+          retryable: true,
+        },
+      });
+      expect(f.fetchImpl).toHaveBeenCalledTimes(2);
+      expect(f.sleep.mock.calls).toEqual([[3000], [1000]]);
+    },
+  );
+
+  it.each([true, false])("preserves Retry-After on a pool conflict (wait: %s)", async (wait) => {
+    const withRetryAfter = (seconds: string) => () =>
+      Response.json(
+        { code: "pool_not_indexed" },
+        { status: 409, headers: { "Retry-After": seconds } },
+      );
+    const f = await poolTransport(
+      wait ? [withRetryAfter("30"), withRetryAfter("60")] : [withRetryAfter("60")],
+    );
+    const result = await invoke(
+      ["pool-claims", ID, ...(wait ? ["--wait", "--timeout", "4s"] : [])],
+      f.dependencies,
+    );
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({
+      ok: false,
+      retryAfter: "60",
+      error: {
+        code: "pool_not_indexed",
+        message: expect.stringContaining("Retry after 60 seconds."),
+        retryable: true,
+      },
+    });
+  });
+
+  it("stops a pool read wait at the first other server error", async () => {
+    const f = await poolTransport([notIndexed, denied]);
+    const result = await invoke(["pool-claims", ID, "--wait"], f.dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toEqual({
+      ok: false,
+      error: { code: "pool_claims_denied", message: "Pool claims unavailable." },
+    });
+    expect(f.fetchImpl).toHaveBeenCalledTimes(2);
+    expect(f.sleep).toHaveBeenCalledExactlyOnceWith(3000);
+  });
+
+  it.each([hash, null])(
+    "waits for the selected payout with operation hash %s",
+    async (operationHash) => {
+      const { v2PoolClaims } = await import("../../core/src/tasks/fixtures/tasks-v2.js");
+      const read = v2PoolClaims.claims[0];
+      const correct = {
+        ...read,
+        proof: [...read.proof],
+        media: [...read.media],
+        confirmedPayout: { ...read.confirmedPayout, txHash: hash.toUpperCase() },
+      };
+      const poolClaims = vi
+        .fn<NonNullable<TasksClient["poolClaims"]>>()
+        .mockRejectedValueOnce(new TasksClientError("http", "Conflict", 409, "pool_not_indexed"))
+        .mockResolvedValueOnce({ workOrderId: ID, claims: [{ ...correct, claimant: ADDRESS }] })
+        .mockResolvedValueOnce({
+          workOrderId: ID,
+          claims: [
+            {
+              ...correct,
+              confirmedPayout:
+                operationHash === null ? null : { ...correct.confirmedPayout, txHash: "0xdead" },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ workOrderId: ID, claims: [correct] });
+      const f = await confirmedV2("pool", poolClaims, "v2-pay-claim", operationHash);
+      const result = await invoke(["claim", ID, "--claimant", claimant], f.dependencies);
+      expect(result.code).toBe(0);
+      expect(result.value).toMatchObject({
+        ok: true,
+        operation: { step: "v2-pay-claim", state: "confirmed" },
+        wait: { reached: true, target: "payout-indexed", waitedMs: 9000 },
+      });
+      expect(f.executeV2).toHaveBeenCalledOnce();
+      expect(poolClaims).toHaveBeenCalledTimes(4);
+    },
+  );
+
+  it("skips payout reads with --no-wait", async () => {
+    const poolClaims = vi.fn(async () => emptyClaims);
+    const f = await confirmedV2("pool", poolClaims, "v2-pay-claim");
+    const result = await invoke(["claim", ID, "--claimant", claimant, "--no-wait"], f.dependencies);
+    expect(result.code).toBe(0);
+    expect(result.value).not.toHaveProperty("wait");
+    expect(poolClaims).not.toHaveBeenCalled();
+    expect(f.executeV2).toHaveBeenCalledOnce();
+  });
+
+  it.each(["claim", "fund", "post"] as const)(
+    "keeps confirmed %s successful with a single JSON document after a wait timeout or read error",
+    async (verb) => {
+      for (const readError of [false, true]) {
+        const poolClaims = vi.fn<NonNullable<TasksClient["poolClaims"]>>();
+        if (readError)
+          poolClaims.mockRejectedValue(
+            new TasksClientError("http", "Unavailable", 422, "claims_unavailable"),
+          );
+        else if (verb === "claim") poolClaims.mockResolvedValue(emptyClaims);
+        else
+          poolClaims.mockRejectedValue(
+            new TasksClientError("http", "Conflict", 409, "pool_not_indexed"),
+          );
+        const f = await confirmedV2(
+          "pool",
+          poolClaims,
+          verb === "claim" ? "v2-pay-claim" : "v2-fund",
+        );
+        const args =
+          verb === "post"
+            ? poolPost
+            : verb === "fund"
+              ? ["fund", ID]
+              : ["claim", ID, "--claimant", claimant];
+        const result = await invoke([...args, "--timeout", "4s"], f.dependencies);
+        expect(result.code).toBe(0);
+        expect(result.value).toMatchObject({
+          ok: true,
+          wait: {
+            reached: false,
+            target: verb === "claim" ? "payout-indexed" : "pool-indexed",
+            waitedMs: readError ? 0 : 4000,
+            ...(readError ? { error: { code: "claims_unavailable" } } : {}),
+          },
+        });
+        expect(result.stderr).toContain(
+          verb === "claim"
+            ? `The payout is confirmed (${hash}). ${readError ? "vAPI could not be read (claims_unavailable)" : "vAPI has not listed it under pool-claims yet after 4s"}; do not pay this wallet again. Check later with vapi task pool-claims ${ID} --wait.`
+            : `Funding is confirmed. ${readError ? "vAPI could not be read (claims_unavailable)" : "vAPI has not indexed the pool yet after 4s"}; do not fund or post again. Check later with vapi task pool-claims ${ID} --wait.`,
+        );
+        expect(f.executeV2).toHaveBeenCalledOnce();
+        expect(poolClaims).toHaveBeenCalledTimes(readError ? 1 : 2);
+      }
+    },
+  );
+
+  it.each([
+    ["claim", ["claim", ID, "--claimant", claimant], "payout-indexed"],
+    ["fund", ["fund", ID], "pool-indexed"],
+    ["post", poolPost, "pool-indexed"],
+  ] as const)(
+    "keeps confirmed %s successful when the indexing sleep rejects",
+    async (verb, args, target) => {
+      const poolClaims = vi
+        .fn<NonNullable<TasksClient["poolClaims"]>>()
+        .mockRejectedValue(new TasksClientError("http", "Conflict", 409, "pool_not_indexed"));
+      const f = await confirmedV2(
+        "pool",
+        poolClaims,
+        verb === "claim" ? "v2-pay-claim" : "v2-fund",
+      );
+      const clockSleep = f.sleep.getMockImplementation()!;
+      f.sleep.mockImplementationOnce(async (ms) => {
+        await clockSleep(ms);
+        throw verb === "fund"
+          ? Object.assign(new Error("Sleep interrupted"), { code: "v1_order" })
+          : new Error("Sleep interrupted");
+      });
+      const result = await invoke([...args, "--timeout", "4s"], f.dependencies);
+      expect(result.code).toBe(0);
+      expect(result.value).toMatchObject({
+        ok: true,
+        operation: { id: KEY, state: "confirmed" },
+        wait: {
+          reached: false,
+          target,
+          waitedMs: 3000,
+          error: { code: verb === "fund" ? "v1_order" : "wait_failed" },
+        },
+      });
+      expect(result.value).not.toHaveProperty("next");
+      expect(f.executeV2).toHaveBeenCalledOnce();
+      expect(poolClaims).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["fund", "post"] as const)(
+    "reports when confirmed pool funding via %s is indexed",
+    async (verb) => {
+      const poolClaims = vi
+        .fn<NonNullable<TasksClient["poolClaims"]>>()
+        .mockRejectedValueOnce(new TasksClientError("http", "Conflict", 409, "pool_not_indexed"))
+        .mockResolvedValueOnce(emptyClaims);
+      const f = await confirmedV2("pool", poolClaims);
+      const result = await invoke(
+        [...(verb === "post" ? poolPost : ["fund", ID]), "--timeout", "4s"],
+        f.dependencies,
+      );
+      expect(result.code).toBe(0);
+      expect(result.value).toMatchObject({
+        ok: true,
+        operation: { step: "v2-fund", state: "confirmed" },
+        wait: { reached: true, target: "pool-indexed", waitedMs: 3000 },
+      });
+      expect(f.executeV2).toHaveBeenCalledOnce();
+      expect(poolClaims).toHaveBeenCalledTimes(2);
+      expect(
+        (
+          await invoke(
+            [...(verb === "post" ? poolPost : ["fund", ID]), "--no-wait"],
+            f.dependencies,
+          )
+        ).value,
+      ).not.toHaveProperty("wait");
+      expect(poolClaims).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each(["task", "bounty"] as const)(
+    "preserves the V2 %s funding JSON without pool reads",
+    async (shape) => {
+      const poolClaims = vi.fn(async () => emptyClaims);
+      const f = await confirmedV2(shape, poolClaims);
+      const funded = await invoke(["fund", ID, "--timeout", "4s"], f.dependencies);
+      expect(funded.stdout).toEqual([
+        JSON.stringify({ command: "task fund", wallet: "worker", ...f.result }),
+      ]);
+      const posted = await invoke(
+        [
+          ...(shape === "bounty"
+            ? postArgs.filter((arg) => arg !== "--amount" && arg !== "100")
+            : postArgs),
+          ...(shape === "bounty"
+            ? [
+                "--shape",
+                "bounty",
+                "--winners",
+                "2",
+                "--reward-per-winner",
+                "50",
+                "--choice-window",
+                "86400",
+              ]
+            : []),
+          "--fund",
+          "--yes",
+          "--timeout",
+          "4s",
+        ],
+        f.dependencies,
+      );
+      expect(posted.value).toEqual({
+        command: "task post",
+        wallet: "worker",
+        ...(await f.client.getOrder(ID)),
+        ...f.result,
+        funding: f.result,
+        postingMovesMoney: true,
+      });
+      expect(poolClaims).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["claim", ["--claimant", claimant]],
+    ["fund", []],
+  ] as const)("rejects a zero timeout for %s before the operation executes", async (verb, args) => {
+    const f = await confirmedV2(
+      "pool",
+      vi.fn(async () => emptyClaims),
+    );
+    expect((await invoke([verb, ID, ...args, "--timeout", "0s"], f.dependencies)).value).toEqual({
+      ok: false,
+      error: {
+        code: "usage_error",
+        message:
+          "The duration or timestamp must be in the future and within the supported date range.",
+      },
+    });
+    expect(f.executeV2).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["insufficient_gas", { nothingSigned: true }, "not_started"],
+    ["insufficient_usdc", { nothingSigned: true }, "not_started"],
+    ["insufficient_gas", undefined, "unknown"],
+    ["transaction_reverted", undefined, "unknown"],
+  ] as const)(
+    "returns recovery state and next command for %s after a successful post",
+    async (code, details, state) => {
+      const f = await confirmedV2(
+        "pool",
+        vi.fn(async () => emptyClaims),
+      );
+      const message = "Funding error from the local executor.";
+      f.executeV2.mockRejectedValue(new TaskOperationError(code, message, undefined, details));
+      const result = await invoke(poolPost, f.dependencies);
+      expect(result.code).toBe(1);
+      expect(result.value).toMatchObject({
+        ok: false,
+        workOrder: { id: ID },
+        error: { code, message },
+        funding: { state },
+        next: { command: `vapi task ${state === "unknown" ? "show" : "fund"} ${ID}` },
+      });
+      const human = await invoke(poolPost, f.dependencies, false);
+      if (state === "not_started") {
+        expect(human.stdout.slice(-3)).toEqual([
+          `Posted task ${ID}.`,
+          `Funding did not start: ${message}`,
+          `The task exists; do not post it again. Add the missing funds to the wallet, then run vapi task fund ${ID}.`,
+        ]);
+      } else {
+        expect(human.stdout.slice(-3)).toEqual([
+          `Posted task ${ID}.`,
+          `Funding did not complete: ${message}`,
+          `The task exists; do not post it again. Check vapi task show ${ID} first. Only if it is not funded, run vapi task fund ${ID}: it shows the amount before anything is signed.`,
+        ]);
+      }
+    },
+  );
+
+  it("reports funding did not start when the hosted preparation reports insufficient gas", async () => {
+    const f = await confirmedV2(
+      "pool",
+      vi.fn(async () => emptyClaims),
+    );
+    vi.mocked(f.client.post!).mockResolvedValue({
+      task: order(),
+      funding: { error: "insufficient_gas" },
+    });
+    const json = await invoke(poolPost, f.dependencies);
+    expect(json.value).toMatchObject({
+      ok: false,
+      funding: { state: "not_started" },
+      next: { command: `vapi task fund ${ID}` },
+    });
+    const result = await invoke(poolPost, f.dependencies, false);
+    expect(result.code).toBe(1);
+    expect(result.stdout.slice(-3)).toEqual([
+      `Posted task ${ID}.`,
+      "Funding did not start: Funding unavailable: insufficient_gas.",
+      `The task exists; do not post it again. Add the missing funds to the wallet, then run vapi task fund ${ID}.`,
+    ]);
+    expect(f.executeV2).not.toHaveBeenCalled();
+  });
+
+  async function submittedPoolFunding() {
+    const { v2PoolVapiIdTerms } = await import("../../core/src/tasks/fixtures/tasks-v2.js");
+    const terms = taskTermsSchema.parse({
+      ...v2PoolVapiIdTerms,
+      pool: {
+        ...v2PoolVapiIdTerms.pool,
+        rewardPerClaimBaseUnits: "20000000",
+        budgetBaseUnits: "100000000",
+      },
+    });
+    const deadlineAt = new Date(NOW.getTime() + 172_800_000).toISOString();
+    const account = privateKeyToAccount(`0x${"11".repeat(32)}`);
+    const pin = getTrustedTasksV2Deployment(8453);
+    const view = order();
+    Object.assign(view.workOrder, {
+      clientAddress: account.address,
+      terms,
+      market: { budget: { network: "eip155:8453", amountBaseUnits: "100000000" }, deadlineAt },
+      v2State: {
+        escrow: ESCROW,
+        feeBp: 500,
+        totalBaseUnits: "100000000",
+        paidBaseUnits: "0",
+        refundedBaseUnits: "0",
+        milestones: [],
+      },
+    });
+    const submitted = {
+      ...fundingPreparation,
+      operation: {
+        ...fundingPreparation.operation,
+        state: "submitted" as const,
+        expectedActor: account.address,
+      },
+    };
+    const hostedFailure = "Hosted confirmation temporarily unavailable.";
+    const getOrder = vi.fn(async () => view);
+    const createOrder = vi.fn();
+    const post = vi.fn(async () => ({ task: view, funding: submitted }));
+    const prepareV2 = vi.fn(async () => {
+      throw new Error("A second preparation must not be requested.");
+    });
+    const f = await fixture(
+      true,
+      fakeClient({
+        post,
+        getOrder,
+        createOrder,
+        prepareV2,
+        signV2: vi.fn(),
+        confirmV2Signature: vi.fn(),
+      }),
+    );
+    f.dependencies.readStdin = async () => BRIEF;
+    f.dependencies.tasks!.rpcFor = () =>
+      ({
+        readContract: async () => {
+          throw new Error("No public limit in this fixture.");
+        },
+      }) as unknown as import("viem").PublicClient;
+    await writeProfile(f.home);
+    const pending = createPendingTransactions(f.home);
+    const journalAction = 'v2:{"action":"fund"}';
+    const operationV2 = vi
+      .fn<NonNullable<TasksClient["operationV2"]>>()
+      .mockRejectedValueOnce(new TasksClientError("http", hostedFailure, 503, "operation_pending"))
+      .mockImplementationOnce(async () => {
+        expect(await pending.preparation(ID, journalAction)).toMatchObject({
+          idempotencyKey: KEY,
+          operationId: submitted.operation.id,
+          preparedV2: { operation: { id: submitted.operation.id, transactionHash: hash } },
+        });
+        return { ...submitted, operation: { ...submitted.operation, state: "confirmed" } };
+      });
+    f.client.operationV2 = operationV2;
+    const sign = vi.spyOn(account, "signTransaction");
+    const signTyped = vi.spyOn(account, "signTypedData");
+    const send = vi.fn();
+    const reads: Record<string, unknown> = {
+      paymentToken: pin.usdc,
+      isPool: true,
+      FACTORY: pin.bountyPoolFactoryV1,
+      USDC: pin.usdc,
+      poster: account.address,
+      verifier: account.address,
+      budget: 100000000n,
+      feeBp: 500,
+      rewardPerClaim: 20000000n,
+      deadline: BigInt(Date.parse(deadlineAt) / 1000),
+      gate: 1,
+      termsHash: acceptedV2TermsHash(view, pin, 0n),
+      predictPool: ESCROW,
+      maxPoolBudget: 500000000n,
+      balanceOf: 200000000n,
+    };
+    const rpc = {
+      getChainId: async () => 8453,
+      readContract: async ({ functionName }: { functionName: string }) => {
+        if (!(functionName in reads)) throw new Error(`Unexpected RPC read ${functionName}`);
+        return reads[functionName];
+      },
+      getBalance: async () => 1n,
+      sendRawTransaction: send,
+    };
+    const executeV2 = createTaskV2Executor({
+      account,
+      client: f.client,
+      pending,
+      rpcFor: () => rpc as unknown as import("viem").PublicClient,
+      sleep: clock(f.dependencies),
+      now: f.dependencies.now!,
+    });
+    f.dependencies.tasks!.chain = { ...missingTasksChain, executeV2 };
+    return {
+      f,
+      getOrder,
+      view,
+      submitted,
+      pending,
+      journalAction,
+      post,
+      createOrder,
+      prepareV2,
+      operationV2,
+      sign,
+      signTyped,
+      send,
+      hostedFailure,
+    };
+  }
+
+  it.each(postedCutoffCases)(
+    "verifies a %s posted cutoff before funding",
+    async (scenario, requested, returned) => {
+      const funding = poolPostFunding(scopeProposer, ID, returned);
+      const f = await fixture(true, fakeClient(funding.client));
+      f.dependencies.readStdin = async () => BRIEF;
+      f.dependencies.tasks!.rpcFor = funding.rpcFor;
+      f.dependencies.tasks!.chain = {
+        ...missingTasksChain,
+        executeV2: funding.executor(f.home, () => NOW),
+      };
+      const args = [
+        "post",
+        "--title",
+        "Record a proof",
+        "--brief",
+        "-",
+        "--deadline",
+        "48h",
+        "--shape",
+        "pool",
+        "--reward-per-claim",
+        "0.10",
+        "--budget",
+        "0.50",
+        "--gate",
+        "open",
+        "--open-check",
+        "vapi-id",
+        "--verifier",
+        "poster",
+        "--fund",
+        "--yes",
+        "--no-wait",
+        ...(requested === undefined ? [] : ["--claims-close", requested]),
+      ];
+      const result = await invoke(args, f.dependencies);
+      expect(funding.client.post.mock.calls[0]?.[0]).toMatchObject(
+        requested === undefined ? { shape: "pool" } : { claimsCloseAt: "2026-10-09T12:00:00.000Z" },
+      );
+      if (requested === undefined)
+        expect(funding.client.post.mock.calls[0]?.[0]).not.toHaveProperty("claimsCloseAt");
+      if (scenario === "matching") {
+        expect(result.code, JSON.stringify(result.value)).toBe(0);
+        expect(result.value).toMatchObject({
+          ok: true,
+          operation: { step: "v2-fund", state: "confirmed" },
+        });
+        expect(funding.sign).toHaveBeenCalledOnce();
+        expect(funding.send).toHaveBeenCalledOnce();
+      } else {
+        expect(result.code, JSON.stringify(result.value)).toBe(1);
+        expect(result.value).toMatchObject({
+          ok: false,
+          error: { code: "v2_plan_mismatch" },
+          funding: { state: "refused" },
+          next: { command: `vapi task show ${ID}` },
+        });
+        expect(funding.sign).not.toHaveBeenCalled();
+        expect(funding.send).not.toHaveBeenCalled();
+      }
+      expect(funding.signTyped).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps confirmed operation progress when the order refresh after post funding fails", async () => {
+    const { f, getOrder, view, submitted, operationV2, sign, signTyped, send } =
+      await submittedPoolFunding();
+    let confirmed = false;
+    operationV2.mockReset().mockImplementation(async () => {
+      confirmed = true;
+      return { ...submitted, operation: { ...submitted.operation, state: "confirmed" } };
+    });
+    getOrder.mockImplementation(async () => {
+      if (confirmed)
+        throw new TasksClientError("http", "Order refresh unavailable", 503, "order_unavailable");
+      return view;
+    });
+    const result = await invoke(poolPost, f.dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({
+      ok: false,
+      workOrder: { id: ID },
+      error: {
+        code: "order_unavailable",
+        operation: { id: submitted.operation.id, step: "v2-fund", state: "confirmed" },
+      },
+      funding: { state: "unknown" },
+      next: { command: `vapi task show ${ID}` },
+    });
+    expect(operationV2).toHaveBeenCalledOnce();
+    expect(sign).not.toHaveBeenCalled();
+    expect(signTyped).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("resumes a failed post's saved funding under its original key without creating another task or paying again", async () => {
+    const {
+      f,
+      pending,
+      journalAction,
+      post,
+      createOrder,
+      prepareV2,
+      operationV2,
+      submitted,
+      sign,
+      signTyped,
+      send,
+      hostedFailure,
+    } = await submittedPoolFunding();
+    const failed = await invoke([...poolPost, "--no-wait"], f.dependencies, false);
+    expect(failed.code).toBe(1);
+    expect(await pending.preparation(ID, journalAction)).toMatchObject({ idempotencyKey: KEY });
+    f.dependencies.tasks!.randomUUID = () => PROPOSAL_ID;
+    const funded = await invoke(["fund", ID, "--yes", "--no-wait"], f.dependencies);
+    expect(funded.code, JSON.stringify({ failed: failed.stdout, funded })).toBe(0);
+    expect(funded.value).toMatchObject({
+      ok: true,
+      operation: { state: "confirmed", transactionHash: hash },
+    });
+    expect(post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ fund: true }), {
+      idempotencyKey: KEY,
+    });
+    expect(createOrder).not.toHaveBeenCalled();
+    expect(prepareV2).not.toHaveBeenCalled();
+    expect(operationV2.mock.calls.map(([id, mode, body]) => [id, mode, body])).toEqual(
+      Array.from({ length: 2 }, () => [
+        submitted.operation.id,
+        "reconcile",
+        { step: "v2-fund", transactionHash: hash },
+      ]),
+    );
+    expect(sign).not.toHaveBeenCalled();
+    expect(signTyped).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(failed.stdout.slice(-3)).toEqual([
+      `Posted task ${ID}.`,
+      `Funding did not complete: ${hostedFailure}`,
+      `The task exists; do not post it again. Check vapi task show ${ID} first. Only if it is not funded, run vapi task fund ${ID}: it shows the amount before anything is signed.`,
+    ]);
+  });
+
+  it("documents both pool wait modes in CLI help", () => {
+    for (const help of [HELP, TASK_HELP]) {
+      expect(help).toMatch(/vapi task pool-claims <id> \[--wait \[--timeout <duration>\]\]/u);
+      expect(help).toMatch(
+        /vapi task claim <id> --claimant <addr> \[--no-wait\] \[--timeout 120s\]/u,
+      );
+      expect(help).toContain(
+        'For "not_started", use vapi task fund <id>. For "unknown", check vapi task show <id> first.',
+      );
+    }
+  });
+
+  it("reads a pool with vAPI ID terms and a claim's image proof through CLI transport", async () => {
+    const { v2PoolVapiIdTerms, v2PoolLifecycle, v2PoolImageClaims } =
+      await import("../../core/src/tasks/fixtures/tasks-v2.js");
+    const { dependencies } = await fixture();
+    delete dependencies.tasks!.client;
+    dependencies.fetchImpl = vi.fn<typeof fetch>(async (input) =>
+      new URL(String(input)).pathname.endsWith("/pool/claims")
+        ? Response.json(v2PoolImageClaims)
+        : Response.json({
+            result: {
+              structuredContent: {
+                workOrder: { ...order().workOrder, terms: v2PoolVapiIdTerms },
+                lifecycle: v2PoolLifecycle,
+              },
+            },
+          }),
+    );
+    expect((await invoke(["show", ID], dependencies)).value).toMatchObject({
+      workOrder: { terms: { pool: { openCheck: "vapi-id" } } },
+    });
+    expect((await invoke(["pool-claims", ID], dependencies)).value).toMatchObject(
+      v2PoolImageClaims,
+    );
   });
 });

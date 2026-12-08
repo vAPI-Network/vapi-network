@@ -468,6 +468,57 @@ export async function releaseSpend(
   });
 }
 
+type TaskFundingReservationLookup = {
+  ledgerPath: string;
+  wallet: WalletName;
+  taskKey: string;
+  reservationId: string;
+  now: Date;
+};
+
+function matchesTaskFundingReservation(
+  entry: z.infer<typeof spendReservationSchema>,
+  input: TaskFundingReservationLookup,
+) {
+  return (
+    entry.id === input.reservationId &&
+    entry.kind === "escrow-funding" &&
+    (entry.taskKey === undefined || entry.taskKey === input.taskKey)
+  );
+}
+
+/** Whether this preparation has reserved funding spend on any stored day. */
+export async function hasTaskFundingReservation(input: TaskFundingReservationLookup) {
+  const rows = await readStoredSpendLedgerRows(input.ledgerPath, input.now, true);
+  return rows.some(
+    (row) =>
+      row.wallet === input.wallet &&
+      row.reservations?.some((entry) => matchesTaskFundingReservation(entry, input)),
+  );
+}
+
+/** Releases the exact reservation after its funding authorization is proven unusable. */
+export async function releaseTaskFundingReservation(
+  input: TaskFundingReservationLookup,
+): Promise<void> {
+  await withLedgerLock(input.ledgerPath, async () => {
+    const rows = await readStoredSpendLedgerRows(input.ledgerPath, input.now, true);
+    let released = false;
+    for (const row of rows) {
+      if (row.wallet !== input.wallet) continue;
+      const reservation = row.reservations?.find((entry) =>
+        matchesTaskFundingReservation(entry, input),
+      );
+      if (!reservation) continue;
+      const remaining = BigInt(row.spentAtomic) - BigInt(reservation.amountAtomic);
+      row.spentAtomic = (remaining > 0n ? remaining : 0n).toString();
+      row.reservations = row.reservations!.filter((entry) => entry !== reservation);
+      released = true;
+    }
+    if (released) await writeLedgerAtomically(input.ledgerPath, rows);
+  });
+}
+
 function parseAtomicCap(value: string, label: string): bigint {
   if (!/^\d+$/.test(value)) {
     throw new Error(`Invalid ${label} spend cap ${JSON.stringify(value)}.`);

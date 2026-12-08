@@ -14,11 +14,12 @@ import {
   zeroHash,
 } from "viem";
 import { z } from "zod";
+import { EIP3009_AUTHORIZATION_STATE_ABI } from "../authorization-state.js";
 import { canonicalJson } from "./canonical-json.js";
 import { getTrustedTasksDurations } from "./trusted-deployments.js";
 import { DEFAULT_ACCEPTANCE_WINDOW_SECONDS } from "./scope-terms.js";
 import { freezeScopeTerms } from "./scope-terms.js";
-import { declaredTermsFields } from "./v2.js";
+import { declaredTaskTermsSchema, declaredTermsFields } from "./v2.js";
 import { TaskOperationError } from "./operation-support.js";
 import {
   escrowFactoryV2Abi,
@@ -84,6 +85,14 @@ const tokenAbi = parseAbi([
   "function name() view returns (string)",
   "function version() view returns (string)",
 ]);
+const fundingAuthorizationMessage = z.strictObject({
+  from: address,
+  to: address,
+  value: uint,
+  validAfter: uint,
+  validBefore: uint,
+  nonce: hash,
+});
 const authorizationTypes = {
   ReceiveWithAuthorization: [
     { name: "from", type: "address" },
@@ -217,7 +226,7 @@ export function acceptedV2TermsHash(
   reviewWindow: bigint,
 ) {
   const order = view.workOrder;
-  const terms = z.object(declaredTermsFields).parse(order.terms);
+  const terms = declaredTaskTermsSchema.parse(order.terms);
   const market = z
     .object({ budget: z.object({ network: z.string(), amountBaseUnits: z.string() }) })
     .parse(order.market);
@@ -505,7 +514,14 @@ export async function verifyV2Target(
   knownTarget?: Address,
   /** The funding is already mined, so no deadline can make it unsafe to sign: nothing is signed. */
   fundingMined = false,
+  expectedClaimsCloseAt?: string | null,
 ): Promise<VerifiedV2Target> {
+  const order = view.workOrder;
+  if (
+    expectedClaimsCloseAt !== undefined &&
+    (order.terms?.claimsCloseAt ?? null) !== expectedClaimsCloseAt
+  )
+    return v2GuardFailure("The order's claim cutoff differs from the posted cutoff.");
   const operation = taskV2OperationResponseSchema.safeParse(current);
   const intent = taskV2IntentSchema.safeParse(current);
   // The API returns no plan once a step is submitted or confirmed, and while a recovery scan
@@ -535,7 +551,6 @@ export async function verifyV2Target(
   const rpc = options.rpcFor(chainId);
   if ((await rpc.getChainId()) !== chainId)
     return v2GuardFailure("The RPC chain differs from the locally pinned V2 chain.");
-  const order = view.workOrder;
   const pool = order.terms?.shape === "pool";
   const bounty = order.terms?.shape === "bounty";
   const factory = pool ? pin.bountyPoolFactoryV1 : pin.escrowFactoryV2;
@@ -763,6 +778,45 @@ export async function verifyV2Target(
   };
 }
 
+/** Check the nonce at a confirmed block whose timestamp proves expiry. */
+export async function isV2FundingAuthorizationExpiredUnused(
+  options: TasksChainOptions,
+  intent: z.infer<typeof taskV2IntentSchema>,
+) {
+  const { domain, message: raw, primaryType } = intent.typedData;
+  const message = fundingAuthorizationMessage.parse(raw);
+  const pin = getTrustedTasksV2Deployment(domain.chainId, {
+    overrides: options.trustedV2Deployments,
+    env: options.env,
+    notice: options.onV2UntrustedOverride,
+  });
+  if (
+    primaryType !== "ReceiveWithAuthorization" ||
+    !same(message.from, options.account.address) ||
+    !same(domain.verifyingContract, pin.usdc) ||
+    domain.name !== pin.usdcName ||
+    domain.version !== pin.usdcVersion
+  )
+    return false;
+  const rpc = options.rpcFor(domain.chainId);
+  if ((await rpc.getChainId()) !== domain.chainId) return false;
+  const confirmations = options.confirmations ?? 2;
+  if (!Number.isSafeInteger(confirmations) || confirmations < 1) return false;
+  const safe = (await rpc.getBlockNumber({ cacheTime: 0 })) - BigInt(confirmations - 1);
+  if (safe < 0n) return false;
+  const block = await rpc.getBlock({ blockNumber: safe });
+  if (!block.hash || block.timestamp <= message.validBefore) return false;
+  return (
+    (await rpc.readContract({
+      address: domain.verifyingContract,
+      abi: EIP3009_AUTHORIZATION_STATE_ABI,
+      functionName: "authorizationState",
+      args: [message.from, message.nonce],
+      blockNumber: safe,
+    })) === false && (await rpc.getBlock({ blockNumber: safe })).hash === block.hash
+  );
+}
+
 export async function verifyV2TypedData(
   target: VerifiedV2Target,
   intent: z.infer<typeof taskV2IntentSchema>,
@@ -784,16 +838,7 @@ export async function verifyV2TypedData(
         target.milestones.map((m) => m.deadline),
         block.timestamp,
       );
-    const message = z
-      .strictObject({
-        from: address,
-        to: address,
-        value: uint,
-        validAfter: uint,
-        validBefore: uint,
-        nonce: hash,
-      })
-      .parse(typed.message);
+    const message = fundingAuthorizationMessage.parse(typed.message);
     // The hosted authorization starts at 0 and expires within the hour; only its end is bounded.
     if (
       typed.primaryType !== "ReceiveWithAuthorization" ||

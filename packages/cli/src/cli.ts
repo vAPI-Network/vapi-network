@@ -258,7 +258,7 @@ Usage:
   vapi agent pause <name> [--json]
   vapi agent resume <name> [--json]
   vapi agent revoke <name> [--json]
-  vapi dashboard [--account <name>] [--no-browser] [--json]
+  vapi dashboard [--account <name>] [--no-browser] [--no-link] [--json]
   vapi login [--account <name>] [--label <name>] [--publish] [--no-browser] [--json]
   vapi logout [--account <name>] [--json]
   vapi whoami [--account <name>] [--json]
@@ -280,13 +280,16 @@ Usage:
   vapi task show <id> [--account <name>] [--json]
   vapi task pending [--account <name>] [--json]
   vapi task checkin <id> --status on-track|blocked|need-input [--note <text>] [--link <url>] [--account <name>] [--json]
-  vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
+  vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--claims-close <duration|ISO>] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
+  vapi task profile [--name <text> --bio <file|-> --skill <text>...] [--language <name>...] [--location <text>] [--photo <path>|--remove-photo] [--account <name>] [--json]
+  vapi task offer [<offerId>] [--title <text>] [--description <file|->] [--package <tier>:<usd>:<time>:<summary>...] [--category general-digital|software-api|research-data|design-content] [--skill <tag>...] [--pause|--resume] [--account <name>] [--json]
   vapi task propose <id> --price <usd> --duration <duration> --note <text> [--account <name>] [--json]
   vapi task submit <id> [--proof <https-url>...] [--file <path>...] [--withdraw] [--proposal-id <id>] [--account <name>] [--json]
   vapi task milestone <id> --index N submit|approve|reject|finalize|close-rejected [--proof <https-url>...] [--file <path>...] [--proof-json <file>] [--note <text>] [--reason <text>] [--json]
   vapi task cancel <id> offer|remainder|expire|pool [--json]
-  vapi task claim <id> --claimant <addr> [--json]
-  vapi task pool-claims <id> [--account <name>] [--json]
+  vapi task claim <id> --claimant <addr> [--no-wait] [--timeout 120s] [--json]
+  vapi task pool-claims <id> [--wait [--timeout <duration>]] [--download <dir>] [--account <name>] [--json]
+  vapi task pool-claim-file <taskId> <claimId> <fileId> [--out <path>] [--force] [--account <name>] [--json]
   vapi task award <id> [<proposalId>|--worker <addr>|--winners a,b,c] [--account <name>] [--json]
   vapi task sign <id> [--action award-consent|split-consent|bump-consent-nonce --index N --to-worker <base-units> --new-nonce N] [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
   vapi task fund <id> [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
@@ -337,6 +340,8 @@ Usage:
   vapi mcp [--account <name>] [--json]
   vapi mcp install <claude-code|claude-desktop|cursor|codex> [--home <dir>] [--registry <url>] [--no-link] [--json]
   vapi serve [--json]
+  vapi status [--json]
+    Show account, wallet, vault and spend status. Bare \`vapi\` does the same.
   vapi version [--json]
   vapi help [--json]
 
@@ -351,6 +356,8 @@ Solana listings remain searchable; inspect and pay return \`unsupported_network\
 \`vapi docs\` asks the public vAPI documentation assistant; \`vapi docs search\` searches documentation excerpts and \`vapi docs read\` reads one Markdown page. They need no account, wallet or payment.
 
 \`vapi task --help\` lists task options and availability. Task exit codes: 0 ok, 1 error or invalid usage, 2 policy refusal, 3 approval needed in non-interactive mode. Tasks V2 is live on Base mainnet. Posting moves money only with --fund; task and daily caps apply before signing.
+
+If post --fund creates a task and funding fails, follow next.command. For "not_started", use vapi task fund <id>. For "unknown", check vapi task show <id> first. Fund the existing task only if it is unfunded. Do not post again.
 
 \`vapi check <url>\` grades an x402 API's 402 without paying: status, transport, declared version and its required fields, the exact scheme, canonical USDC, payTo, maxTimeoutSeconds, advertised extensions, and the origin's /.well-known/x402. It looks for OpenAPI beside the checked path, at /openapi.json, then through same-origin service-desc links in /.well-known/api-catalog. No wallet, no payment, no registry call. It exits 1 when a rule fails. A 402 that answers with Stripe/Tempo's MPP challenge (WWW-Authenticate: Payment) is recognised and reported as transport mpp; vapi pay cannot pay it.
 
@@ -436,6 +443,10 @@ export async function runCli(
 
     let exitCode: number;
     switch (command) {
+      case "status":
+        await statusCommand(args.slice(1), json, io, dependencies);
+        exitCode = 0;
+        break;
       case "init":
         await initCommand(args.slice(1), json, io, dependencies);
         exitCode = 0;
@@ -634,14 +645,16 @@ export async function runCli(
       if (error instanceof SpendCapExceededError) {
         runIo.stdout(JSON.stringify({ error: error.toJSON(), exitCode: 1 }));
       } else if (taskInvocation) {
+        const taskCode =
+          error instanceof UsageError ? "usage_error" : (errorCodeOf(error) ?? "task_error");
         runIo.stdout(
           JSON.stringify({
             ok: false,
             ...(error instanceof TaskCommandError ? error.details : {}),
             error: {
-              code:
-                error instanceof UsageError ? "usage_error" : (errorCodeOf(error) ?? "task_error"),
+              code: taskCode,
               message,
+              ...(taskCode === "pool_not_indexed" ? { retryable: true } : {}),
             },
           }),
         );

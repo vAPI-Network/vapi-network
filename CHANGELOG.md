@@ -12,6 +12,34 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Fixed
+
+- `vapi status` now shows the status screen. Before, the command the ceiling-sweep errors name failed with `Unknown command "status"`; only a bare `vapi` showed status.
+
+## 0.18.0 - 2026-12-04
+
+Reward pools gain a claim cutoff, claim times and evidence downloads, and pool claims, payouts and funding wait for vAPI to index them.
+
+### Added
+
+- `vapi task post --claims-close <time|duration>` and `claimsCloseAt` in MCP `tasks.post` set an optional claim cutoff before a reward pool's payout deadline. Funding is refused before signing when the posted cutoff differs from the one you asked for.
+- `vapi task pool-claims` and MCP `tasks.pool-claims` show when vAPI recorded each claim.
+- `vapi task pool-claim-file` and `vapi task pool-claims --download <dir>` save and verify claim evidence through a fresh link per file. MCP gains `tasks.pool-claim-media`.
+- `vapi task pool-claims --wait` and `waitSeconds` in MCP can wait for the pool to appear. Unindexed pool reads report `pool_not_indexed` with `retryable: true`.
+- CLI claim payouts and V2 pool funding wait for indexing by default. The MCP `tasks.claim` wait is optional. A confirmed payment remains successful if the wait expires or a read fails.
+
+### Fixed
+
+- After a funding failure on a created task, `post --fund` and MCP `tasks.post` set `next.command` to `vapi task fund <id>` when a local balance check stopped funding before signing. An unknown outcome points to `vapi task show <id>` so you can check the existing task before funding it.
+
+## 0.17.5 - 2026-12-03
+
+`vapi task fund` can renew an expired, unused USDC authorization without counting the replacement twice against spend caps.
+
+### Fixed
+
+- `vapi task fund` can request a new USDC authorization after vAPI or confirmed chain state proves an earlier authorization expired unused, including when a pool was already created or the signer was interrupted. The replacement counts once against spend caps.
+
 ## 0.17.4 - 2026-12-02
 
 Pools with claims work in the CLI: `vapi task claim`, `show`, `cancel … pool` and `board` read them again.

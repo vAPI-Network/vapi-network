@@ -1,6 +1,6 @@
 ---
 name: vapi
-version: 0.17.4
+version: 0.18.0
 description: >-
   Pay for one API call at a time, in USDC, from the agent's own wallet. Search
   vAPI Call before writing a scraper, before asking the user to sign up for an
@@ -45,7 +45,7 @@ Check the wallet:
 vapi balance --json
 ```
 
-- **No wallet yet** (`No wallet yet. Run vapi init.`). Ask the user to run `vapi setup` in their own terminal. It creates the device vault, shows the recovery phrase to them, and links the wallet to their owner wallet. If the user asks you to create it, `vapi init --json` does so with the phrase hidden; the user then runs `vapi backup` in their terminal before funding it. Never ask for, print or store the phrase.
+- **No wallet yet** (`No wallet yet. Run vapi init.`). Ask the user to run `vapi setup` in their own terminal. It creates the device vault, shows the recovery phrase to them, and links the wallet to their owner wallet. If the user asks you to create it, run `vapi setup --json` instead: it performs the same onboarding with the phrase hidden; the user then runs `vapi backup` in their terminal before funding it. Never ask for, print or store the phrase.
 - **Balance is zero.** Run `vapi fund`. It opens a page where the user pays by card, sends USDC on Base from a wallet, or bridges from another chain.
 - **Caps.** A new account may spend $0.10 per call and $1.00 per day. `vapi accounts caps <account>` shows the current values.
 
@@ -134,6 +134,8 @@ vapi accounts caps <account> --per-call 0.50 --per-day 5
 | Insufficient USDC                                                             | Run `vapi fund` and tell the user the address and amount.                                                                                                                        |
 
 Exit codes are `0` for success, `1` for an operational failure and `2` for invalid usage.
+Task commands use `1` for invalid usage, `2` for a policy refusal and `3` when approval
+is needed, so read the code before retrying a failed task command.
 
 ## Slow providers
 

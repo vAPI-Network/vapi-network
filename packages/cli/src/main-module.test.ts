@@ -1,10 +1,18 @@
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { runCli } from "./cli.js";
 import { isMainModule } from "./main-module.js";
 
 const dirs: string[] = [];
@@ -49,4 +57,29 @@ describe("isMainModule", () => {
     expect(isMainModule(undefined, url)).toBe(false);
     expect(isMainModule("/does/not/exist", url)).toBe(false);
   });
+});
+
+it("sets the executable exit status to the failing task command's return code", async () => {
+  const args = ["task", "pool-claims", "--json"];
+  const code = await runCli(args, { stdout: vi.fn(), stderr: vi.fn() });
+  expect(code).toBe(1);
+  const publishedEntry = readFileSync(
+    new URL("../../vapi-network/src/cli.ts", import.meta.url),
+    "utf8",
+  );
+  expect(publishedEntry).toMatch(/^process\.exitCode = await runCliWithUpdateCheck\(\);$/mu);
+
+  const { argv, exitCode } = process;
+  const stdout = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    process.argv = [process.execPath, fileURLToPath(new URL("./bin.ts", import.meta.url)), ...args];
+    process.exitCode = 0;
+    await import("./bin.js");
+    expect(process.exitCode).toBe(code);
+    expect(stdout).toHaveBeenCalledOnce();
+  } finally {
+    process.argv = argv;
+    process.exitCode = exitCode;
+    stdout.mockRestore();
+  }
 });

@@ -93,6 +93,12 @@ export type TasksRequestOptions = { signal?: AbortSignal };
 /** Retain the same key when retrying the same mutation. The client never retries automatically. */
 export type TasksMutationOptions = TasksRequestOptions & { idempotencyKey: string };
 
+type TaskV2OperationBody = {
+  step: string;
+  transactionHash?: string;
+  proof?: "expired-authorization";
+};
+
 const tasksClientErrorBrand = Symbol.for("@vapi-network/core/TasksClientError");
 
 export class TasksClientError extends Error {
@@ -107,7 +113,13 @@ export class TasksClientError extends Error {
   }
 
   constructor(
-    readonly code: "invalid_input" | "http" | "invalid_response" | "network" | "timeout",
+    readonly code:
+      | "invalid_input"
+      | "http"
+      | "invalid_response"
+      | "network"
+      | "timeout"
+      | "pool_claim_media_insecure",
     message: string,
     readonly status?: number,
     readonly serverCode?: string,
@@ -294,6 +306,8 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
           );
           issue = branch[0];
         }
+        if (issue?.code === "custom" && issue.params?.code === "pool_claim_media_insecure")
+          throw new TasksClientError("pool_claim_media_insecure", issue.message);
         const path = issue?.path.join(".") || "<root>";
         throw new TasksClientError(
           "invalid_response",
@@ -381,7 +395,7 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
     operationV2(
       id: string,
       mode: "transaction" | "reconcile" | "recover" | "abandon",
-      body: { step: string; transactionHash?: string },
+      body: TaskV2OperationBody,
       call: TasksMutationOptions,
     ) {
       input(taskV2StepSchema, body.step);
@@ -696,6 +710,20 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
         throw new TasksClientError("invalid_response", "Pool claims are for another work order.");
       return result;
     },
+    async poolClaimMedia(id: string, claimId: string, fileId: string) {
+      const result = await request(
+        `/v1/work-orders/${segment(id)}/pool/claims/${segment(claimId)}/media/${segment(fileId)}`,
+        "GET",
+        tasksResponseSchemas.poolClaimMedia,
+      );
+      if (
+        result.workOrderId.toLowerCase() !== id.toLowerCase() ||
+        result.claimId.toLowerCase() !== claimId.toLowerCase() ||
+        result.fileId.toLowerCase() !== fileId.toLowerCase()
+      )
+        throw new TasksClientError("invalid_response", "The media link is for a different file.");
+      return result;
+    },
     chainState(id: string, call: TasksRequestOptions = {}) {
       return request(
         `/v1/work-orders/${segment(id)}/chain-state`,
@@ -912,7 +940,7 @@ export type TasksClient = {
   operationV2?(
     id: string,
     mode: "transaction" | "reconcile" | "recover" | "abandon",
-    body: { step: string; transactionHash?: string },
+    body: TaskV2OperationBody,
     call: TasksMutationOptions,
   ): Promise<
     | z.infer<typeof taskV2OperationResponseSchema>
@@ -1041,6 +1069,11 @@ export type TasksClient = {
   ): Promise<TaskResponse<"resolveUnmatchedEscrow">>;
   /** Claims on a pool, for its poster or verifier: proof, checker status and confirmed payout. */
   poolClaims?(id: string, call?: TasksRequestOptions): Promise<TaskResponse<"poolClaims">>;
+  poolClaimMedia?(
+    id: string,
+    claimId: string,
+    fileId: string,
+  ): Promise<TaskResponse<"poolClaimMedia">>;
   chainState(id: string, call?: TasksRequestOptions): Promise<TaskResponse<"chainState">>;
   createUpload(
     input: CreateUploadInput,
@@ -1105,6 +1138,7 @@ export type TasksClientV2 = TasksClient &
       | "pending"
       | "questions"
       | "poolClaims"
+      | "poolClaimMedia"
       | "ask"
       | "answer"
       | "reply"

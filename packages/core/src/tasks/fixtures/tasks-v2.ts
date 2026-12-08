@@ -104,6 +104,7 @@ export const v2PoolClaims = {
   claims: [
     {
       claimId: "33333333-3333-4333-8333-333333333333",
+      claimedAt: null,
       claimant: "0x2222222222222222222222222222222222222222",
       proof: [{ preset: "text", value: "phantom_alice" }],
       checker: { status: "paid" },
@@ -119,6 +120,7 @@ export const v2PoolClaims = {
     },
     {
       claimId: "44444444-4444-4444-8444-444444444444",
+      claimedAt: null,
       claimant: "0x3333333333333333333333333333333333333333",
       proof: [{ preset: "text", value: "phantom_bob" }],
       checker: { status: "queued" },
@@ -127,3 +129,21 @@ export const v2PoolClaims = {
     },
   ],
 } as const;
+
+const poolImageId = "55555555-5555-4555-8555-555555555555";
+export const v2PoolImageClaims = {
+  workOrderId: V2_TASK_ID,
+  claims: [
+    {
+      ...v2PoolClaims.claims[1],
+      proof: [{ preset: "media", value: poolImageId }],
+      media: [
+        {
+          fileId: poolImageId,
+          downloadUrl: "https://example.com/image.jpg",
+          expiresInSeconds: 300,
+        },
+      ],
+    },
+  ],
+};
