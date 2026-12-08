@@ -1221,6 +1221,22 @@ export async function routerChat(
   }
 }
 
+/**
+ * Fixed copy for a Router chat answer that is not OK. Built from the status and
+ * the caller's own model id only: Router error bodies can carry upstream text
+ * (an upstream's billing notice, for one) that must not reach the user.
+ */
+export function routerChatFailureMessage(status: number, model: string): string {
+  const name = JSON.stringify(model.length > 100 ? `${model.slice(0, 100)}…` : model);
+  if (status === 400 || status === 404 || status === 422) {
+    return `The vAPI Router did not accept the request for model ${name} (HTTP ${status}). Check the model with \`vapi router models\`, or try another model.`;
+  }
+  if (status === 402 || (status >= 500 && status <= 599)) {
+    return `The provider behind model ${name} is unavailable right now (HTTP ${status}). This is on the vAPI side and the request was not charged. Retry later, or pick another model from \`vapi router models\`.`;
+  }
+  return `The vAPI Router request for model ${name} failed with HTTP ${status}.`;
+}
+
 async function sendRouterChat(
   deps: RouterClientDeps,
   routerBaseUrl: string,
@@ -1285,7 +1301,7 @@ async function sendRouterChat(
     }
     throw new RouterClientError(
       "http",
-      `vAPI Router returned HTTP ${response.status}.`,
+      routerChatFailureMessage(response.status, request.model),
       response.status,
     );
   }

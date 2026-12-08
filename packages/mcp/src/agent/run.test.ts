@@ -13,7 +13,11 @@ import {
   type VapiConfig,
 } from "@vapi-network/core";
 import { AGENT_LINK_REVOKED_MESSAGE } from "@vapi-network/core/agent-link";
-import { RouterClientError, ROUTER_NO_COMPUTE_MESSAGE } from "@vapi-network/core/router-client";
+import {
+  RouterClientError,
+  routerChatFailureMessage,
+  ROUTER_NO_COMPUTE_MESSAGE,
+} from "@vapi-network/core/router-client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { UNTRUSTED_NOTICE } from "./guards.js";
@@ -87,6 +91,32 @@ describe("runAgent", () => {
     deps.chat = vi.fn().mockRejectedValue(new RouterClientError("http", "upstream-secret"));
     const result = await runAgent("Do work", deps);
     expect(result.stoppedBecause.detail).toBe("The vAPI Router request failed.");
+  });
+
+  it("explains an empty upstream from the status and the agent's model, not the Router body", async () => {
+    // 2026-12-08: an empty upstream account answered 402 with its own billing notice.
+    const deps = await agentDeps([]);
+    deps.chat = vi
+      .fn()
+      .mockRejectedValue(
+        new RouterClientError("http", "Visit upstream-secret to add credits", 402),
+      );
+    const result = await runAgent("Do work", deps);
+    expect(result.stoppedBecause).toEqual({
+      type: "stopped",
+      reason: "error",
+      detail: routerChatFailureMessage(402, deps.profile.model),
+    });
+    expect(result.stoppedBecause.detail).toContain("is unavailable right now (HTTP 402)");
+    expect(result.stoppedBecause.detail).not.toContain("upstream-secret");
+  });
+
+  it("points a rejected request at the model list", async () => {
+    const deps = await agentDeps([]);
+    deps.chat = vi.fn().mockRejectedValue(new RouterClientError("http", "upstream-secret", 400));
+    const result = await runAgent("Do work", deps);
+    expect(result.stoppedBecause.detail).toContain("did not accept the request for model");
+    expect(result.stoppedBecause.detail).toContain("vapi router models");
   });
 
   it("returns a generated run id and uses an injected id in lifecycle audit records", async () => {

@@ -1,6 +1,7 @@
 import { AGENT_LINK_REVOKED_MESSAGE } from "@vapi-network/core/agent-link";
 import {
   RouterClientError,
+  routerChatFailureMessage,
   routerPurchaseView,
   ROUTER_KEY_REVOKED_MESSAGE,
   ROUTER_NO_COMPUTE_MESSAGE,
@@ -694,7 +695,7 @@ export async function runAgent(task: string, deps: RunAgentDeps): Promise<RunAge
       if (hasErrorCode(error, "budget_exhausted")) {
         return await stop("router_budget", routerBudgetDetail(error));
       }
-      return await stop("error", routerErrorDetail(error));
+      return await stop("error", routerErrorDetail(error, profile.model));
     }
     if (reply.refill !== undefined) recordRefill(reply.refill);
     if (reply.toolCalls.length === 0) {
@@ -924,7 +925,7 @@ function routerBudgetDetail(error: unknown): string {
   return "Today's Router allowance is used up.";
 }
 
-function routerErrorDetail(error: unknown): string {
+function routerErrorDetail(error: unknown, model: string): string {
   if (hasErrorCode(error, "not_linked")) {
     return error instanceof Error && error.message === AGENT_LINK_REVOKED_MESSAGE
       ? AGENT_LINK_REVOKED_MESSAGE
@@ -938,6 +939,17 @@ function routerErrorDetail(error: unknown): string {
     (error.code === "refill_pending" || error.refill !== undefined)
   ) {
     return error.message;
+  }
+  if (error instanceof RouterClientError && error.code === "rate_limited") {
+    return "The vAPI Router is rate limited. Wait and retry shortly.";
+  }
+  if (
+    error instanceof RouterClientError &&
+    error.code === "http" &&
+    typeof error.status === "number"
+  ) {
+    // Rebuilt from status and model: the error message itself is not trusted copy.
+    return routerChatFailureMessage(error.status, model);
   }
   return "The vAPI Router request failed.";
 }
