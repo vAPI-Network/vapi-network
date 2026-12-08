@@ -140,8 +140,8 @@ tool that creates or retires a Call registry listing. The tool list is in [docs/
 
 ## What you can do
 
-| Surface      | What it does                                                                             | Guide                                                        |
-| ------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Surface      | What it does                                                                             | Guide                                                                                                             |
+| ------------ | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | Call         | Discover, check, publish and pay for x402 APIs.                                          | [docs/call.md](https://github.com/vAPI-Network/vapi-network/blob/main/docs/call.md)                               |
 | Router       | Use vAPI Router for model access and balance.                                            | [docs/router.md](https://github.com/vAPI-Network/vapi-network/blob/main/docs/router.md)                           |
 | Coding tools | Run Claude Code and Codex on your daily Compute allowance.                               | [docs/code.md](https://github.com/vAPI-Network/vapi-network/blob/main/docs/code.md)                               |
@@ -220,13 +220,13 @@ See [the desktop release guide](https://github.com/vAPI-Network/vapi-network/blo
 
 ## Support and community
 
-| You have                             | Go to                                                                             |
-| ------------------------------------ | --------------------------------------------------------------------------------- |
-| A bug in the CLI, MCP server or SDK  | [Open an issue](https://github.com/vAPI-Network/vapi-network/issues/new/choose)   |
-| A question or an idea                | [GitHub Discussions](https://github.com/vAPI-Network/vapi-network/discussions)    |
-| An account, points or quest question | [Discord](https://discord.gg/vapinetwork) or [Telegram](https://t.me/vapinetwork) |
-| An API you want listed on vAPI Call  | `vapi publish`, described in [docs/call.md](https://github.com/vAPI-Network/vapi-network/blob/main/docs/call.md#publish-an-api)        |
-| A vulnerability                      | security@vapinetwork.ai, described in [SECURITY.md](https://github.com/vAPI-Network/vapi-network/blob/main/SECURITY.md)                |
+| You have                             | Go to                                                                                                                           |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| A bug in the CLI, MCP server or SDK  | [Open an issue](https://github.com/vAPI-Network/vapi-network/issues/new/choose)                                                 |
+| A question or an idea                | [GitHub Discussions](https://github.com/vAPI-Network/vapi-network/discussions)                                                  |
+| An account, points or quest question | [Discord](https://discord.gg/vapinetwork) or [Telegram](https://t.me/vapinetwork)                                               |
+| An API you want listed on vAPI Call  | `vapi publish`, described in [docs/call.md](https://github.com/vAPI-Network/vapi-network/blob/main/docs/call.md#publish-an-api) |
+| A vulnerability                      | security@vapinetwork.ai, described in [SECURITY.md](https://github.com/vAPI-Network/vapi-network/blob/main/SECURITY.md)         |
 
 [SUPPORT.md](https://github.com/vAPI-Network/vapi-network/blob/main/SUPPORT.md) says what to include so a report can be answered in one round.
 
