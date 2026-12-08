@@ -24,7 +24,7 @@ vAPI Network is not related to Vapi.ai, the voice AI company.
 
 ## Quickstart
 
-This README describes client 0.18.0. `npm view vapi-network version` shows the latest published release.
+This README describes client 0.18.1. `npm view vapi-network version` shows the latest published release.
 The client needs Node.js 22 or newer.
 
 ```bash
@@ -120,7 +120,7 @@ weather API":
 vapi mcp install <claude-code|claude-desktop|cursor|codex>
 ```
 
-Call the same client from TypeScript (needs a local wallet first — run
+Call the same client from TypeScript (needs a local wallet first: run
 `vapi setup`, or `vapi init` for a non-interactive setup; with no
 `account`, the client uses your default account):
 

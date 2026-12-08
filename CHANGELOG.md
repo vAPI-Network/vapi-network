@@ -12,11 +12,17 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+## 0.18.1 - 2026-12-08
+
+`vapi status` works as a command, the main help lists every command, and `vapi router chat` explains answers cut off by the token limit.
+
 ### Fixed
 
 - `vapi status` now shows the status screen. Before, the command the ceiling-sweep errors name failed with `Unknown command "status"`; only a bare `vapi` showed status.
 - The README quickstart now gives a setup command you can paste into Bash or Zsh.
 - `vapi router chat` says on stderr when the model reached its token limit, instead of printing an empty or cut-off answer with no explanation. A reasoning model can spend the whole `--max-tokens` budget on thinking and return no text. `--json` and MCP `router.chat` report the Router's stop reason as `finishReason`.
+- `vapi help` lists `vapi task profile`, `vapi task offer` and the `--no-link` flag of `vapi dashboard`, which worked but were missing from the main help.
+- Passphrase hints name `--account` instead of the deprecated `--wallet` flag, for example `vapi unlock --account <name>`.
 
 ## 0.18.0 - 2026-12-04
 

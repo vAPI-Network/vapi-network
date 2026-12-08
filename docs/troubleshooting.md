@@ -37,7 +37,7 @@ Some agent sandboxes send traffic through an egress proxy that refuses OAuth tok
 
 Inspecting or paying a Solana listing returns `unsupported_network`. Solana listings stay searchable; vault payments on Solana arrive in a later release.
 
-`URL hostname "<host>" is not allowed; private or internal destinations require allowPrivateNetwork true in the vAPI config.` DNS answers with private or proxy addresses (for example `198.18.0.0/15`) behind a local proxy or container egress gateway, so the public-URL guard blocks even vAPI's own hosts (`api.vapinetwork.ai`, `docs.vapinetwork.ai`, `mainnet.base.org`). Fix DNS so the host resolves to its public addresses, or — only on a machine you trust — set `"allowPrivateNetwork": true` in the existing `~/.vapi/config.json`. See [Configuration](./configuration.md).
+`URL hostname "<host>" is not allowed; private or internal destinations require allowPrivateNetwork true in the vAPI config.` DNS answers with private or proxy addresses (for example `198.18.0.0/15`) behind a local proxy or container egress gateway, so the public-URL guard blocks even vAPI's own hosts (`api.vapinetwork.ai`, `docs.vapinetwork.ai`, `mainnet.base.org`). Fix DNS so the host resolves to its public addresses, or, only on a machine you trust, set `"allowPrivateNetwork": true` in the existing `~/.vapi/config.json`. See [Configuration](./configuration.md).
 
 If you sent ETH to an agent account by mistake, the account still holds it on Base. Send it back minus the Base network fee:
 
