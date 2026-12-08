@@ -20,6 +20,7 @@ const UNKNOWN_OPTION = "--vapi-alignment-probe";
 const source = await readFile(new URL("./cli.ts", import.meta.url), "utf8");
 const accountsSource = await readFile(new URL("./accounts.ts", import.meta.url), "utf8");
 const swarmSource = await readFile(new URL("./swarm.ts", import.meta.url), "utf8");
+const taskSource = await readFile(new URL("./task.ts", import.meta.url), "utf8");
 
 /**
  * The `case "…"` labels of one switch, told apart by indentation. Prettier
@@ -83,6 +84,19 @@ describe("the help text and runCli list the same commands", () => {
 
   it("documents every accounts subcommand accountsCommand dispatches", () => {
     expect([...helpAccountSubcommands].sort()).toEqual([...caseLabels(accountsSource, 4)].sort());
+  });
+
+  it("lists every task subcommand TASK_HELP lists, with the dashboard flags its parser accepts", () => {
+    const taskHelpVerbs = new Set(
+      [...taskSource.matchAll(/^ {2}vapi task ([a-z-]+)/gm)].map((match) => match[1]!),
+    );
+    const helpTaskVerbs = new Set(
+      usageLines()
+        .filter(({ command }) => command === "task")
+        .map(({ subcommand }) => subcommand),
+    );
+    expect([...helpTaskVerbs].sort()).toEqual([...taskHelpVerbs].sort());
+    expect(HELP).toContain("vapi dashboard [--account <name>] [--no-browser] [--no-link] [--json]");
   });
 
   it("documents every swarm subcommand swarmCommand dispatches", () => {

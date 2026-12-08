@@ -24,18 +24,19 @@ reports/              what vapi report writes
 
 `keystore.json` is retired by the device-vault migration. See the [wallet guide](wallets.md#migration-from-05) for legacy files.
 
-| Variable                 | What it does                                                                                                                     |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `VAPI_HOME`              | Use a different directory instead of `~/.vapi`                                                                                   |
-| `VAPI_WALLET`            | The account to use when no `--account` is given                                                                                  |
-| `VAPI_REGISTRY_URL`      | Replace the registry base; canonical discovery paths derive from it                                                              |
-| `VAPI_VAULT_PASSWORD`    | Supply the password for a protected device vault in unattended use, and the encrypted secrets file on machines without a keyring |
-| `VAPI_KEYSTORE_PASSWORD` | Legacy keystore passphrase; deprecated alias for a vault password                                                                |
-| `VAPI_API_KEY`           | Registry key for human publishing or CI; overrides the OS secret store and config fallback                                       |
-| `VAPI_NO_SECRETS`        | Set to `1` to refuse recovery phrase and private key exports                                                                     |
-| `VAPI_DEVICE`            | Override the device name sent with account link requests                                                                         |
-| `VAPI_DOCS_URL`          | Override the public documentation origin                                                                                         |
-| `VAPI_NO_UPDATE_CHECK`   | Set to `1` to disable the interactive npm update check                                                                           |
+| Variable                     | What it does                                                                                                                     |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `VAPI_HOME`                  | Use a different directory instead of `~/.vapi`                                                                                   |
+| `VAPI_WALLET`                | The account to use when no `--account` is given                                                                                  |
+| `VAPI_REGISTRY_URL`          | Replace the registry base; canonical discovery paths derive from it                                                              |
+| `VAPI_VAULT_PASSWORD`        | Supply the password for a protected device vault in unattended use, and the encrypted secrets file on machines without a keyring |
+| `VAPI_KEYSTORE_PASSWORD`     | Legacy keystore passphrase; deprecated alias for a vault password                                                                |
+| `VAPI_API_KEY`               | Registry key for human publishing or CI; overrides the OS secret store and config fallback                                       |
+| `VAPI_NO_SECRETS`            | Set to `1` to refuse recovery phrase and private key exports                                                                     |
+| `VAPI_DEVICE`                | Override the device name sent with account link requests                                                                         |
+| `VAPI_DOCS_URL`              | Override the public documentation origin                                                                                         |
+| `VAPI_NO_UPDATE_CHECK`       | Set to `1` to disable the interactive npm update check                                                                           |
+| `VAPI_ARC_GAS_HEADROOM_USDC` | Reserve a non-negative USDC amount (up to 6 decimals) for gas during Arc sweeps; defaults to `0.05`                              |
 
 `config.json` accepts these fields:
 
@@ -120,7 +121,10 @@ to that network's `config.json` entry:
 ```
 
 Arc mainnet uses the default public RPC or `ARC_RPC_URL` and needs no faucet
-configuration.
+configuration. Because Arc pays gas in USDC, `vapi sweep` retains `0.05` USDC
+for gas by default. Set `VAPI_ARC_GAS_HEADROOM_USDC` to a non-negative USDC
+amount with at most 6 decimals to override that reserve; if the account balance
+does not exceed the reserve, the sweep refuses.
 
 Solana listings remain searchable, but the device vault does not support Solana keys yet. Inspecting or paying a Solana listing returns `unsupported_network`. Solana setup through `vapi init --networks base,solana` or `vapi accounts --enable solana` is refused. The network table describes protocol metadata, not released vault payment support.
 

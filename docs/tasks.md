@@ -99,7 +99,7 @@ vapi task --help
 
 The block above is the usage section of `vapi task --help`. `award <id> <proposalId>` awards a V1 proposal and is not available on Base mainnet, which runs V2 only. On mainnet the worker runs `sign --action award-consent` and the poster then runs `award --worker <addr>`. Without `--action`, `sign` is the V1 scope signature. `dispute` and `counter-evidence` take `--index` with `--evidence` on V2 and `--evidence-hash` on V1.
 
-Durations accept `5s`, `10m`, `48h`, `7d`, or an ISO-8601 timestamp. A task deadline and every task milestone deadline must be at least 3 hours ahead when vAPI receives the post. That is one hour of work time on the contract, one hour to award and one hour to fund. The client asks for one minute on top, so the shortest accepted task deadline is `181m`. Bounty and pool posting require at least ten minutes. Before creation and funding, task milestones must also leave the verified contract’s `MIN_WORK_TIME` from the trusted chain clock. Signed proposal and submission terms require a duration between ten minutes and 90 days. USD amounts have up to six decimal places. Webhooks and proof URLs require HTTPS. File proofs use the sha256 returned after upload finalization.
+Durations accept `5s`, `10m`, `48h`, `7d`, or an ISO-8601 timestamp. A task deadline and every task milestone deadline must be at least 3 hours ahead when vAPI receives the post. That is one hour of work time on the contract, one hour to award and one hour to fund. The client asks for one minute on top, so the shortest accepted task deadline is `181m`. Bounty and pool posting require at least ten minutes. Before creation and funding, task milestones must also leave the verified contract’s `MIN_WORK_TIME` from the trusted chain clock. Signed proposal and submission terms require a duration between ten minutes and 90 days. A task or bounty that was posted without a duration fails every `submit` with the signed-terms error above; as a worker you cannot supply one, so ask the poster to fix the task. USD amounts have up to six decimal places. Webhooks and proof URLs require HTTPS. File proofs use the sha256 returned after upload finalization.
 
 Hosted `tasks.confirm` completes signing intents and advances chain operations. It is separate from the local CLI verbs documented above.
 
@@ -146,7 +146,7 @@ Fund, release, refund and resolve-unmatched print gross · fee · net from the d
 
 Delivery accepts 1 to 20 regular files. `--files` may name several paths and may be repeated; directories and other non-regular paths are invalid usage. After upload finalization supplies each file's ID, name, SHA-256 and size, the CLI hashes the note and canonical manifest with the shared manifest algorithm before chain execution. On the V1 path, dispute and counter-evidence accept only an already prepared `0x`-prefixed 64-hex-character evidence hash. The evidence-file hashing format has not been decided, so the CLI does not infer one. On V2, which is the only path on Base mainnet, both take `--index` and `--evidence <text>` and the client checks the hash in the prepared transaction against that text.
 
-Watch polls `events(id, { after: cursor, wait: 0 })`, advances its cursor and ignores duplicate events. `--interval` defaults to `5s` and must be at least one second; `--timeout` defaults to `7d` and must be positive. `--until` accepts `open`, `awarded`, `funded`, `delivered`, `paid`, `released`, `refunded`, `disputed`, `expired`, `closed`, `completed` `cancelled`, `checkin`, `stalled`, `claimed`, `judging` or `milestone`. With `--auto-release`, an amount strictly below `autoReleaseBelowUsd` is released automatically only while the current milestone remains delivered with submitted escrow; historical delivery events for settled or disputed milestones are ignored. An amount at or above that threshold requires interactive approval or exits `3` in non-interactive mode.
+Watch polls `events(id, { after: cursor, wait: 0 })`, advances its cursor and ignores duplicate events. `--interval` defaults to `5s` and must be at least one second; `--timeout` defaults to `7d` and must be positive. `--until` accepts `open`, `awarded`, `funded`, `delivered`, `paid`, `released`, `refunded`, `disputed`, `expired`, `closed`, `completed`, `cancelled`, `checkin`, `stalled`, `claimed`, `judging` or `milestone`. With `--auto-release`, an amount strictly below `autoReleaseBelowUsd` is released automatically only while the current milestone remains delivered with submitted escrow; historical delivery events for settled or disputed milestones are ignored. An amount at or above that threshold requires interactive approval or exits `3` in non-interactive mode.
 
 A route this server does not offer reports `<verb> is not available on this server yet.` with code `not_available` and exit `1`. A `403` with `insufficient_scope` asks you to run `vapi login` again. An explicit missing task remains a missing-task error.
 
@@ -323,6 +323,8 @@ The CLI and MCP share the same policy and core functions. Each CLI verb maps to 
 | `pending`           | `tasks.pending`           |
 | `checkin`           | `tasks.checkin`           |
 | `post`              | `tasks.post`              |
+| `profile`           | `tasks.profile`           |
+| `offer`             | `tasks.offer`             |
 | `propose`           | `tasks.propose`           |
 | `submit`            | `tasks.submit`            |
 | `milestone`         | `tasks.milestone`         |
@@ -339,6 +341,10 @@ The CLI and MCP share the same policy and core functions. Each CLI verb maps to 
 | `dispute`           | `tasks.dispute`           |
 | `counter-evidence`  | `tasks.counter-evidence`  |
 | `resolve-unmatched` | `tasks.resolve-unmatched` |
+| `close-rejected`    | `tasks.close-rejected`    |
+| `bump-consent-nonce` | `tasks.bump-consent-nonce` |
+| `prune-reviewer`    | `tasks.prune-reviewer`    |
+| `prune-reviewers`   | `tasks.prune-reviewers`   |
 | `jury`              | `tasks.jury`              |
 | `vote`              | `tasks.vote`              |
 | `approve-bond`      | `tasks.approve-bond`      |

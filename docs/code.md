@@ -4,7 +4,7 @@ Run Claude Code or Codex on your vAPI Compute allowance. Router and Compute are 
 
 These commands are available since 0.12.0.
 
-Set up a vAPI account with the quickstart above. Install Claude Code or Codex and make its executable available on PATH. Configure
+Set up a vAPI account with the [Quickstart](../README.md#quickstart). Install Claude Code or Codex and make its executable available on PATH. Configure
 vAPI for the tools it finds:
 
 ```bash
