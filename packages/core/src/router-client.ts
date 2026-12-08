@@ -1228,11 +1228,14 @@ export async function routerChat(
  */
 export function routerChatFailureMessage(status: number, model: string): string {
   const name = JSON.stringify(model.length > 100 ? `${model.slice(0, 100)}…` : model);
+  if (status >= 200 && status <= 299) {
+    return `The vAPI Router answered for model ${name}, but the answer could not be read.`;
+  }
   if (status === 400 || status === 404 || status === 422) {
-    return `The vAPI Router did not accept the request for model ${name} (HTTP ${status}). Check the model with \`vapi router models\`, or try another model.`;
+    return `The vAPI Router did not accept the request for model ${name} (HTTP ${status}). Check the model with \`vapi router models\` and the request settings, or try another model.`;
   }
   if (status === 402 || (status >= 500 && status <= 599)) {
-    return `The provider behind model ${name} is unavailable right now (HTTP ${status}). This is on the vAPI side and the request was not charged. Retry later, or pick another model from \`vapi router models\`.`;
+    return `The vAPI Router could not get an answer for model ${name} (HTTP ${status}). Its provider may be unavailable. Try again later, or pick another model from \`vapi router models\`.`;
   }
   return `The vAPI Router request for model ${name} failed with HTTP ${status}.`;
 }

@@ -107,7 +107,15 @@ describe("runAgent", () => {
       reason: "error",
       detail: routerChatFailureMessage(402, deps.profile.model),
     });
-    expect(result.stoppedBecause.detail).toContain("is unavailable right now (HTTP 402)");
+    expect(result.stoppedBecause.detail).toContain("(HTTP 402). Its provider may be unavailable.");
+    expect(result.stoppedBecause.detail).not.toContain("upstream-secret");
+  });
+
+  it("says an unreadable Router answer could not be read instead of HTTP 200", async () => {
+    const deps = await agentDeps([]);
+    deps.chat = vi.fn().mockRejectedValue(new RouterClientError("http", "upstream-secret", 200));
+    const result = await runAgent("Do work", deps);
+    expect(result.stoppedBecause.detail).toContain("but the answer could not be read");
     expect(result.stoppedBecause.detail).not.toContain("upstream-secret");
   });
 
