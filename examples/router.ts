@@ -2,7 +2,7 @@
  * Ask a model through vAPI Router with this machine's wallet: read today's
  * Compute and bought balance, then send one chat request.
  *
- * Run it with `pnpm example:router -- "hello"`. It uses the wallet
+ * Run it with `pnpm example:router "hello"`. It uses the wallet
  * `vapi setup` created (`VAPI_WALLET` or the machine default), which must be
  * linked with `vapi login`. Pass a model id as the second argument; without
  * one it takes the first id `vapi router models` lists. The Router key stays

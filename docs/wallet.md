@@ -1,6 +1,6 @@
 # Wallet
 
-The client keeps one wallet per machine. Its keys exist only encrypted on this machine, spend caps are checked before anything is signed, and your vAPI account can pause or unlink the wallet but can never move its funds. [Getting started](./getting-started.md) covers setup, the account link and funding.
+The client keeps one wallet per machine. In the default local flow its keys exist only encrypted on this machine. Spend caps are checked before a payment or send is signed, and your vAPI account can pause or unlink the wallet but can never move its funds. [Getting started](./getting-started.md) covers setup, the account link and funding.
 
 ## The picture
 
@@ -323,7 +323,7 @@ Every option of one command is checked before anything is stored, so a command w
 
 An account keeps a small working balance. After a settled paid call and whenever the status screen opens, the client attempts an automatic ceiling sweep to the linked owner, or to the treasury for a swarm member. Excess below 0.10 USDC is not swept. The per-day spend cap is the floor, so a 5 USDC ceiling with an 8 USDC daily cap sweeps down to 8 USDC.
 
-The ceiling is 5 USDC for new and existing accounts unless the terminal sets another value. `--ceiling off` disables automatic sweeps. An automatic ceiling sweep returns funds to the linked owner, or to the treasury for a swarm member, and never lowers the account below its per-day cap. Automatic ceiling enforcement and `vapi sweep` refuse to sign while an open movement leg from that account may still settle. Resume the movement first. If it cannot resume, wait for any signed authorization to expire and cancel it from the terminal.
+The ceiling is 5 USDC for new and existing accounts unless the terminal sets another value. `--ceiling off` disables automatic sweeps. An automatic ceiling sweep returns funds to the linked owner, or to the treasury for a swarm member, and never lowers the account below its per-day cap. Spend caps do not limit a sweep. It is signed without a per-call or per-day check, so one sweep can move more than the per-call cap. Automatic ceiling enforcement and `vapi sweep` refuse to sign while an open movement leg from that account may still settle. Resume the movement first. If it cannot resume, wait for any signed authorization to expire and cancel it from the terminal.
 
 Sent ETH by mistake? The wallet keeps the ETH you sent on Base. Send it back minus the Base network fee; a tiny amount may stay behind.
 
@@ -404,7 +404,7 @@ Everything that runs on your machine is in this repository under the Apache-2.0 
 | Funding page   | take a card, wallet or bridge deposit and deliver USDC on Base                |
 | Tasks          | audited task posting and USDC escrow on Base mainnet                          |
 
-A payment to an x402 API does not pass through these services. The client signs it and sends it to the API's own endpoint. Search also reads Coinbase Bazaar, x402scan and a local file, and `VAPI_REGISTRY_URL` points the client at another registry. Every payment identifies this client as `vapi` through x402 `builder-code`; when an API advertises `payment-identifier`, the generated id is kept on that receipt.
+A payment to an x402 API does not pass through these services. The client signs it and sends it to the API's own endpoint. `vapi search`, the MCP `call.search` tool and the SDK's `call.search` query the vAPI registry, which also mirrors some external listings. `VAPI_REGISTRY_URL` points the client at another registry. Your own code can read Coinbase Bazaar or a local JSON file with the adapters in `@vapi-network/sources`. Search can list Solana APIs, but Call refuses to pay them with `unsupported_network`. Every payment identifies this client as `vapi` through x402 `builder-code`; when an API advertises `payment-identifier`, the generated id is kept on that receipt.
 
 ## Migration from 0.5
 
@@ -438,7 +438,7 @@ Next
   vapi accounts add <name>          add an account
 ```
 
-Choose whether to link the account when setup asks.
+Choose whether to link the account when setup asks. The `vapi router chat` hint needs a model id. Run it as `vapi router chat --model <id> "hello"` and list the ids with `vapi router models`.
 
 ## Agents and secrets / audit log
 

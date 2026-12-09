@@ -1,7 +1,7 @@
 # vAPI Network
 
 `vapi-network` gives your agents a non-custodial USDC wallet and four products
-behind it: Call pays any x402 API per request, Router buys model access, Stake
+behind it: Call finds and pays x402 APIs per request, Router buys model access, Stake
 earns daily Compute, and Tasks posts and pays work through audited escrow on
 Base. Keys stay encrypted on your machine, and the CLI, the MCP server and the
 TypeScript SDK share one wallet, one set of spend caps and one receipt ledger.
@@ -46,8 +46,9 @@ Then ask your agent to "search vAPI for a weather API". It calls the local
 ```
 
 `call.inspect` reads a listing's request contract and `call.pay` pays it from
-your wallet under your spend caps. No MCP tool creates or imports keys or
-reveals a recovery phrase. The tool list is in [docs/mcp.md](https://github.com/vAPI-Network/vapi-network/blob/main/docs/mcp.md#tools).
+your wallet under your spend caps. No MCP tool imports a key or returns a private
+key or recovery phrase; `accounts.add` derives a new account inside the local
+vault and returns only its metadata. The tool list is in [docs/mcp.md](https://github.com/vAPI-Network/vapi-network/blob/main/docs/mcp.md#tools).
 
 ## Use it from code
 
@@ -56,26 +57,29 @@ npm i vapi-network
 ```
 
 ```ts
-import { createVapiClient } from "vapi-network";
+import { createVapiClient, type core } from "vapi-network";
 
 const vapi = await createVapiClient();
 const wallet = await vapi.wallet.status();
 console.log(wallet.address, wallet.linked ? `linked to ${wallet.owner}` : "not linked");
 
-const [listing] = (await vapi.call.search("weather")) as Array<{ ref: string }>;
-if (!listing) throw new Error("No listing found.");
-const result = await vapi.call.pay({ id: listing.ref, maxPriceUsd: 0.05 });
-console.log(result.body);
+const hits = (await vapi.call.search("weather")) as core.MarketplaceHit[];
+const api = hits.find((hit) => hit.kind === "api"); // skip offers and open requests
+if (!api) throw new Error("No API found.");
+const contract = await vapi.call.inspect(api.ref);
+console.log(contract.method, contract.url, contract.price, contract.requestSchema);
 ```
 
-The client uses the wallet `vapi setup` created. `vapi.router` covers chat,
+The client uses the wallet `vapi setup` created; search and inspect need no link.
+`vapi.call.pay({ id: api.ref, body, maxPriceUsd: 0.05 })` pays it with a `body`
+that matches the request schema. `vapi.router` covers chat,
 usage, Router balance and an OpenAI-compatible key; [docs/sdk.md](https://github.com/vAPI-Network/vapi-network/blob/main/docs/sdk.md)
 lists every method and [examples/](https://github.com/vAPI-Network/vapi-network/tree/main/examples) has one runnable file per product.
 
 ## Use it from the terminal
 
 ```bash
-vapi search "weather"               # every catalogue, merged, with provenance
+vapi search "weather"               # the vAPI registry, with provenance
 vapi pay <listing-ref> --max 0.02   # quote, check your caps, sign locally, pay
 vapi receipts                       # one line per paid call
 ```
@@ -96,10 +100,13 @@ Payments are in USDC on Base by default; Arc is opt-in. See
 
 ## Safety model
 
-- Keys never leave the machine. The vault is encrypted with a device key in the
-  OS secret store, or with `VAPI_VAULT_PASSWORD` where there is none.
-- Spend policy runs before signing. A call over your per-call or per-day cap
-  stops with `spend_cap_exceeded`, and nothing is signed.
+- In the default local flow, keys never leave the machine. The vault is
+  encrypted with a device key in the OS secret store, or with
+  `VAPI_VAULT_PASSWORD`. The experimental Railway runtime exports a member key
+  to its sandbox only after a warning and `--allow-remote-key`.
+- Spend policy runs before a payment or send is signed. A call over your
+  per-call or per-day cap stops with `spend_cap_exceeded`, and nothing is
+  signed. Automatic ceiling sweeps back to your owner wallet are not capped.
 - Your vAPI account can pause or unlink the wallet. It can never move its funds.
 - Payments go straight to the API. There is no payment proxy and no
   server-side signer. Call and search metrics stay on the machine unless you

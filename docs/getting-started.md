@@ -27,17 +27,25 @@ Choose to create a new wallet, the default, or to restore one from a recovery ph
 vapi setup --import
 ```
 
-Setup ends with the wallet address, the link state, `vapi fund` and three example commands. It does not print the recovery phrase. Run `vapi backup` yourself in a terminal and write the phrase down before you fund the wallet. vAPI cannot recover it.
+Setup ends with the wallet address, the link state, `vapi fund` and three example commands. It prints no secret, so back the wallet up yourself in a terminal before you fund it. vAPI cannot recover it.
+
+A created or restored wallet comes from a recovery phrase. Run `vapi backup` and write the phrase down.
 
 ```bash
 vapi backup
+```
+
+A wallet from `vapi setup --import` is not part of a recovery phrase, and `vapi backup` refuses it. Setup names it `main`. Print its private key and store it offline.
+
+```bash
+vapi export-key --account main
 ```
 
 [Wallet](./wallet.md) covers backup, cloud backup, restore and spend caps.
 
 ## Link your vAPI account
 
-Linking is optional. Answer yes at the second question and setup opens the device link in your browser. Approve it there, and the wallet is linked to your vAPI username. Answer no, or pass `--no-link`, to keep a working local wallet.
+Linking is optional. Answer yes at the second question and setup opens the device link in your browser. Approve it there, and the wallet is linked to your vAPI account. Answer no, or pass `--no-link`, to keep a working local wallet.
 
 ```bash
 vapi login
@@ -88,7 +96,7 @@ or FreeBSD. Releases up to 0.16.1 picked the missing OS store there and failed w
 
 ## Check the result
 
-A bare `vapi`, or `vapi status`, shows the wallet address, the balance, the linked username and the spend limits.
+A bare `vapi`, or `vapi status`, shows the shortened owner address and its link state, then each account with its address, balance and spend limits.
 
 ```bash
 vapi status

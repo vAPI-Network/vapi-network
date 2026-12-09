@@ -15,28 +15,34 @@ npm i vapi-network
 
 The wallet-backed methods below need a local wallet: run `vapi setup`
 first. For a local wallet without prompts, run `vapi setup --yes --no-link --json`.
+Search, inspect and pay work on that unlinked wallet. The Router methods need a
+linked wallet and stop with `not_linked` until you run `vapi login`.
 With no `account`, the client uses your default account. Pass `{ account: "researcher" }`
 only for an agent account you created, as in the
 [agents guide](./experimental/agents.md). The `docs` namespace further down needs
 no wallet.
 
 ```ts
-import { createVapiClient } from "vapi-network";
+import { createVapiClient, type core } from "vapi-network";
 
 const vapi = await createVapiClient();
+
+// Works without a link. Search also returns service offers and open requests.
+const hits = (await vapi.call.search("Base DEX volume")) as core.MarketplaceHit[];
+const api = hits.find((hit) => hit.kind === "api");
+if (!api) throw new Error("No API found.");
+const contract = await vapi.call.inspect(api.ref);
+console.log(contract.method, contract.url, contract.price, contract.requestSchema);
+// Replace {} with the body the schema asks for; a missing key stops with invalid_request.
+const result = await vapi.call.pay({ id: api.ref, body: {}, maxPriceUsd: 0.05 });
+console.log(result.body);
+
+// The Router needs a linked wallet: run `vapi login` first.
 const reply = await vapi.router.chat({
   model: "venice/claude-sonnet-5",
   messages: [{ role: "user", content: "Summarise Base DEX activity." }],
 });
 console.log(reply.content);
-
-const [listing] = (await vapi.call.search("Base DEX volume")) as Array<{
-  ref: string;
-}>;
-console.log(listing);
-await vapi.call.inspect(listing.ref);
-const result = await vapi.call.pay({ id: listing.ref, maxPriceUsd: 0.05 });
-console.log(result.body);
 
 // This buys $5 of Router balance; skip it until you mean to spend.
 const purchase = await vapi.router.buy(5);
@@ -186,13 +192,13 @@ await store.setSpendCaps("agent", {
 
 `WalletStore` is the one entry point for the layout: `open`, `list`, `resolve`,
 `create`, `importKey`, `unlock`, `setDefault`, `rename`, `setLabel`,
-`setSpendCaps`, `remove`, `restore` and `listTrash`. It manages accounts in the device vault and their registry metadata.
+`setSpendCaps`, `updateSpendCaps`, `remove`, `restore` and `listTrash`. It manages accounts in the device vault and their registry metadata.
 Names, labels and caps do not change an account's key.
 
 Runnable examples live in [`examples/`](../examples):
-[`wallet.ts`](../examples/wallet.ts) (`pnpm example:wallet -- agent-demo`),
-[`call.ts`](../examples/call.ts) (`pnpm example:call -- weather`) and
-[`router.ts`](../examples/router.ts) (`pnpm example:router -- "hello"`).
+[`wallet.ts`](../examples/wallet.ts) (`pnpm example:wallet agent-demo`),
+[`call.ts`](../examples/call.ts) (`pnpm example:call weather`) and
+[`router.ts`](../examples/router.ts) (`pnpm example:router "hello"`).
 
 ## Tasks V2 SDK
 
@@ -219,4 +225,4 @@ The bundled distribution exports them through its `tasks` namespace; `createVapi
 Chain 8453 resolves through `getTrustedTasksV2Deployment` without operator overrides.
 Base Sepolia still requires a complete explicit override and emits an untrusted-override notice.
 See [Tasks](./tasks.md) for contract addresses, launch windows and Guardian requirements.
-The [coverage table](./tasks.md#hosted-action-coverage) records missing hosted actions, including bounty commitments and reviewer administration.
+The [coverage table](./tasks.md#hosted-action-coverage) records which hosted actions the client covers. Bounty commitments are covered through `commitBountyEntryTask`; reviewer availability, reactivation and fee claims are still gaps.
