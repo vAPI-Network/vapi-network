@@ -41,6 +41,9 @@ importers:
       typescript-eslint:
         specifier: ^8.44.1
         version: 8.69.0(eslint@10.10.0(jiti@2.7.0))(typescript@6.0.3)
+      vapi-network:
+        specifier: workspace:*
+        version: link:packages/vapi-network
       vitest:
         specifier: ^4.1.0
         version: 4.1.11(@types/node@22.20.1)(jsdom@30.0.1(@noble/hashes@2.2.0))(vite@8.2.2(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))

@@ -24,7 +24,7 @@ Eight entry points: `@vapi-network/core`, `@vapi-network/core/secrets`, `@vapi-n
 
 Tasks V2 is live on Base mainnet (chain 8453). Solidproof signed off the audit on 23 November 2026. The platform fee is 0% at launch; the owner Safe may raise it to at most 20%. Each task and each pool budget is capped at 5,000 USDC. Disputes cost 10% of the milestone, with a 20 USDC minimum and 500 USDC maximum.
 See the [Tasks guide](https://github.com/vAPI-Network/vapi-network/blob/main/docs/tasks.md) for addresses, Guardian requirements, windows and recovery.
-The [action coverage table](https://github.com/vAPI-Network/vapi-network/blob/main/docs/tasks-coverage.md) lists hosted actions still missing from the client.
+The [action coverage table](https://github.com/vAPI-Network/vapi-network/blob/main/docs/tasks.md#hosted-action-coverage) lists hosted actions still missing from the client.
 
 ## Exports
 
@@ -186,7 +186,7 @@ basis points, or the registry label and computed percentage for legacy fees.
 | `mergeListings`                       | function (groups: Iterable<readonly Listing[]>): Listing[]                                                                                                                                                                                                           | 0.5.0 or earlier |
 | `migrateLegacyRegistryConfig`         | function (path = getVapiPaths().config): Promise<LegacyRegistryRewrite[]>                                                                                                                                                                                            | 0.5.0 or earlier |
 | `migrateLegacyVapiHome`               | function (options: MigrationOptions = {}): Promise<string[]>                                                                                                                                                                                                         | 0.5.0 or earlier |
-| `NETWORKS`                            | Network definitions with chain identifiers, canonical USDC, gas tokens and RPC defaults; see the [network table](../../docs/configuration.md#networks-and-accounts)                                                                                                  | 0.5.0 or earlier |
+| `NETWORKS`                            | Network definitions with chain identifiers, canonical USDC, gas tokens and RPC defaults; see the [network table](https://github.com/vAPI-Network/vapi-network/blob/main/docs/configuration.md#networks-and-accounts)                                                 | 0.5.0 or earlier |
 | `noPassphraseHint`                    | function (walletName: string): string                                                                                                                                                                                                                                | 0.5.0 or earlier |
 | `normalizeResourceUrl`                | function (value: string): string                                                                                                                                                                                                                                     | 0.5.0 or earlier |
 | `ONRAMP_FALLBACK_INSTRUCTIONS`        | constant ONRAMP_FALLBACK_INSTRUCTIONS: "Send USDC on Base (eip155:8453) to this address; add a little ETH for gas if you plan to sweep."                                                                                                                             | 0.5.0 or earlier |
@@ -456,4 +456,4 @@ The MCP package never imports this entry point; lint forbids it.
 | `exportKeystoreKeys`       | function (passphrase: string, path = getVapiPaths().keystore): Promise<ExportedVapiKeys>                                                                             | 0.3.0            |
 | `exportRecoveryPhrase`     | function (passphrase: string, path = getVapiPaths().keystore): Promise<string>                                                                                       | 0.3.0            |
 
-See the [root README](https://github.com/vAPI-Network/vapi-network/blob/main/docs/sdk.md) for the SDK examples, the [configuration layout](https://github.com/vAPI-Network/vapi-network/blob/main/docs/configuration.md) and the [custody model](https://github.com/vAPI-Network/vapi-network/blob/main/docs/wallets.md).
+See the [SDK guide](https://github.com/vAPI-Network/vapi-network/blob/main/docs/sdk.md) for the SDK examples, the [configuration layout](https://github.com/vAPI-Network/vapi-network/blob/main/docs/configuration.md) and the [custody model](https://github.com/vAPI-Network/vapi-network/blob/main/docs/wallet.md).

@@ -36,4 +36,4 @@ intentionally a stub until x402scan documents a stable public read API.
 | `VapiRegistryConfig`        | type VapiRegistryConfig = Readonly<{ discoveryUrl: string; marketplaceDiscoveryUrl: string; registryFallbacks?: ReadonlyArray< Readonly<{ discoveryUrl: string; marketplaceDiscoveryUrl: string }> >; allowPrivateNetwork?: boolean; }> | 0.5.0 or earlier                                |
 | `VapiRegistrySourceOptions` | type VapiRegistrySourceOptions = GuardedSourceOptions & Readonly<{ discoveryUrl?: string; }>                                                                                                                                            | 0.5.0 or earlier                                |
 
-See the [root README](https://github.com/vAPI-Network/vapi-network/blob/main/docs/call.md) for how the client merges and de-duplicates sources.
+See the [Call guide](https://github.com/vAPI-Network/vapi-network/blob/main/docs/call.md#discovery-sources) for how the client merges and de-duplicates sources.

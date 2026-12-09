@@ -33,7 +33,7 @@ transaction, the new escrow and its funding transaction, and the amount in USDC 
 packages:
 
 ```sh
-node docs/ops/2026-12-seed-task-move/verify.mjs
+node docs/contributing/ops/2026-12-seed-task-move/verify.mjs
 ```
 
 For each task it confirms the following:

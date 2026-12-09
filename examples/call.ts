@@ -2,7 +2,7 @@
  * Discover one x402 listing, apply the wallet's own spend caps, sign locally
  * and pay the service directly.
  *
- * Run it with `pnpm example:pay -- weather`. It uses the wallet `vapi init`
+ * Run it with `pnpm example:call weather`. It uses the wallet `vapi setup`
  * created: `VAPI_WALLET` or the machine default, unless you pass a name as the
  * second argument. Vault accounts need no passphrase; for a legacy keystore
  * account the passphrase comes from `VAPI_KEYSTORE_PASSWORD`, then from the

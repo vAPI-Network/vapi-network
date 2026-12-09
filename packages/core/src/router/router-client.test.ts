@@ -47,7 +47,7 @@ import { SpendCapExceededError } from "../pay/spend-cap-exceeded.js";
 import { readSpendLedger } from "../pay/spend-policy.js";
 import { BASE_MAINNET_CAIP2 } from "../pay/x402-networks.js";
 import { WalletStore, type AgentLink } from "../wallet/wallet-store.js";
-import { purchaseTransport } from "../../../../test-fixtures/router-purchase.js";
+import { purchaseTransport } from "./router-purchase.fixture.js";
 
 const API_BASE = "https://console.example";
 const ROUTER_BASE = "https://router.example/gateway/";

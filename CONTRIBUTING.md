@@ -28,7 +28,7 @@ Some things are out of scope, and saying so early saves your time:
   with zero runtime dependencies.
 
 Support questions about an account, points or a quest do not belong in an issue;
-[SUPPORT.md](./SUPPORT.md) lists where they are answered. Vulnerabilities go through
+the [Help section of the README](./README.md#help) lists where they are answered. Vulnerabilities go through
 the private process in [SECURITY.md](./SECURITY.md), never a public issue.
 Participation is governed by our [Code of Conduct](./CODE_OF_CONDUCT.md).
 
@@ -63,7 +63,8 @@ credentials, or production request data in an issue, fixture, recording, or comm
 
 When a change is visible to users, add a line under `Unreleased` in
 [CHANGELOG.md](./CHANGELOG.md) and update the guide it affects. Guides follow
-[docs/STYLE.md](./docs/STYLE.md), which `pnpm lint:copy` checks. Every MCP tool is
+[docs/contributing/STYLE.md](./docs/contributing/STYLE.md), which `pnpm lint:copy` checks, and
+`pnpm lint:links` checks every relative link and anchor. Every MCP tool is
 named in [docs/mcp.md](./docs/mcp.md) and every CLI command in
 [docs/cli.md](./docs/cli.md).
 
@@ -75,8 +76,8 @@ pnpm build
 pnpm pack:check
 ```
 
-`pnpm check` runs the formatter check, the linter, the type checker, the tests and
-the copy lint. `pnpm pack:check` builds all publishable packages, creates a
+`pnpm check` runs the formatter check, the linter, the type checker, the tests, the
+copy lint and the link check. `pnpm pack:check` builds all publishable packages, creates a
 `publish/` directory beside each package manifest, and inspects every npm tarball.
 Package `files` entries must be literal top-level paths rather than globs so the
 staging step is deterministic.
@@ -127,7 +128,7 @@ squash or rebase it onto `main`, which keeps a linear history. Changes that touc
 keys, signing, spend policy or the network guard get a second, security-focused
 read and take longer.
 
-Maintainers publish releases to npm by hand; [docs/releasing.md](./docs/releasing.md)
+Maintainers publish releases to npm by hand; [docs/contributing/releasing.md](./docs/contributing/releasing.md)
 describes the steps. A merged fix reaches users with the next release, and the
 changelog names the version.
 

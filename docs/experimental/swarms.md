@@ -308,7 +308,7 @@ Cloud backup can include profiles, swarms, open movements, and the transfer rece
 
 If restored swarm state references a setup funding or allocation movement whose local file is missing, vAPI refuses to transfer again. Check the balances with `vapi swarm status <name>`, then add capital deliberately with `vapi swarm fund <name> <usd>` if needed.
 
-See [Backup and recovery](backup-and-recovery.md) for size limits, skipped items, conflicts, and movement resume rules.
+See [Cloud backup](../wallet.md#cloud-backup) and [Open movements after restore](./sending.md#open-movements-after-restore) for size limits, skipped items, conflicts, and movement resume rules.
 
 ## Ask an AI assistant
 

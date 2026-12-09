@@ -31,7 +31,7 @@ import {
 } from "@vapi-network/core/router-client";
 
 import { runCli, type CliDependencies, type CliIo } from "../../cli.js";
-import { purchaseTransport } from "../../../../../test-fixtures/router-purchase.js";
+import { purchaseTransport } from "../../../../core/src/router/router-purchase.fixture.js";
 
 // A pass-through spy: tests read the options a command gives the address guard.
 vi.mock("@vapi-network/core", async (importOriginal) => {

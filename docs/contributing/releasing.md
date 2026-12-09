@@ -6,15 +6,14 @@ Maintainers release all five packages together, under one version. Publishing to
 
 Every `package.json` carries the same version. These files pin it as well and move in the same commit:
 
-| File                                  | What to change                                |
-| ------------------------------------- | --------------------------------------------- |
-| `scripts/pack-check.mjs`              | `EXPECTED_VERSION`                            |
-| `packages/cli/src/version.ts`         | `CLI_VERSION`                                 |
-| `packages/core/src/support-report.ts` | `VAPI_CLIENT_VERSION`                         |
-| `server.json`                         | Both `version` fields                         |
-| `packages/vapi-network/SKILL.md`      | `version` in the frontmatter                  |
-| `README.md`                           | The "describes client" line in the quickstart |
-| `packages/core/README.md`             | The `VAPI_CLIENT_VERSION` row                 |
+| File                                  | What to change                |
+| ------------------------------------- | ----------------------------- |
+| `scripts/pack-check.mjs`              | `EXPECTED_VERSION`            |
+| `packages/cli/src/version.ts`         | `CLI_VERSION`                 |
+| `packages/core/src/support-report.ts` | `VAPI_CLIENT_VERSION`         |
+| `server.json`                         | Both `version` fields         |
+| `packages/vapi-network/SKILL.md`      | `version` in the frontmatter  |
+| `packages/core/README.md`             | The `VAPI_CLIENT_VERSION` row |
 
 Rename the `Unreleased` heading in `CHANGELOG.md` to `## <version> - <date>`, with the date as `YYYY-MM-DD`, and add an empty `Unreleased` heading above it. Write one sentence directly under the new heading that says what the release is for; it becomes the first line of the GitHub release. Group the entries under `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security` and, when needed, `Breaking`. Each entry names the command, tool or function a reader would search for and says what changes for them. Follow semantic versioning: before 1.0.0 a breaking change raises the minor version and is marked as breaking in the changelog.
 

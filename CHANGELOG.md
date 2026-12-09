@@ -36,6 +36,7 @@ sentence under it is the summary shown on the
 - `vapi setup` makes account linking optional and keeps the wallet local when the link service is unreachable. Setup in JSON or without a terminal prompts for nothing. Run `vapi backup` in a terminal to see the recovery phrase and `vapi backup --cloud` to enable encrypted cloud backup.
 - `vapi init` is a hidden alias of `vapi setup`. Both spellings accept `--networks`.
 - CLI Router, Stake and Tasks and MCP Tasks use the same sign-in hint for an unlinked wallet.
+- The README, docs and examples are reorganised around Call, Router, Stake and Tasks. New guides cover getting started and Stake; `docs/wallet.md` merges the wallet, backup and recovery guides, `docs/router.md` absorbs the Claude Code and Codex guide, and `docs/tasks.md` absorbs the coverage table. Agents, swarms and sending moved to `docs/experimental/`, maintainer notes to `docs/contributing/`, and the examples are `examples/wallet.ts`, `examples/call.ts` and `examples/router.ts`. `pnpm lint:links` checks every markdown link and anchor.
 
 ### Fixed
 

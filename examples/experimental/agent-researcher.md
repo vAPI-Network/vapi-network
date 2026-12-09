@@ -1,4 +1,4 @@
-See [docs/agents.md](../docs/agents.md) for the agents guide; this file is the launch-video script.
+See [docs/experimental/agents.md](../../docs/experimental/agents.md) for the agents guide; this file is the launch-video script.
 
 # Launch a research agent
 

@@ -1,254 +1,145 @@
 # vAPI Network
 
-[![npm version](https://img.shields.io/npm/v/vapi-network?label=npm)](https://www.npmjs.com/package/vapi-network)
-[![CI](https://github.com/vAPI-Network/vapi-network/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vAPI-Network/vapi-network/actions/workflows/ci.yml)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](./LICENSE)
-[![Node.js 22 or newer](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](https://nodejs.org)
-
-**One wallet, every x402 API.** `vapi-network` is the open-source, non-custodial
-TypeScript client for discovering and paying x402 services in USDC, from a terminal,
-an MCP client or your own code. It pays on Base by default and on Arc when you enable
-it; [Networks](#networks) lists what works where.
-
-The client gives one local wallet to you and to your agents. You search every x402
-catalogue at once, pay an API per call under spend caps you set, and keep a receipt
-for each payment. The same wallet gives each agent its own capped account, buys model
-access on vAPI Router and moves USDC between your accounts.
-
-vAPI Network builds payment and trust infrastructure for AI agents. Call,
-Router, Stake and Agents are live on production. Tasks V2 is live on Base mainnet. See
-[vapinetwork.ai](https://vapinetwork.ai) and the
-[documentation](https://docs.vapinetwork.ai).
+`vapi-network` gives your agents a non-custodial USDC wallet and four products
+behind it: Call finds and pays x402 APIs per request, Router buys model access, Stake
+earns daily Compute, and Tasks posts and pays work through audited escrow on
+Base. Keys stay encrypted on your machine, and the CLI, the MCP server and the
+TypeScript SDK share one wallet, one set of spend caps and one receipt ledger.
 
 vAPI Network is not related to Vapi.ai, the voice AI company.
 
-## Quickstart
-
-This README describes client 0.18.1. `npm view vapi-network version` shows the latest published release.
-The client needs Node.js 22 or newer.
+## Install
 
 ```bash
 npm i -g vapi-network
-vapi setup                       # creates or restores a wallet and offers to link your vAPI account
-vapi fund                        # opens the hosted funding page for your address
-vapi search "weather"            # every catalogue, merged, with provenance
-vapi pay <listing-ref> --max 0.02
-vapi receipts                    # one line per paid call: quote, settlement, latency
 ```
 
-No install? Prefix any command with `npx vapi-network`, for example
-`npx vapi-network setup`. (`npx vapi` cannot work: the bare `vapi` name on npm
-belongs to an unrelated package.)
+The client needs Node.js 22 or newer. Without a global install, prefix any
+command with `npx vapi-network`. `npx vapi` runs an unrelated package.
 
-Link your wallet during setup or choose a local wallet and link later with `vapi login`.
-Back up the recovery phrase in your terminal before funding. vAPI cannot recover it.
-Only the owner can approve a restore from encrypted cloud backup.
+## Set up in 60 seconds
 
 ```bash
-vapi backup
-vapi backup --cloud
+vapi setup     # or: npx vapi-network setup
+vapi backup    # write the recovery phrase down
+vapi fund      # card, wallet transfer or bridge; USDC lands on Base
 ```
 
-On a server, a container or GitHub Codespaces, read
-[Linux without a keyring](./docs/wallets.md#linux-without-a-keyring) before `vapi setup`.
+Setup creates a wallet, restores one from a recovery phrase, or imports a key
+with `--import`. Linking it to your vAPI account is optional: answer no, or pass
+`--no-link`, and link later with `vapi login`. Search and pay work without a
+link; Router, Stake and Tasks writes need one. For a setup without prompts, run
+`vapi setup --yes --no-link --json`. On a server without a keyring, read
+[Linux without a keyring](./docs/getting-started.md#linux-without-a-keyring).
 
-An agent can set itself up from the agent skill. Tell it: "Read
-https://vapinetwork.ai/SKILL.md and follow it to set up vAPI." The same file
-ships in this package as [SKILL.md](./packages/vapi-network/SKILL.md), with the
-CLI version it describes in its frontmatter.
-
-Interactive CLI runs check for a newer release at most once a day and cache the result in
-`~/.vapi/update-check.json`. JSON, MCP server, CI and non-TTY runs skip the check. Set
-`VAPI_NO_UPDATE_CHECK=1` to disable it.
-
-## How a payment works
-
-The device vault encrypts your keys on this machine, using an OS-stored device key
-with optional password protection. vAPI applies your spend caps before signing,
-sends the payment straight to the service, and writes a local receipt. There is no
-payment proxy and no server-side signer. vAPI Call takes no fee; providers are paid
-directly.
-
-Local runs keep keys on this machine; experimental Railway runs require explicit
-member-key export. Call and discovery metrics are measured locally and nothing is
-uploaded unless you send a report yourself. Every payment identifies this client as
-`vapi` through x402 `builder-code`; when an API advertises `payment-identifier`, the
-generated id is kept on that receipt.
-
-## What is in this repository
-
-Everything that runs on your machine is in this repository under the Apache-2.0
-license. That covers the wallet and its spend caps, x402 signing, the receipt ledger,
-catalogue search, the CLI, the MCP server and the SDK. You can read
-how a payment is built and signed before you make one.
-
-The client also talks to hosted vAPI services. Their source is not in this repository.
-
-| Hosted service | The client uses it to                                                         |
-| -------------- | ----------------------------------------------------------------------------- |
-| vAPI Call      | search the vAPI registry, and publish or claim a listing                      |
-| Owner link     | link your local wallet to your vAPI account with `vapi setup` or `vapi login` |
-| vAPI Router    | buy and use model access, and read your balance and stake status              |
-| Transfer relay | submit a transfer you signed between your own accounts, and pay its gas       |
-| Cloud backup   | keep an encrypted vault copy that only the owner can restore                  |
-| Funding page   | take a card, wallet or bridge deposit and deliver USDC on Base                |
-| Tasks          | audited task posting and USDC escrow on Base mainnet                          |
-
-A payment to an x402 API does not pass through these services. The client signs it
-and sends it to the API's own endpoint. Search also reads Coinbase Bazaar, x402scan
-and a local file, and `VAPI_REGISTRY_URL` points the client at another registry.
-
-## Networks
-
-Payments are in USDC. Base is on by default; you enable the other networks per machine.
-
-| Network                             | Pay x402 APIs   | Send between accounts | Sweep                | How to enable                                                     |
-| ----------------------------------- | --------------- | --------------------- | -------------------- | ----------------------------------------------------------------- |
-| Base mainnet                        | yes             | yes                   | USDC and ETH         | on by default                                                     |
-| Arc mainnet                         | yes             | yes                   | USDC                 | `vapi setup --networks base,arc` or `vapi accounts --enable arc`  |
-| Arc testnet                         | yes             | no                    | USDC                 | set `ARC_TESTNET_RPC_URL`                                         |
-| Base Sepolia and other EVM networks | when configured | no                    | USDC when configured | add the RPC URL and USDC address to `config.json`                 |
-| Solana mainnet                      | not yet         | no                    | no                   | listings are searchable; paying one returns `unsupported_network` |
-
-The hosted funding page delivers USDC on Base. On Arc, USDC is also the gas token.
-Identifiers, token addresses and RPC defaults are in
-[docs/configuration.md](./docs/configuration.md#networks-and-accounts).
-
-## Three ways to use it
-
-The CLI, the MCP server and the SDK share one vault, one set of spend caps and one
-receipt ledger under `~/.vapi/`.
-
-Register the MCP server with your agent client, then ask it to "Search vAPI for a
-weather API":
+## Use it from an agent
 
 ```bash
-vapi mcp install <claude-code|claude-desktop|cursor|codex>
+vapi mcp install claude-code    # or claude-desktop, cursor, codex
 ```
 
-Set up a local wallet before calling the client from TypeScript. Run setup in your
-terminal, or use the flags below for a local wallet without prompts. The client
-uses your default account unless you pass `account`.
+Then ask your agent to "search vAPI for a weather API". It calls the local
+`call.search` tool:
+
+```json
+{ "name": "call.search", "arguments": { "query": "weather", "limit": 5 } }
+```
+
+`call.inspect` reads a listing's request contract and `call.pay` pays it from
+your wallet under your spend caps. No MCP tool imports a key or returns a private
+key or recovery phrase; `accounts.add` derives a new account inside the local
+vault and returns only its metadata. The tool list is in [docs/mcp.md](./docs/mcp.md#tools).
+
+## Use it from code
 
 ```bash
-vapi setup --yes --no-link --json
+npm i vapi-network
 ```
 
 ```ts
-import { createVapiClient } from "vapi-network";
+import { createVapiClient, type core } from "vapi-network";
 
 const vapi = await createVapiClient();
-const [listing] = (await vapi.call.search("Base DEX volume")) as Array<{
-  ref: string;
-}>;
-await vapi.call.inspect(listing.ref);
-const result = await vapi.call.pay({ id: listing.ref, maxPriceUsd: 0.05 });
-console.log(result.body);
+const wallet = await vapi.wallet.status();
+console.log(wallet.address, wallet.linked ? `linked to ${wallet.owner}` : "not linked");
+
+const hits = (await vapi.call.search("weather")) as core.MarketplaceHit[];
+console.log(hits.map((hit) => `${hit.kind} ${hit.ref}`));
 ```
 
-The MCP server has no tool that reveals a recovery phrase or a private key, and no
-tool that creates or retires a Call registry listing. The tool list is in [docs/mcp.md](./docs/mcp.md#tools).
+The client uses the wallet `vapi setup` created; search needs no link.
+`vapi.call.inspect` and `vapi.call.pay` read and pay an API, and `vapi.router`
+covers chat and Router balance: [docs/sdk.md](./docs/sdk.md) walks through them and
+[examples/](./examples) has one runnable file per product.
 
-## What you can do
+## Use it from the terminal
 
-| Surface      | What it does                                                                             | Guide                                                        |
-| ------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| Call         | Discover, check, publish and pay for x402 APIs.                                          | [docs/call.md](./docs/call.md)                               |
-| Router       | Use vAPI Router for model access and balance.                                            | [docs/router.md](./docs/router.md)                           |
-| Coding tools | Run Claude Code and Codex on your daily Compute allowance.                               | [docs/code.md](./docs/code.md)                               |
-| Tasks        | Post tasks, bounties and reward pools with audited USDC escrow on Base mainnet.          | [docs/tasks.md](./docs/tasks.md)                             |
-| Agents       | Run capped local agents with dedicated wallets and profiles.                             | [docs/agents.md](./docs/agents.md)                           |
-| Swarms       | Group capped local agents around a treasury and capital policy.                          | [docs/swarms.md](./docs/swarms.md)                           |
-| MCP          | Use namespaced payment tools from an MCP client.                                         | [docs/mcp.md](./docs/mcp.md)                                 |
-| SDK          | Use Call, vAPI Router and local agents behind one wallet-bound API.                      | [docs/sdk.md](./docs/sdk.md)                                 |
-| Vault        | Manage the owner wallet, device vault, accounts and spend caps.                          | [docs/wallets.md](./docs/wallets.md)                         |
-| Backup       | Store encrypted vault copies and restore with owner approval.                            | [docs/backup-and-recovery.md](./docs/backup-and-recovery.md) |
-| Sending      | Move USDC between your accounts or to your owner wallet; vAPI pays the gas.              | [docs/sending.md](./docs/sending.md)                         |
-| CI check     | Check an x402 API for a conformant 402 in GitHub Actions, with no wallet and no payment. | [docs/call.md](./docs/call.md#check-your-api)                |
+```bash
+vapi search "weather"               # the vAPI registry, with provenance
+vapi pay <listing-ref> --max 0.02   # quote, check your caps, sign locally, pay
+vapi receipts                       # one line per paid call
+```
 
 Every command, option and exit code is in the [CLI reference](./docs/cli.md).
-Configuration, funding, networks and bug reports are in
-[docs/configuration.md](./docs/configuration.md). Runnable SDK examples are in [examples/](./examples), including a [Tasks starter kit](./examples/tasks) that runs a task, a bounty and a pool step by step.
-When something fails, start with [docs/troubleshooting.md](./docs/troubleshooting.md).
-The full list of guides is in [docs/README.md](./docs/README.md).
 
-Tasks V2 is live on Base mainnet. Solidproof signed off the audit on 23 November 2026.
-The launch platform fee is 0%; the owner Safe may raise it to at most 20%.
-Tasks and pool budgets are capped at 5,000 USDC. Disputes cost 10%, minimum 20 and maximum 500 USDC.
+## Products
 
-Use 0.16.1 or later on Base mainnet; 0.16.0 refused every signed Tasks step there.
-Funding and hiring need vAPI to report Tasks as available, and they stop before anything is signed when it does not.
-A new account funds at most 1 USD per day and 100 USD per task, and asks for approval above 0.50 USD.
-Raise those with `vapi accounts caps`; [docs/tasks.md](./docs/tasks.md#limits-before-you-fund) lists every limit.
-A task completes through this client alone. A bounty needs its workers to commit entries on vapinetwork.ai or the hosted MCP,
-and a pool needs claims submitted there; the poster reads them with `vapi task pool-claims`, pays with `vapi task claim` and closes with `vapi task cancel <id> pool`.
+| Product | What it does                                                               | Guide                              |
+| ------- | -------------------------------------------------------------------------- | ---------------------------------- |
+| Call    | Search, inspect, check, publish and pay x402 APIs. vAPI Call takes no fee. | [docs/call.md](./docs/call.md)     |
+| Router  | OpenAI- and Anthropic-compatible model access, plus Claude Code and Codex. | [docs/router.md](./docs/router.md) |
+| Stake   | Read your stake and the daily Compute it earns; stake on the hosted page.  | [docs/stake.md](./docs/stake.md)   |
+| Tasks   | Post tasks, bounties and pools with USDC escrow on Base mainnet.           | [docs/tasks.md](./docs/tasks.md)   |
 
-| Command                     | Purpose                                                                                          |
-| --------------------------- | ------------------------------------------------------------------------------------------------ |
-| `vapi task post`            | Post a task, bounty or pool; add `--fund` to fund it locally.                                    |
-| `vapi task pending`         | List the acting wallet's next actions.                                                           |
-| `vapi task profile`         | Show or set up your provider profile and see its verification status.                            |
-| `vapi task offer`           | Publish, change or pause a service you offer; moves no money.                                    |
-| `vapi task questions`       | Read public questions, answers and replies.                                                      |
-| `vapi task ask`             | Ask a public question on a task.                                                                 |
-| `vapi task answer`          | Answer a public question as the task poster.                                                     |
-| `vapi task reply`           | Reply to a question or another reply.                                                            |
-| `vapi task milestone`       | Submit, approve, reject, finalize or close a rejected milestone.                                 |
-| `vapi task sign`            | Sign award consent as the worker, sign split consent, or revoke older consents.                  |
-| `vapi task award`           | Ask a worker to sign (`--action request-consent`), award a worker who signed, or bounty winners. |
-| `vapi task claim`           | Pay a stored pool claim as the poster verifier.                                                  |
-| `vapi task dispute`         | Raise or settle a milestone dispute.                                                             |
-| `vapi task jury`            | Open, draw, rearm or resolve a matched jury.                                                     |
-| `vapi task vote`            | Commit or reveal a jury ballot from this machine.                                                |
-| `vapi task reviewer-status` | Read Guardian seat, stake, ID and availability.                                                  |
+Payments are in USDC on Base by default; Arc is opt-in. See
+[networks](./docs/configuration.md#networks-and-accounts).
 
-To create a provider profile, supply a name, a bio and at least one skill.
+## Safety model
 
-The [Tasks guide](./docs/tasks.md) covers launch rules, addresses and recovery.
-The [coverage table](./docs/tasks-coverage.md) lists hosted actions still missing from the client.
-The [Tasks starter kit](./examples/tasks) runs each shape step by step through the CLI, the SDK and local MCP.
+- In the default local flow, keys never leave the machine. The vault is
+  encrypted with a device key in the OS secret store, or with
+  `VAPI_VAULT_PASSWORD`. The experimental Railway runtime exports a member key
+  to its sandbox only after a warning and `--allow-remote-key`.
+- Spend policy runs before a payment or send is signed. A call over your
+  per-call or per-day cap stops with `spend_cap_exceeded`, and nothing is
+  signed. Automatic ceiling sweeps back to your owner wallet are not capped.
+- Your vAPI account can pause or unlink the wallet. It can never move its funds.
+- Payments go straight to the API. There is no payment proxy and no
+  server-side signer. Call and search metrics stay on the machine unless you
+  send a report yourself.
 
-## Packages
+Everything that runs on your machine is in this repository under Apache-2.0.
+The hosted vAPI services the client talks to are not;
+[docs/wallet.md](./docs/wallet.md#hosted-services) lists what each one is used for.
 
-| Package                 | Purpose                                                                 |
-| ----------------------- | ----------------------------------------------------------------------- |
-| `vapi-network`          | zero-dependency distribution with the `vapi` binary and defaults        |
-| `@vapi-network/core`    | x402 protocol, wallet store, spend policy, discovery merge and receipts |
-| `@vapi-network/sources` | vAPI Registry, Coinbase Bazaar, local-file and x402scan source adapters |
-| `@vapi-network/mcp`     | stdio MCP server with namespaced payment tools                          |
-| `@vapi-network/cli`     | command parsing and the command implementations behind `vapi`           |
+## Documentation
 
-Every npm tarball is bundled and has zero runtime dependencies. The scoped
-packages are useful for embedding; most users should start with `vapi-network`.
-All five packages share one version and are released together; each release is
-described in [CHANGELOG.md](./CHANGELOG.md).
+- [Getting started](./docs/getting-started.md): setup, account link, import, funding, servers
+- [Wallet](./docs/wallet.md): the vault, spend caps, backup and recovery
+- [Call](./docs/call.md), [Router](./docs/router.md), [Stake](./docs/stake.md), [Tasks](./docs/tasks.md)
+- [CLI](./docs/cli.md), [MCP](./docs/mcp.md), [SDK](./docs/sdk.md)
+- [Configuration](./docs/configuration.md) and [Troubleshooting](./docs/troubleshooting.md)
+- [Changelog](./CHANGELOG.md)
 
-## Support and community
+## Help
 
-| You have                             | Go to                                                                             |
-| ------------------------------------ | --------------------------------------------------------------------------------- |
-| A bug in the CLI, MCP server or SDK  | [Open an issue](https://github.com/vAPI-Network/vapi-network/issues/new/choose)   |
-| A question or an idea                | [GitHub Discussions](https://github.com/vAPI-Network/vapi-network/discussions)    |
-| An account, points or quest question | [Discord](https://discord.gg/vapinetwork) or [Telegram](https://t.me/vapinetwork) |
-| An API you want listed on vAPI Call  | `vapi publish`, described in [docs/call.md](./docs/call.md#publish-an-api)        |
-| A vulnerability                      | security@vapinetwork.ai, described in [SECURITY.md](./SECURITY.md)                |
+| You have                                | Go to                                                                             |
+| --------------------------------------- | --------------------------------------------------------------------------------- |
+| A bug in the CLI, MCP server, SDK, docs | [Open an issue](https://github.com/vAPI-Network/vapi-network/issues/new/choose)   |
+| A question or an idea                   | [GitHub Discussions](https://github.com/vAPI-Network/vapi-network/discussions)    |
+| An account, points or quest question    | [Discord](https://discord.gg/vapinetwork) or [Telegram](https://t.me/vapinetwork) |
+| An API you want listed on vAPI Call     | `vapi publish`, described in [docs/call.md](./docs/call.md#publish-an-api)        |
+| A vulnerability                         | security@vapinetwork.ai, described in [SECURITY.md](./SECURITY.md)                |
+| Anything else                           | hello@vapinetwork.ai                                                              |
 
-[SUPPORT.md](./SUPPORT.md) says what to include so a report can be answered in one round.
+Before you open an issue, update to the latest release (`npm view vapi-network version`)
+and read [Troubleshooting](./docs/troubleshooting.md). `vapi report "<what happened>"`
+collects the version and environment and prints a prefilled issue link. Never
+post a recovery phrase, a private key, a vault password or an API key;
+maintainers never ask for them.
 
 ## Contributing
 
-Bug fixes, tests, documentation and discovery sources are welcome. Read
-[CONTRIBUTING.md](./CONTRIBUTING.md) for the setup, the checks and the sign-off each
-commit needs, and [AGENTS.md](./AGENTS.md) for the layout and the invariants a change
-must keep. Participation is governed by the [Code of Conduct](./CODE_OF_CONDUCT.md).
-
-```sh
-pnpm install --frozen-lockfile
-pnpm check
-pnpm build
-pnpm pack:check
-```
-
-## License
-
-Apache-2.0. See [LICENSE](./LICENSE).
+Read [CONTRIBUTING.md](./CONTRIBUTING.md) for setup, checks and sign-off, and
+[AGENTS.md](./AGENTS.md) for the layout and invariants. Participation is governed
+by the [Code of Conduct](./CODE_OF_CONDUCT.md). Apache-2.0, see [LICENSE](./LICENSE).
