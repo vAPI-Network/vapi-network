@@ -52,6 +52,7 @@ import type {
 import {
   taskV2ActionSchema,
   taskV2ConsentSchema,
+  taskV2ConsentRequestResponseSchema,
   taskV2PreparedSchema,
   taskV2SignatureResponseSchema,
   taskV2OperationResponseSchema,
@@ -378,6 +379,14 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
           },
         },
       });
+    },
+    requestAwardConsentV2(id: string, provider: string, call: TasksMutationOptions) {
+      return request(
+        `/v1/work-orders/${segment(id)}/writes`,
+        "POST",
+        taskV2ConsentRequestResponseSchema,
+        { ...call, body: { mode: "request-consent", provider } },
+      );
     },
     confirmV2Signature(
       id: string,
@@ -931,6 +940,11 @@ export type PostTaskResponse =
 export type TasksClient = {
   prepareV2?(id: string, write: TaskV2Action, call: TasksMutationOptions): Promise<TaskV2Prepared>;
   signV2?(id: string, consent: TaskV2Consent, call: TasksMutationOptions): Promise<TaskV2Prepared>;
+  requestAwardConsentV2?(
+    id: string,
+    provider: string,
+    call: TasksMutationOptions,
+  ): Promise<z.infer<typeof taskV2ConsentRequestResponseSchema>>;
   confirmV2Signature?(
     id: string,
     operationId: string,
@@ -1144,6 +1158,7 @@ export type TasksClientV2 = TasksClient &
       | "reply"
       | "prepareV2"
       | "signV2"
+      | "requestAwardConsentV2"
       | "confirmV2Signature"
       | "operationV2"
       | "providerProfile"

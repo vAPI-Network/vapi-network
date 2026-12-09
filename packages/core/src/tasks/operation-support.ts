@@ -197,7 +197,8 @@ export async function taskRequest<T>(
         );
       const posterRestriction =
         (route === "ask" && error.serverCode === "poster_cannot_ask") ||
-        (route === "answer" && error.serverCode === "not_poster") ||
+        // The signed-in wallet is not the task's poster: switch wallet, not sign in again.
+        error.serverCode === "not_poster" ||
         (route === "poolClaimMedia" && error.serverCode === "pool_review_forbidden");
       if (
         (error.status === 401 || (error.status === 403 && !posterRestriction)) &&

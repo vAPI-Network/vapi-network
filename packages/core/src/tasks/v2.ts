@@ -188,6 +188,9 @@ export const nextActionSchema = z.looseObject({
     "judge",
     "none",
     "answer",
+    // Award consent: the poster asks a provider to sign, then the provider signs.
+    "request-consent",
+    "sign-consent",
   ]),
   amountBaseUnits: amount.optional(),
   dueAt: instant.optional(),

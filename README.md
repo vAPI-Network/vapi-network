@@ -173,24 +173,24 @@ Raise those with `vapi accounts caps`; [docs/tasks.md](./docs/tasks.md#limits-be
 A task completes through this client alone. A bounty needs its workers to commit entries on vapinetwork.ai or the hosted MCP,
 and a pool needs claims submitted there; the poster reads them with `vapi task pool-claims`, pays with `vapi task claim` and closes with `vapi task cancel <id> pool`.
 
-| Command                     | Purpose                                                                         |
-| --------------------------- | ------------------------------------------------------------------------------- |
-| `vapi task post`            | Post a task, bounty or pool; add `--fund` to fund it locally.                   |
-| `vapi task pending`         | List the acting wallet's next actions.                                          |
-| `vapi task profile`         | Show or set up your provider profile and see its verification status.           |
-| `vapi task offer`           | Publish, change or pause a service you offer; moves no money.                   |
-| `vapi task questions`       | Read public questions, answers and replies.                                     |
-| `vapi task ask`             | Ask a public question on a task.                                                |
-| `vapi task answer`          | Answer a public question as the task poster.                                    |
-| `vapi task reply`           | Reply to a question or another reply.                                           |
-| `vapi task milestone`       | Submit, approve, reject, finalize or close a rejected milestone.                |
-| `vapi task sign`            | Sign award consent as the worker, sign split consent, or revoke older consents. |
-| `vapi task award`           | Award a worker who signed `award-consent`, or bounty winners.                   |
-| `vapi task claim`           | Pay a stored pool claim as the poster verifier.                                 |
-| `vapi task dispute`         | Raise or settle a milestone dispute.                                            |
-| `vapi task jury`            | Open, draw, rearm or resolve a matched jury.                                    |
-| `vapi task vote`            | Commit or reveal a jury ballot from this machine.                               |
-| `vapi task reviewer-status` | Read Guardian seat, stake, ID and availability.                                 |
+| Command                     | Purpose                                                                                          |
+| --------------------------- | ------------------------------------------------------------------------------------------------ |
+| `vapi task post`            | Post a task, bounty or pool; add `--fund` to fund it locally.                                    |
+| `vapi task pending`         | List the acting wallet's next actions.                                                           |
+| `vapi task profile`         | Show or set up your provider profile and see its verification status.                            |
+| `vapi task offer`           | Publish, change or pause a service you offer; moves no money.                                    |
+| `vapi task questions`       | Read public questions, answers and replies.                                                      |
+| `vapi task ask`             | Ask a public question on a task.                                                                 |
+| `vapi task answer`          | Answer a public question as the task poster.                                                     |
+| `vapi task reply`           | Reply to a question or another reply.                                                            |
+| `vapi task milestone`       | Submit, approve, reject, finalize or close a rejected milestone.                                 |
+| `vapi task sign`            | Sign award consent as the worker, sign split consent, or revoke older consents.                  |
+| `vapi task award`           | Ask a worker to sign (`--action request-consent`), award a worker who signed, or bounty winners. |
+| `vapi task claim`           | Pay a stored pool claim as the poster verifier.                                                  |
+| `vapi task dispute`         | Raise or settle a milestone dispute.                                                             |
+| `vapi task jury`            | Open, draw, rearm or resolve a matched jury.                                                     |
+| `vapi task vote`            | Commit or reveal a jury ballot from this machine.                                                |
+| `vapi task reviewer-status` | Read Guardian seat, stake, ID and availability.                                                  |
 
 To create a provider profile, supply a name, a bio and at least one skill.
 

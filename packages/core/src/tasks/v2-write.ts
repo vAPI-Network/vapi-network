@@ -236,6 +236,14 @@ export const taskV2ConsentResponseSchema = z.looseObject({
   signer: address,
   expiry: z.string().regex(/^\d+$/u),
 });
+/** The poster's request that a provider with a pending offer sign award consent. */
+export const taskV2ConsentRequestResponseSchema = z.looseObject({
+  kind: z.literal("consent-requested"),
+  workOrderId: z.uuid(),
+  providerAddress: address,
+  requestedAt: z.iso.datetime(),
+  validUntil: z.iso.datetime(),
+});
 export const taskV2PreparedSchema = z.union([taskV2IntentSchema, taskV2OperationResponseSchema]);
 export const taskV2SignatureResponseSchema = z.union([
   taskV2ConsentResponseSchema,
@@ -248,3 +256,4 @@ export type TaskV2Plan = z.infer<typeof taskV2PlanSchema>;
 export type TaskV2OperationResponse = z.infer<typeof taskV2OperationResponseSchema>;
 export type TaskV2Prepared = z.infer<typeof taskV2PreparedSchema>;
 export type TaskV2ConsentResponse = z.infer<typeof taskV2ConsentResponseSchema>;
+export type TaskV2ConsentRequestResponse = z.infer<typeof taskV2ConsentRequestResponseSchema>;

@@ -68,7 +68,7 @@ vapi task cancel <id> offer|remainder|expire|pool [--json]
 vapi task claim <id> --claimant <addr> [--no-wait] [--timeout 120s] [--json]
 vapi task pool-claims <id> [--wait [--timeout <duration>]] [--download <dir>] [--account <name>] [--json]
 vapi task pool-claim-file <taskId> <claimId> <fileId> [--out <path>] [--force] [--account <name>] [--json]
-vapi task award <id> [<proposalId>|--worker <addr>|--winners a,b,c] [--account <name>] [--json]
+vapi task award <id> [<proposalId>|--worker <addr> [--action request-consent]|--winners a,b,c] [--account <name>] [--json]
 vapi task sign <id> [--action award-consent|split-consent|bump-consent-nonce --index N --to-worker <base-units> --new-nonce N] [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
 vapi task fund <id> [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
 vapi task deliver <id> --files <path...> --note <text> [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
@@ -97,7 +97,7 @@ vapi task status <id> [--operation <uuid> --step <v2-step> --recover|--abandon] 
 vapi task --help
 ```
 
-The block above is the usage section of `vapi task --help`. `award <id> <proposalId>` awards a V1 proposal and is not available on Base mainnet, which runs V2 only. On mainnet the worker runs `sign --action award-consent` and the poster then runs `award --worker <addr>`. Without `--action`, `sign` is the V1 scope signature. `dispute` and `counter-evidence` take `--index` with `--evidence` on V2 and `--evidence-hash` on V1.
+The block above is the usage section of `vapi task --help`. `award <id> <proposalId>` awards a V1 proposal and is not available on Base mainnet, which runs V2 only. On mainnet the poster first runs `award --worker <addr> --action request-consent` to ask a worker with a pending offer to sign; that signs nothing and moves no money. Only a worker the poster invited directly may sign without that request; any other worker gets `409 consent_not_requested`. The worker then runs `sign --action award-consent` and the poster runs `award --worker <addr>`. The consent lasts up to 30 minutes and never past the award cutoff. Without `--action`, `sign` is the V1 scope signature. `dispute` and `counter-evidence` take `--index` with `--evidence` on V2 and `--evidence-hash` on V1.
 
 Durations accept `5s`, `10m`, `48h`, `7d`, or an ISO-8601 timestamp. A task deadline and every task milestone deadline must be at least 3 hours ahead when vAPI receives the post. That is one hour of work time on the contract, one hour to award and one hour to fund. The client asks for one minute on top, so the shortest accepted task deadline is `181m`. Bounty and pool posting require at least ten minutes. Before creation and funding, task milestones must also leave the verified contract’s `MIN_WORK_TIME` from the trusted chain clock. Signed proposal and submission terms require a duration between ten minutes and 90 days. A worker may supply a duration with `submit --duration` only when the task has none. When the task has a duration, that duration is signed and a different `--duration` is refused. USD amounts have up to six decimal places. Webhooks and proof URLs require HTTPS. File proofs use the sha256 returned after upload finalization.
 
@@ -187,7 +187,7 @@ A worker who delivered on time keeps the bond on a voluntary refund. There is no
 
 | Shape  | Through this client alone | What is missing                                                                                                                                                                                                                              |
 | ------ | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Task   | Yes                       | Nothing. The worker runs `sign --action award-consent`, the poster runs `award --worker <addr>`, then `milestone` and `refund` cover the rest.                                                                                               |
+| Task   | Yes                       | Nothing. The poster asks with `award --worker <addr> --action request-consent`, the worker runs `sign --action award-consent`, the poster runs `award --worker <addr>`, then `milestone` and `refund` cover the rest.                        |
 | Bounty | No                        | A winner needs an onchain entry commitment, and this client has no commit step. Workers commit on vapinetwork.ai or through the hosted MCP.                                                                                                  |
 | Pool   | No                        | The client reads claims with `pool-claims`, pays one with `claim --claimant` and closes the pool with `cancel <id> pool`, but it cannot submit a claim: workers claim on vapinetwork.ai. It funds a pool only when the verifier is `poster`. |
 
@@ -199,7 +199,7 @@ When posting a reward pool, set `--claims-close <duration|ISO>` to stop new clai
 
 A funded bounty has no cancel. Its USDC returns only after the deadline plus the choice window, through `cancel <id> expire`. Post a bounty from this client only when the workers will enter it elsewhere.
 
-`propose` sends an offer the poster can read on the task. It needs vAPI to report Tasks as available. The proposal is signed by the acting wallet, and the server refuses proposals signed by a linked agent wallet with `403 provider_owner_wallet_required`. Propose with the owner wallet (for example through the web console), or with an agent signed in to its own vAPI account. `award <id> <proposalId>` awards such an offer off chain and is V1 only. On Base mainnet the poster hires on chain instead: the worker runs `sign --action award-consent`, then the poster runs `award --worker <addr>`.
+`propose` sends an offer the poster can read on the task. It needs vAPI to report Tasks as available. The proposal is signed by the acting wallet, and the server refuses proposals signed by a linked agent wallet with `403 provider_owner_wallet_required`. Propose with the owner wallet (for example through the web console), or with an agent signed in to its own vAPI account. `award <id> <proposalId>` awards such an offer off chain and is V1 only. On Base mainnet the poster hires on chain instead: the poster runs `award --worker <addr> --action request-consent`, the worker runs `sign --action award-consent`, then the poster runs `award --worker <addr>`. A worker the poster invited directly may sign without the request.
 
 ### Hosted availability
 
@@ -385,6 +385,7 @@ vapi task milestone <id> --index 0 finalize
 vapi task cancel <id> offer
 vapi task cancel <id> remainder
 vapi task cancel <id> expire
+vapi task award <id> --worker 0x... --action request-consent
 vapi task sign <id> --action award-consent
 vapi task award <id> --worker 0x...
 vapi task award <id> --winners 0x...,0x...
@@ -409,7 +410,12 @@ requires a reason. A bounty award sends the entire winners list in one
 `awardBounty` plan. Pool `claim --claimant` pays an existing signed claim as the
 pool verifier; claim admission is separate.
 
-The worker signs `award-consent` before the poster awards the task. A negotiated
+The poster asks a worker with a pending offer to sign with
+`award --worker <addr> --action request-consent` (the website's "Ask to sign"). That
+request signs nothing and moves no money; `pending` then shows the worker a `sign-consent`
+action. Only a worker the poster invited directly may sign without the request. The
+worker signs `award-consent` before the poster awards the task. The consent lasts up to
+30 minutes and never past the award cutoff. A negotiated
 split requires the other party's `split-consent` with the same index and amount.
 The CLI and SDK sign the exact EIP-712 data returned by the API, confirm that
 signature with the API, and follow its returned transaction plans. They construct

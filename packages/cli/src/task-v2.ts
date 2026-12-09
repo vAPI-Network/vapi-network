@@ -11,6 +11,7 @@ import {
   taskV2StepSchema,
   taskV2IndexSchema,
   recoverTaskV2,
+  requestAwardConsentTask,
   type TaskV2Action,
   type TaskV2Consent,
 } from "@vapi-network/core/tasks";
@@ -92,6 +93,27 @@ export async function taskV2Command(
       json
         ? JSON.stringify({ command: "task status", ...result })
         : `Operation ${operationId}: ${result.operation?.state ?? "abandoned"}.`,
+    );
+    return;
+  }
+  if (verb === "award" && parsed.one("--action") !== undefined) {
+    const worker = parsed.one("--worker");
+    if (
+      parsed.one("--action") !== "request-consent" ||
+      !worker ||
+      parsed.positionals[1] ||
+      parsed.one("--winners") !== undefined
+    )
+      throw new UsageError("Award --action takes only request-consent, with --worker <address>.");
+    const result = await requestAwardConsentTask(context, { id, provider: worker });
+    io.stdout(
+      json
+        ? JSON.stringify({ command: "task award", wallet: target.name, ok: true, ...result })
+        : [
+            `Asked ${result.providerAddress} to sign award consent for task ${id}.`,
+            `They run vapi task sign ${id} --action award-consent; then award with vapi task award ${id} --worker ${result.providerAddress} while that consent lasts (up to 30 minutes).`,
+            `The award window closes at ${result.validUntil}.`,
+          ].join("\n"),
     );
     return;
   }
