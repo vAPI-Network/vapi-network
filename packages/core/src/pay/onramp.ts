@@ -20,6 +20,30 @@ export function resolveRegistryUrl(env: NodeJS.ProcessEnv = process.env): string
   return env.VAPI_REGISTRY_URL?.trim() || DEFAULT_REGISTRY_URL;
 }
 
+const DISCOVERY_PATH = "/api/call/discovery";
+
+/**
+ * The registry behind a configured discovery URL (`config.marketplaceDiscoveryUrl`), so a
+ * self-hosted registry set only in config.json is used for sign-in and Tasks as well.
+ * A URL that is not a discovery endpoint falls back to resolveRegistryUrl.
+ */
+export function registryUrlFromDiscovery(
+  discoveryUrl: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  try {
+    const url = new URL(discoveryUrl);
+    const path = url.pathname.replace(/\/+$/u, "");
+    if (!path.endsWith(DISCOVERY_PATH)) return resolveRegistryUrl(env);
+    url.search = "";
+    url.hash = "";
+    url.pathname = path.slice(0, path.length - DISCOVERY_PATH.length) || "/";
+    return url.href;
+  } catch {
+    return resolveRegistryUrl(env);
+  }
+}
+
 /**
  * Build the URL of the hosted funding page for one local address.
  *

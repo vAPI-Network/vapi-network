@@ -95,8 +95,8 @@ case "$step" in
     else
       acct="${POSTER_ACCOUNT:?Set POSTER_ACCOUNT to the poster wallet name}"
     fi
-    run "$acct" '(.pendingActions[] | "\(.orderId) · \(.action) · \(.title)"),
-      (if (.pendingActions | length) == 0 then "Nothing to do." else empty end)' pending
+    # The CLI's own listing: one safe line per action, with amount, due time and link.
+    "$VAPI" task pending --account "$acct"
     ;;
   ask-to-sign)
     need "task id" "${1:-}"

@@ -41,6 +41,7 @@ import {
   type TaskV2ExecutionInput,
 } from "./v2-execution.js";
 import {
+  taskV2ActionSchema,
   taskV2OperationResponseSchema,
   taskV2PreparedSchema,
   taskV2RecoverySchema,
@@ -2356,6 +2357,13 @@ describe("V2 bounty entry writes", () => {
       }),
     ).rejects.toThrow("cannot clear finished bounty entry steps");
     expect(f.client.prepareV2).not.toHaveBeenCalled();
+  });
+
+  it("refuses a commit action that lacks the locally computed entry hash", () => {
+    // Without it the plan guard has nothing to bind the calldata to.
+    expect(taskV2ActionSchema.safeParse({ action: "commit-submission", proposalId }).success).toBe(
+      false,
+    );
   });
 
   it("rejects a hosted plan carrying a different entry hash", async () => {

@@ -78,7 +78,9 @@ export const taskV2ActionSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("commit-submission"),
     proposalId: z.uuid(),
-    expectedSubmissionHash: hash.optional(),
+    // The entry hash the client computed from its own stored signed entry; the plan guard
+    // binds the calldata to it. commitBountyEntryTask fills it in.
+    expectedSubmissionHash: hash,
   }),
   z.strictObject({ action: z.literal("withdraw-submission") }),
   z.strictObject({ action: z.literal("submit"), i, proof: taskV2ProofSchema }),

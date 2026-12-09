@@ -6,12 +6,9 @@
  * transaction journal, and the policy and caps that executeTaskV2 checks
  * before it signs.
  *
- * Two CLI pieces are internal and are replaced here on purpose:
- * - The CLI derives the registry from the configured discovery URL
- *   (registryBaseUrl in packages/cli/src/publish-cli.ts). This uses
- *   resolveRegistryUrl: VAPI_REGISTRY_URL, then https://api.vapinetwork.ai.
- * - The CLI unlocks the wallet lazily inside the chain adapter. This unlocks it
- *   up front, and only when the step signs (`sign: true`).
+ * The registry comes from the configured discovery URL, as in the CLI. One CLI
+ * piece is replaced on purpose: the CLI unlocks the wallet lazily inside the
+ * chain adapter; this unlocks it up front, and only when the step signs (`sign: true`).
  * The plain HTTP client cannot post and fund in one call (that is the hosted
  * adapter in @vapi-network/mcp), so the SDK examples post, then fund. Agent
  * profiles are read with core's agentProfileSchema; the CLI uses the MCP
@@ -25,8 +22,8 @@ import {
   createPublicFetch,
   getVapiPaths,
   loadConfig,
+  registryUrlFromDiscovery,
   resolvePassphrase,
-  resolveRegistryUrl,
   secretStore,
   spendCapsForWallet,
 } from "@vapi-network/core";
@@ -59,7 +56,7 @@ export async function openTasks(wallet: string, options: { sign?: boolean } = {}
   const env = process.env;
   const paths = getVapiPaths();
   const config = await loadConfig(paths.config, env, { notice: console.error });
-  const baseUrl = resolveRegistryUrl(env);
+  const baseUrl = registryUrlFromDiscovery(config.marketplaceDiscoveryUrl, env);
   // Every request goes through the network guard, as in the CLI.
   const fetchImpl = createPublicFetch({ allowPrivateNetwork: config.allowPrivateNetwork ?? false });
 

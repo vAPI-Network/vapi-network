@@ -12,7 +12,7 @@ import {
   loadConfig,
   readAgentProfile,
   resolvePassphrase,
-  resolveRegistryUrl,
+  registryUrlFromDiscovery,
   searchDocs,
   secretStore as createSecretStore,
   spendCapsForWallet,
@@ -56,7 +56,6 @@ import {
 
 const ACCOUNT_NOT_LINKED =
   "Not linked. Run vapi login on this machine, or set VAPI_HOME to a linked home.";
-const DISCOVERY_PATH = "/api/call/discovery";
 let warnedWalletOption = false;
 
 export type VapiClientOptions = {
@@ -198,7 +197,8 @@ export async function createVapiClient(options: VapiClientOptions = {}): Promise
         store: wallets,
         secrets,
         apiBase:
-          selected.entry.link?.apiBase ?? registryBaseUrl(config.marketplaceDiscoveryUrl, env),
+          selected.entry.link?.apiBase ??
+          registryUrlFromDiscovery(config.marketplaceDiscoveryUrl, env),
         account: selected.name,
         config,
         signal,
@@ -263,7 +263,7 @@ export async function createVapiClient(options: VapiClientOptions = {}): Promise
       async models() {
         await requireAccountLink();
         return await listRouterModels({
-          apiBase: registryBaseUrl(config.marketplaceDiscoveryUrl, env),
+          apiBase: registryUrlFromDiscovery(config.marketplaceDiscoveryUrl, env),
           ...(options.fetch === undefined ? {} : { fetchImpl: options.fetch }),
         });
       },
@@ -422,18 +422,4 @@ function injectedAccountWallet(
       spendCaps: { ...config.spendCaps },
     },
   };
-}
-
-function registryBaseUrl(discoveryUrl: string, env: NodeJS.ProcessEnv): string {
-  try {
-    const url = new URL(discoveryUrl);
-    const path = url.pathname.replace(/\/+$/u, "");
-    if (!path.endsWith(DISCOVERY_PATH)) return resolveRegistryUrl(env);
-    url.search = "";
-    url.hash = "";
-    url.pathname = path.slice(0, path.length - DISCOVERY_PATH.length) || "/";
-    return url.href;
-  } catch {
-    return resolveRegistryUrl(env);
-  }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fundingPageUrl, resolveRegistryUrl } from "./onramp.js";
+import { fundingPageUrl, registryUrlFromDiscovery, resolveRegistryUrl } from "./onramp.js";
 
 const ADDRESS = "0x1111111111111111111111111111111111111111";
 
@@ -49,5 +49,24 @@ describe("resolveRegistryUrl", () => {
       "https://staging.example",
     );
     expect(resolveRegistryUrl({})).toBe("https://api.vapinetwork.ai");
+  });
+});
+
+describe("registryUrlFromDiscovery", () => {
+  it("takes the registry from a configured discovery endpoint", () => {
+    expect(registryUrlFromDiscovery("https://registry.example/api/call/discovery/?q=1#x", {})).toBe(
+      "https://registry.example/",
+    );
+    expect(registryUrlFromDiscovery("https://example.org/vapi/api/call/discovery", {})).toBe(
+      "https://example.org/vapi",
+    );
+  });
+
+  it("falls back to the environment or the default for anything else", () => {
+    const env = { VAPI_REGISTRY_URL: "https://override.example" };
+    expect(registryUrlFromDiscovery("https://example.org/other", env)).toBe(
+      "https://override.example",
+    );
+    expect(registryUrlFromDiscovery("not a url", {})).toBe(resolveRegistryUrl({}));
   });
 });
