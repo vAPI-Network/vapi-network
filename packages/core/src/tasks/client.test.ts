@@ -843,6 +843,37 @@ describe("tasks client recorded HTTP contract", () => {
     expect((error as Error).message).toContain(path);
   });
 
+  it("asks a provider to sign award consent through the V2 writes route", async () => {
+    const provider = "0x3333333333333333333333333333333333333333";
+    const response = {
+      kind: "consent-requested",
+      workOrderId: ID,
+      providerAddress: provider,
+      requestedAt: "2026-12-09T12:00:00.000Z",
+      validUntil: "2026-12-10T12:00:00.000Z",
+    };
+    const recorder = recordedFetch(json(response), json({ ...response, kind: "consent" }));
+    const client = createTasksClient({
+      baseUrl: "https://tasks.example",
+      token: "secret",
+      fetch: recorder.fetch,
+    });
+    await expect(
+      client.requestAwardConsentV2(ID, provider, { idempotencyKey: KEY }),
+    ).resolves.toEqual(response);
+    const [request] = recorder.requests;
+    expect([request!.method, request!.url]).toEqual([
+      "POST",
+      `https://tasks.example/v1/work-orders/${ID}/writes`,
+    ]);
+    expect(request!.headers.get("Idempotency-Key")).toBe(KEY);
+    expect(request!.headers.get("authorization")).toBe("Bearer secret");
+    expect(await requestBody(request!)).toEqual({ mode: "request-consent", provider });
+    await expect(
+      client.requestAwardConsentV2(ID, provider, { idempotencyKey: KEY }),
+    ).rejects.toMatchObject({ code: "invalid_response" });
+  });
+
   it("exports one response schema for every primitive client method", () => {
     expect(Object.keys(tasksResponseSchemas).sort()).toEqual([
       "abandonOperation",
@@ -1509,8 +1540,29 @@ describe("recorded Tasks v2 boundaries (hosted T7)", () => {
       summary: "2 unanswered questions",
       deepLink: `/tasks/${ID}#task-questions-title`,
     };
+    const consent = [
+      {
+        orderId: ID,
+        title: "Audit an API",
+        action: "request-consent",
+        role: "poster",
+        clientVerb: "award",
+        label: "Ask a provider to sign",
+        dueAt: "2030-01-02T00:00:00.000Z",
+        deepLink: `/orders/${ID}`,
+      },
+      {
+        orderId: ID,
+        title: "Audit an API",
+        action: "sign-consent",
+        role: "worker",
+        clientVerb: "sign",
+        dueAt: "2030-01-02T00:00:00.000Z",
+        deepLink: `/orders/${ID}`,
+      },
+    ];
     const future = { action: "future-action", newField: true };
-    const expected = [...v2Pending.pendingActions, answer];
+    const expected = [...v2Pending.pendingActions, answer, ...consent];
     const recorder = recordedFetch(json({ pendingActions: [future, ...expected] }));
     const result = await createTasksClient({
       baseUrl: "https://tasks.example",
@@ -1519,7 +1571,16 @@ describe("recorded Tasks v2 boundaries (hosted T7)", () => {
 
     expect(result.pendingActions).toEqual(expected);
     expectTypeOf<(typeof result.pendingActions)[number]["action"]>().toEqualTypeOf<
-      "award" | "release" | "deliver" | "counter-evidence" | "checkin" | "judge" | "none" | "answer"
+      | "award"
+      | "release"
+      | "deliver"
+      | "counter-evidence"
+      | "checkin"
+      | "judge"
+      | "none"
+      | "answer"
+      | "request-consent"
+      | "sign-consent"
     >();
     expectTypeOf<TaskNextAction["action"]>().toEqualTypeOf<
       (typeof result.pendingActions)[number]["action"]

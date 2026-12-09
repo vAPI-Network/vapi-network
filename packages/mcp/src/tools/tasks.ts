@@ -31,6 +31,7 @@ import {
   TasksChainError,
   TasksScopeCreationError,
   awardTask,
+  requestAwardConsentTask,
   createPendingTransactions,
   createTasksChain,
   createScopeBindings,
@@ -350,9 +351,10 @@ export const tasksPoolClaimMediaTool = descriptor(
   { ...walletArgument, workOrderId: id, claimId: id, fileId: id },
 );
 export const tasksAwardTool = descriptor(
-  "Award a V1 proposal, select a V2 worker, or pay V2 bounty winners in one hosted-prepared transaction. Returns gross · fee · net.",
+  "Award a V1 proposal, select a V2 worker, or pay V2 bounty winners in one hosted-prepared transaction. Returns gross · fee · net. With action request-consent and worker, the poster asks that provider (who has a pending offer) to sign award consent instead; that signs nothing and moves no money, a provider who was not invited directly can sign only after it, and the consent lasts up to 30 minutes, never past the award cutoff.",
   {
     ...participant,
+    action: z.literal("request-consent").optional(),
     proposalId: id.optional(),
     worker: z
       .string()
@@ -1153,6 +1155,16 @@ export function createTasksTools(options: TasksToolsOptions) {
       return taskResult(await poolClaimMediaTask(await acting(input.wallet), input));
     },
     async award(input: Input<typeof tasksAwardTool>) {
+      if (input.action === "request-consent") {
+        if (!input.worker || input.winners || input.proposalId)
+          throw new TaskInputError("request-consent takes worker only.");
+        return taskResult(
+          await requestAwardConsentTask(await acting(input.wallet), {
+            id: input.id,
+            provider: input.worker,
+          }),
+        );
+      }
       if (input.worker || input.winners) {
         if (input.proposalId || Boolean(input.worker) === Boolean(input.winners))
           throw new TaskInputError("Choose worker, winners or proposalId.");

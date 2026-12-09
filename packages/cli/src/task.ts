@@ -144,7 +144,7 @@ export const TASK_HELP = `Usage:
   vapi task claim <id> --claimant <addr> [--no-wait] [--timeout 120s] [--json]
   vapi task pool-claims <id> [--wait [--timeout <duration>]] [--download <dir>] [--account <name>] [--json]
   vapi task pool-claim-file <taskId> <claimId> <fileId> [--out <path>] [--force] [--account <name>] [--json]
-  vapi task award <id> [<proposalId>|--worker <addr>|--winners a,b,c] [--account <name>] [--json]
+  vapi task award <id> [<proposalId>|--worker <addr> [--action request-consent]|--winners a,b,c] [--account <name>] [--json]
   vapi task sign <id> [--action award-consent|split-consent|bump-consent-nonce --index N --to-worker <base-units> --new-nonce N] [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
   vapi task fund <id> [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
   vapi task deliver <id> --files <path...> --note <text> [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
@@ -177,7 +177,7 @@ Jury: ${TASK_V2_JURY_RULES} ${TASK_V2_REVIEWER_GUIDANCE} Jury open repeats while
 Vote --commit seals the salt in a local ballot under VAPI_HOME before vAPI sees the commitment; --reveal reads that ballot back by the onchain commitment, so reveal from the machine that committed. --to-worker is USDC base units and only for split.
 Watch requires an interval of at least 1s and a positive timeout. Auto-release uses the acting wallet's agent profile, or defaults, and releases only amounts strictly below the threshold.
 Posting without --fund moves no money. --fund applies task and daily caps before signing. Fund, post --fund, approve-bond, sign --action award-consent and award --worker need vAPI to report Tasks as available and stop before signing when it does not; a rerun of an operation that already signed something is resumed instead. Show or raise task limits with vapi accounts caps <name> [--max-per-task <usd>] [--approve-above <usd>].
-Base mainnet runs V2 only: the worker runs sign --action award-consent, then the poster runs award --worker <addr>. propose sends an offer the poster can read. award <proposalId> and sign without --action are V1 only. Task reads require tasks:read and writes require tasks:write; write access includes reads.
+Base mainnet runs V2 only: the poster asks a worker with a pending offer to sign with award --worker <addr> --action request-consent, which moves no money (only a directly invited worker may sign without it); the worker runs sign --action award-consent, then the poster runs award --worker <addr> while the consent lasts, up to 30 minutes and never past the award cutoff. propose sends an offer the poster can read. award <proposalId> and sign without --action are V1 only. Task reads require tasks:read and writes require tasks:write; write access includes reads.
 Provider: profile without options shows your provider profile, its services, and its verification status with the three checks vAPI runs. The first run needs --name, --bio and at least one --skill. Later runs change --bio, --language (up to 5), --location or the photo (--photo takes a PNG, JPEG or WebP image of at most 5 MB). The name and skills of a live profile cannot be changed from here yet. A new profile is live at once and vAPI reviews every unverified provider for the Verified badge on its own, so there is nothing to request.
 offer without options lists your services. With --title, --description and one to three --package values it publishes a service on the network vAPI reports; offer <offerId> changes the given fields, and --pause or --resume hides or shows it. A package is tier:usd:delivery time:summary with tier starter, standard or advanced, delivery time from 1h to 90d (90m, 48h, 7d), and a summary of 10 to 160 characters, for example starter:150:3d:One landing page with copy. --category defaults to general-digital. Profile and offer move no money; a buyer funds escrow only when they hire.
 The thread cursor is the previous page's nextBeforeSeq; --after reads older messages using beforeSeq.
@@ -644,7 +644,7 @@ async function taskCommandInner(
       ...(verb === "milestone"
         ? ["--reason", "--proof", "--file", "--files", "--note", "--proof-json"]
         : []),
-      ...(verb === "award" ? ["--worker", "--winners"] : []),
+      ...(verb === "award" ? ["--worker", "--winners", "--action"] : []),
       ...(["sign", "dispute"].includes(verb!) ? ["--action", "--to-worker"] : []),
       ...(["dispute", "counter-evidence"].includes(verb!) ? ["--evidence"] : []),
       ...(verb === "claim" ? ["--claimant"] : []),
@@ -1166,6 +1166,8 @@ async function taskCommandInner(
               const label =
                 typeof text === "string" && text.trim() ? ` · ${terminalText(text, "label")}` : "";
               if (item.action === "answer") return `${title} · ${item.action}${label} · ${link}`;
+              if (item.action === "request-consent" || item.action === "sign-consent")
+                return `${title} · ${item.action}${label} · due ${item.dueAt ?? "unspecified"} · ${link}`;
               return `${title} · ${item.action}${label} · ${item.amountBaseUnits ? `$${formatBaseUnitsUsd(item.amountBaseUnits)} USDC` : "amount unavailable"} · due ${item.dueAt ?? "unspecified"} · ${link}`;
             })
           : ["No pending actions."],

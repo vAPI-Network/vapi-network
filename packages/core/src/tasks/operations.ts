@@ -612,6 +612,27 @@ export async function awardTask(
     context,
   );
 }
+/**
+ * Asks a provider with a pending offer to sign V2 award consent ("Ask to sign").
+ * Signs nothing and moves no money: the provider then runs `sign --action award-consent`
+ * and the poster awards with `--worker` before `validUntil`.
+ */
+export async function requestAwardConsentTask(
+  context: TaskOperationContext,
+  input: { id: string; provider: string },
+) {
+  if (!/^0x[0-9a-fA-F]{40}$/u.test(input.provider))
+    throw new TaskInputError("The provider must be a 0x wallet address.");
+  return await taskRequest(
+    "award",
+    "requestAwardConsentV2",
+    () =>
+      requireTaskMethod(context.client, "requestAwardConsentV2")(input.id, input.provider, {
+        idempotencyKey: context.randomUUID(),
+      }),
+    context,
+  );
+}
 export async function messageTask(
   context: TaskOperationContext,
   input: { id: string; body: string },

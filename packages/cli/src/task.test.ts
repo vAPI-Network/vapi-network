@@ -4645,6 +4645,94 @@ describe("Tasks V2 prepared write arguments", () => {
       });
     },
   );
+  it("asks a worker to sign award consent without signing or preparing a write", async () => {
+    const requested = {
+      kind: "consent-requested" as const,
+      workOrderId: ID,
+      providerAddress: worker as `0x${string}`,
+      requestedAt: NOW.toISOString(),
+      validUntil: "2030-01-02T00:00:00.000Z",
+    };
+    const requestAwardConsentV2 = vi.fn(async () => requested);
+    const f = await fixture(true, fakeClient({ requestAwardConsentV2 }));
+    const executeV2 = vi.fn();
+    f.dependencies.tasks!.chain = { ...missingTasksChain, available: true, executeV2 };
+    const result = await invoke(
+      ["award", ID, "--worker", worker, "--action", "request-consent"],
+      f.dependencies,
+    );
+    expect(result.code).toBe(0);
+    expect(requestAwardConsentV2).toHaveBeenCalledExactlyOnceWith(ID, worker, {
+      idempotencyKey: KEY,
+    });
+    expect(executeV2).not.toHaveBeenCalled();
+    expect(result.value).toEqual({
+      command: "task award",
+      wallet: "worker",
+      ok: true,
+      ...requested,
+    });
+
+    const human = await invoke(
+      ["award", ID, "--worker", worker, "--action", "request-consent"],
+      f.dependencies,
+      false,
+    );
+    expect(human.stdout.join("\n")).toContain(`vapi task sign ${ID} --action award-consent`);
+    expect(human.stdout.join("\n")).toContain(requested.validUntil);
+  });
+  it.each([
+    [403, "not_poster"],
+    [409, "pending_offer_required"],
+    [409, "award_window_closed"],
+  ] as const)("keeps the hosted %s %s refusal of a consent request", async (status, code) => {
+    const f = await fixture();
+    delete f.dependencies.tasks!.client;
+    f.dependencies.fetchImpl = vi.fn(async () =>
+      Response.json({ code, message: "Request refused." }, { status }),
+    );
+    const result = await invoke(
+      ["award", ID, "--worker", worker, "--action", "request-consent"],
+      f.dependencies,
+    );
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({ ok: false, error: { code } });
+  });
+  it("lists award consent prompts from pending without an amount", async () => {
+    const pending = vi.fn(async () => ({
+      pendingActions: [
+        {
+          orderId: ID,
+          title: "Audit an API",
+          action: "sign-consent" as const,
+          role: "worker" as const,
+          clientVerb: "sign",
+          dueAt: "2030-01-02T00:00:00.000Z",
+          deepLink: `/orders/${ID}`,
+        },
+      ],
+    }));
+    const f = await fixture(true, fakeClient({ pending }));
+    const human = await invoke(["pending"], f.dependencies, false);
+    expect(human.stdout).toContain(
+      `Audit an API · sign-consent · due 2030-01-02T00:00:00.000Z · https://api.vapinetwork.ai/orders/${ID}`,
+    );
+  });
+  it.each([
+    [["award", ID, "--action", "request-consent"]],
+    [["award", ID, "--worker", worker, "--action", "award"]],
+    [["award", ID, "--winners", worker, "--action", "request-consent"]],
+  ])("refuses invalid request-consent arguments %j before any request", async (args) => {
+    const requestAwardConsentV2 = vi.fn();
+    const f = await fixture(true, fakeClient({ requestAwardConsentV2 }));
+    const executeV2 = vi.fn();
+    f.dependencies.tasks!.chain = { ...missingTasksChain, available: true, executeV2 };
+    const result = await invoke(args, f.dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({ ok: false, error: { code: "usage_error" } });
+    expect(requestAwardConsentV2).not.toHaveBeenCalled();
+    expect(executeV2).not.toHaveBeenCalled();
+  });
   it.each(["-1", "5", "0.5", "x"])(
     "refuses invalid zero-based index %s before signing",
     async (index) => {

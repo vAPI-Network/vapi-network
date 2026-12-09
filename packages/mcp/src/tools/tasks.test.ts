@@ -2733,6 +2733,43 @@ describe("hosted-prepared V2 participant tools", () => {
     ).toBe(true);
     expect(executeV2).not.toHaveBeenCalled();
   });
+  it("asks a worker to sign award consent like the hosted tasks.award action", async () => {
+    const requested = {
+      kind: "consent-requested",
+      workOrderId: ID,
+      providerAddress: worker,
+      requestedAt: NOW,
+      validUntil: "2030-01-02T00:00:00.000Z",
+    };
+    const requestAwardConsentV2 = vi.fn(async () => requested);
+    const executeV2 = vi.fn();
+    const { server } = await watchServer({
+      client: { requestAwardConsentV2 } as unknown as TasksClient,
+      chain: { ...missingTasksChain, executeV2 },
+      now: () => new Date(NOW),
+    });
+    const result = await server.callTool({
+      name: "tasks.award",
+      arguments: { id: ID, action: "request-consent", worker },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject(requested);
+    expect(requestAwardConsentV2).toHaveBeenCalledExactlyOnceWith(ID, worker, {
+      idempotencyKey: expect.any(String),
+    });
+    for (const fields of [{}, { winners: [worker] }, { worker, proposalId: ID }]) {
+      expect(
+        (
+          await server.callTool({
+            name: "tasks.award",
+            arguments: { id: ID, action: "request-consent", ...fields },
+          })
+        ).isError,
+      ).toBe(true);
+    }
+    expect(requestAwardConsentV2).toHaveBeenCalledTimes(1);
+    expect(executeV2).not.toHaveBeenCalled();
+  });
 });
 
 describe("V2 jury and reviewer tools", () => {
