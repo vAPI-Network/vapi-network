@@ -622,7 +622,7 @@ describe("vapi setup", () => {
     expectNoSecretLeak(captured);
   });
 
-  it.each([
+  it.each<{ interactive: boolean; flags: string[]; env?: Record<string, string> }>([
     { interactive: true, flags: ["--yes", "--no-link", "--json"] },
     { interactive: true, flags: ["--json"] },
     { interactive: false, flags: [] },
