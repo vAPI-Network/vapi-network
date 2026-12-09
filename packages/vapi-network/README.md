@@ -158,7 +158,7 @@ tool that creates or retires a Call registry listing. The tool list is in [docs/
 
 Every command, option and exit code is in the [CLI reference](https://github.com/vAPI-Network/vapi-network/blob/main/docs/cli.md).
 Configuration, funding, networks and bug reports are in
-[docs/configuration.md](https://github.com/vAPI-Network/vapi-network/blob/main/docs/configuration.md). Two runnable SDK examples are in [examples/](https://github.com/vAPI-Network/vapi-network/tree/main/examples).
+[docs/configuration.md](https://github.com/vAPI-Network/vapi-network/blob/main/docs/configuration.md). Runnable SDK examples are in [examples/](https://github.com/vAPI-Network/vapi-network/tree/main/examples), including a [Tasks starter kit](https://github.com/vAPI-Network/vapi-network/tree/main/examples/tasks) that runs a task, a bounty and a pool step by step.
 When something fails, start with [docs/troubleshooting.md](https://github.com/vAPI-Network/vapi-network/blob/main/docs/troubleshooting.md).
 The full list of guides is in [docs/README.md](https://github.com/vAPI-Network/vapi-network/blob/main/docs/README.md).
 
@@ -196,6 +196,7 @@ To create a provider profile, supply a name, a bio and at least one skill.
 
 The [Tasks guide](https://github.com/vAPI-Network/vapi-network/blob/main/docs/tasks.md) covers launch rules, addresses and recovery.
 The [coverage table](https://github.com/vAPI-Network/vapi-network/blob/main/docs/tasks-coverage.md) lists hosted actions still missing from the client.
+The [Tasks starter kit](https://github.com/vAPI-Network/vapi-network/tree/main/examples/tasks) runs each shape step by step through the CLI, the SDK and local MCP.
 
 ## Packages
 

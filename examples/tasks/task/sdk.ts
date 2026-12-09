@@ -1,0 +1,103 @@
+/**
+ * The task shape through the SDK: the poster hires one worker, then pays the milestone.
+ *
+ * Run `pnpm build` once, then from the repository root:
+ *   node --experimental-strip-types examples/tasks/task/sdk.ts <step> [arguments]
+ *
+ * The worker's offer is a website step between `post` and `ask-to-sign`; see README.md.
+ * POSTER_ACCOUNT and WORKER_ACCOUNT name the two local wallets.
+ */
+import { requestAwardConsentTask, taskV2ActionSchema } from "@vapi-network/core/tasks";
+
+import { account, arg, openTasks, postAndFund, report } from "../context.ts";
+
+const USAGE = `Steps, in order:
+  post                          poster  posts and funds the task (AMOUNT, default 1 USDC)
+  (website)                     worker  sends an offer on vapinetwork.ai
+  ask-to-sign <id> <worker>     poster  asks the worker to sign award consent; moves no money
+  sign <id>                     worker  signs award consent
+  award <id> <worker>           poster  awards the task while the consent lasts
+  submit <id> <proof-url>       worker  submits milestone 0
+  approve <id>                  poster  approves milestone 0 and pays the worker
+  pending <poster|worker>       either  lists what that side has to do next`;
+
+const step = process.argv[2];
+
+switch (step) {
+  case "post": {
+    const poster = await openTasks(account("POSTER_ACCOUNT"), { sign: true });
+    await postAndFund(poster, {
+      title: process.env.TITLE ?? "Starter kit task",
+      brief:
+        process.env.BRIEF ??
+        "Reply with a link to a public page that says hello from the vAPI starter kit.",
+      terms: {
+        shape: "task",
+        amountUsd: process.env.AMOUNT ?? "1",
+        // A task deadline must be at least 181 minutes ahead when vAPI receives the post.
+        deadline: process.env.DEADLINE ?? "2d",
+      },
+    });
+    break;
+  }
+  case "ask-to-sign": {
+    const id = arg(3, "task id", USAGE);
+    const worker = arg(4, "worker address", USAGE);
+    const poster = await openTasks(account("POSTER_ACCOUNT"));
+    const result = await requestAwardConsentTask(poster.context, { id, provider: worker });
+    console.log(
+      `Asked ${result.providerAddress} to sign award consent for ${id}. No money moved. The award window closes at ${result.validUntil}.`,
+    );
+    break;
+  }
+  case "sign": {
+    const id = arg(3, "task id", USAGE);
+    const worker = await openTasks(account("WORKER_ACCOUNT"), { sign: true });
+    const result = await worker.execute({ id, consent: { action: "award-consent" } });
+    await report(worker, `Signed award consent for ${id}. The poster can award now.`, result);
+    break;
+  }
+  case "award": {
+    const id = arg(3, "task id", USAGE);
+    const address = arg(4, "worker address", USAGE);
+    const poster = await openTasks(account("POSTER_ACCOUNT"), { sign: true });
+    const result = await poster.execute({
+      id,
+      write: taskV2ActionSchema.parse({ action: "award", worker: address }),
+    });
+    await report(poster, `Awarded ${id} to ${address}.`, result);
+    break;
+  }
+  case "submit": {
+    const id = arg(3, "task id", USAGE);
+    const proof = arg(4, "proof URL", USAGE);
+    const worker = await openTasks(account("WORKER_ACCOUNT"), { sign: true });
+    const result = await worker.execute({
+      id,
+      write: { action: "submit", i: 0, proof: [{ preset: "link", value: proof }] },
+    });
+    await report(worker, `Submitted milestone 0 of ${id}.`, result);
+    break;
+  }
+  case "approve": {
+    const id = arg(3, "task id", USAGE);
+    const poster = await openTasks(account("POSTER_ACCOUNT"), { sign: true });
+    const result = await poster.execute({ id, write: { action: "approve", i: 0 } });
+    await report(poster, `Approved milestone 0 of ${id}; the worker is paid.`, result);
+    break;
+  }
+  case "pending": {
+    const side = arg(3, "poster or worker", USAGE);
+    const session = await openTasks(
+      account(side === "worker" ? "WORKER_ACCOUNT" : "POSTER_ACCOUNT"),
+    );
+    const { pendingActions } = await session.client.pending();
+    for (const item of pendingActions)
+      console.log(`${item.orderId} · ${item.action} · ${item.title}`);
+    if (pendingActions.length === 0) console.log("Nothing to do.");
+    break;
+  }
+  default:
+    console.log(USAGE);
+    process.exitCode = step === undefined || step === "--help" ? 0 : 1;
+}

@@ -49,6 +49,8 @@ The task SDK in `@vapi-network/core/tasks` talks to the vAPI task API and builds
 
 The local CLI and MCP share these verbs. The [coverage table](./tasks-coverage.md) compares them with the hosted service. Unsupported operations report the server error without claiming success.
 
+The [Tasks starter kit](../examples/tasks) runs a task, a bounty and a pool step by step, with a CLI script, an SDK script and the local MCP calls for each shape. It marks the steps that only work on vapinetwork.ai.
+
 ## CLI
 
 Every implemented command accepts `--json`. Most commands, including delivery, write one JSON value to stdout. Watch writes newline-delimited event values followed by its summary, error or approval result. If scope signing succeeds but the following escrow creation fails, sign writes the accepted scope result before the global error. Diagnostics go to stderr. Select the acting wallet with `--account <name>`, the legacy `--wallet <name>`, `VAPI_WALLET`, or the default account, in that order. Sign-in uses the wallet's device-link bearer from `vapi login`. Public reads are anonymous when no token exists.

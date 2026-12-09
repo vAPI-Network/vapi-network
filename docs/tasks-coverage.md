@@ -79,6 +79,7 @@ Version 0.16.0 refused every signed step against Base mainnet; use 0.16.1 or lat
 Steps that start new work need vAPI to report Tasks as available: `fund`, `post --fund` and `approve-bond` put new USDC into Tasks, and `sign --action award-consent` and `award --worker` hire a worker. A rerun of an operation that already signed something is resumed whatever vAPI reports; a step or an authorization of it that was never signed still waits. vAPI decides which shapes a network accepts: on Base mainnet a new pool is refused for now with `shape_unavailable`, and a funded pool keeps working.
 Every other signed step runs whatever that flag says, because it acts on work that is already running.
 The [Tasks guide](./tasks.md#hosted-availability) explains the rule.
+The [Tasks starter kit](../examples/tasks) runs these flows step by step and marks the website steps.
 
 Two small aliases now route hosted action names to the existing verified executor.
 Closing through milestone and nonce revocation through sign retain the dedicated verbs.
