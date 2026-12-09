@@ -1168,7 +1168,10 @@ export function createVapiServer(options: VapiServerOptions = {}) {
       };
     });
   server.registerTool("wallet.status", walletStatusTool, async () =>
-    status.walletStatus(session.activeName),
+    status.walletStatus(
+      session.activeName,
+      session.store === undefined ? account.address : undefined,
+    ),
   );
   server.registerTool(
     "wallet.address",

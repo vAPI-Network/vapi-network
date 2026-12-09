@@ -184,6 +184,27 @@ describe("createVapiClient", () => {
     expect(String(fetchImpl.mock.calls[0]![0])).toBe("https://api.vapinetwork.ai/api/agents/self");
   });
 
+  it("does not attribute an unreadable wallet's link to an injected signer", async () => {
+    const home = await registryHome({ link: agentLink() });
+    const account = await externalAccount(home);
+    const fetchImpl = vi.fn<typeof fetch>();
+    const client = await createVapiClient({
+      account,
+      home,
+      fetch: fetchImpl,
+      secretStore: secretsFor(home),
+      env: {},
+    });
+
+    await expect(client.wallet.status()).resolves.toEqual({
+      name: "main",
+      address: account.address,
+      linked: false,
+      owner: null,
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("returns the linked wallet's Router base URL and stored key", async () => {
     const home = await registryHome({ link: agentLink() });
     const account = await externalAccount(home);

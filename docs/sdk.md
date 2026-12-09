@@ -14,8 +14,8 @@ npm i vapi-network
 ```
 
 The wallet-backed methods below need a local wallet: run `vapi setup`
-first (or `vapi init` for a non-interactive setup). With no `account`,
-the client uses your default account; pass `{ account: "researcher" }`
+first. For a local wallet without prompts, run `vapi setup --yes --no-link --json`.
+With no `account`, the client uses your default account. Pass `{ account: "researcher" }`
 only for an agent account you created, as in the
 [agents guide](./agents.md). The `docs` namespace further down needs
 no wallet.

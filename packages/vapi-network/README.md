@@ -40,7 +40,6 @@ No install? Prefix any command with `npx vapi-network`, for example
 `npx vapi-network setup`. (`npx vapi` cannot work: the bare `vapi` name on npm
 belongs to an unrelated package.)
 
-To skip cloud backup during setup, run `vapi setup --no-cloud-backup`.
 Back up the recovery phrase only in a terminal; vAPI cannot recover it.
 Turn on encrypted cloud backup with `vapi backup --cloud`; only the owner can approve a restore.
 On a server, a container or GitHub Codespaces, read
@@ -120,9 +119,9 @@ weather API":
 vapi mcp install <claude-code|claude-desktop|cursor|codex>
 ```
 
-Call the same client from TypeScript (needs a local wallet first: run
-`vapi setup`, or `vapi init` for a non-interactive setup; with no
-`account`, the client uses your default account):
+The TypeScript client uses your default wallet when you omit `account`. Run
+`vapi setup` first, or use `vapi setup --yes --no-link --json` to set up a local
+wallet without prompts.
 
 ```ts
 import { createVapiClient } from "vapi-network";

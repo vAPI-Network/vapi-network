@@ -15,6 +15,7 @@ import {
 } from "@vapi-network/core";
 import {
   AgentLinkError,
+  agentSecretAccounts,
   type DeviceLinkStart,
   type LinkResult,
   type pollDeviceLink,
@@ -337,6 +338,31 @@ describe("vapi setup", () => {
     },
   );
 
+  it("qualifies next commands when VAPI_WALLET selects a different wallet", async () => {
+    const home = await temporaryHome("vapi-setup-next-account-");
+    const store = await WalletStore.open(home, { secrets: testSecretStore(home) });
+    const { account } = await store.create("main", "");
+    await store.create("researcher", "");
+    const dependencies = { ...baseDependencies(), env: { VAPI_WALLET: "researcher" } };
+    const human = captureIo();
+    expect(await runCli(["setup"], human.io, dependencies)).toBe(0);
+    expect(human.stdout).toContain(`Wallet: main (${account.address})`);
+    expect(human.stdout).toContain("Fund it: vapi fund --account main");
+    expect(human.stdout).toContain('vapi router chat --account main --model <id> "hello"');
+    expect(human.stdout).toContain(
+      "Not linked. Run vapi login --account main to link it to your vAPI account.",
+    );
+    const json = captureIo();
+    expect(await runCli(["setup", "--json"], json.io, dependencies)).toBe(0);
+    expect(JSON.parse(json.stdout[0]!)).toMatchObject({
+      account: "main",
+      address: account.address,
+    });
+    expect(json.stderr).toContain(
+      "Not linked. Run vapi login --account main to link it to your vAPI account.",
+    );
+  });
+
   it("only offers to link an existing unlinked main account", async () => {
     await temporaryHome("vapi-setup-link-");
     expect(await runCli(["init", "--json"], captureIo().io, baseDependencies())).toBe(0);
@@ -546,6 +572,21 @@ describe("vapi setup", () => {
     expectNoSecretLeak(captured);
   });
 
+  it("can retry setup import after an invalid scalar without creating a vault", async () => {
+    const home = await temporaryHome("vapi-setup-import-retry-");
+    const secret = vi.fn(async () => PRIVATE_KEY).mockResolvedValueOnce(`0x${"0".repeat(64)}`);
+    const dependencies = { ...baseDependencies(), interactive: true, prompts: { secret } };
+    const failed = captureIo();
+
+    expect(await runCli(["setup", "--import", "--no-link"], failed.io, dependencies)).toBe(1);
+    expect(await fileExists(join(home, "vault.json"))).toBe(false);
+    expectNoSecretLeak(failed);
+
+    expect(await runCli(["setup", "--import", "--no-link"], captureIo().io, dependencies)).toBe(0);
+    const store = await WalletStore.open(home, { secrets: testSecretStore(home) });
+    expect(await store.readAddress("main")).toBe(IMPORTED_ADDRESS);
+  });
+
   it.each([
     { form: "flag", args: ["--key", PRIVATE_KEY] },
     { form: "assignment", args: [`--key=${PRIVATE_KEY}`] },
@@ -730,6 +771,30 @@ describe("vapi setup", () => {
       expectNoSecretLeak(captured);
     },
   );
+
+  it("surfaces an HTTP-coded storage failure after device approval", async () => {
+    const home = await temporaryHome("vapi-setup-link-storage-");
+    const store = testSecretStore(home);
+    const set = store.set.bind(store);
+    store.set = async (name, value) => {
+      if (name === agentSecretAccounts("main").tokens) throw new Error("Keychain refused a write");
+      await set(name, value);
+    };
+    const captured = captureIo();
+
+    expect(
+      await runCli(["setup", "--yes", "--json"], captured.io, {
+        ...baseDependencies(),
+        agentLink: linkMocks().operations,
+      }),
+    ).toBe(1);
+    expect(JSON.parse(captured.stdout[0]!)).toEqual({
+      error: "The agent credentials could not be stored in the OS secret store.",
+      exitCode: 1,
+    });
+    expect(await fileExists(join(home, "vault.json"))).toBe(true);
+    expectNoSecretLeak(captured);
+  });
 
   it.each(["access_denied", "expired_token"] as const)(
     "preserves the failure for a %s link error",

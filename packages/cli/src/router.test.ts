@@ -868,7 +868,7 @@ describe("vapi router usage", () => {
 
 describe("vapi router buy", () => {
   it("does not claim payment succeeded when settlement was rejected", async () => {
-    await initializedHome();
+    await initializedHome({ linked: true });
     const purchase = purchaseResult(null);
     const captured = captureIo();
     const dependencies = commandDependencies({
@@ -999,7 +999,7 @@ describe("vapi router buy", () => {
   ])(
     "reports $label after a successful purchase",
     async ({ quote, evidence, amountUsd, network }) => {
-      await initializedHome();
+      await initializedHome({ linked: true });
       const receipt: Receipt = {
         ...purchaseResult().receipt,
         quote,
@@ -1036,7 +1036,7 @@ describe("vapi router buy", () => {
   );
 
   it("unlocks the wallet, applies its spend caps, and prints the paid balance", async () => {
-    await initializedHome();
+    await initializedHome({ linked: true });
     const buy = vi.fn<typeof buyRouterBalance>(async () => purchaseResult());
     const secret = vi.fn(async () => PASSPHRASE);
     const captured = captureIo();
@@ -1071,7 +1071,7 @@ describe("vapi router buy", () => {
   });
 
   it("prints a secret-free JSON summary and handles a not-yet-visible balance", async () => {
-    await initializedHome();
+    await initializedHome({ linked: true });
     const buy = vi.fn<typeof buyRouterBalance>(async () => purchaseResult(null));
     const dependencies = {
       ...commandDependencies(),
@@ -1108,8 +1108,39 @@ describe("vapi router buy", () => {
     ]);
   });
 
-  it("stores and clears automatic refill without unlocking the wallet", async () => {
+  it.each([
+    { action: "direct purchase", args: ["5"] },
+    { action: "automatic refill", args: ["--auto", "5", "--below", "1"] },
+    { action: "disable automatic refill", args: ["--auto", "off"] },
+  ])("rejects $action on an unlinked wallet before unlock or policy writes", async ({ args }) => {
     const home = await initializedHome();
+    const store = await WalletStore.open(home, { secrets: currentSecretStore() });
+    await store.setRouterRefill(WALLET, { tierUsd: 1, belowUsd: 1 });
+    const unlock = vi.spyOn(WalletStore.prototype, "unlock").mockRejectedValue(new Error("Locked"));
+    const buy = vi.fn<typeof buyRouterBalance>();
+    const captured = captureIo();
+    try {
+      expect(
+        await runCli(["router", "buy", ...args, "--json"], captured.io, {
+          ...commandDependencies(),
+          router: { buyRouterBalance: buy },
+        }),
+      ).toBe(1);
+      expect(JSON.parse(captured.stdout[0]!)).toEqual({
+        error: "Not linked to a vAPI account. Run vapi login.",
+        exitCode: 1,
+      });
+      expect(unlock).not.toHaveBeenCalled();
+      expect(buy).not.toHaveBeenCalled();
+      await store.reload();
+      expect(store.entry(WALLET)?.routerRefill).toEqual({ tierUsd: 1, belowUsd: 1 });
+    } finally {
+      unlock.mockRestore();
+    }
+  });
+
+  it("stores and clears automatic refill without unlocking the wallet", async () => {
+    const home = await initializedHome({ linked: true });
     const secret = vi.fn(async () => PASSPHRASE);
     const human = captureIo();
     const dependencies = {
@@ -1152,7 +1183,7 @@ describe("vapi router buy", () => {
   });
 
   it("rejects unsupported tiers as usage errors", async () => {
-    await initializedHome();
+    await initializedHome({ linked: true });
     const captured = captureIo();
 
     expect(
@@ -1169,7 +1200,7 @@ describe("vapi router buy", () => {
   });
 
   it("reports spend-policy refusal as an operational error with the caps remedy", async () => {
-    await initializedHome();
+    await initializedHome({ linked: true });
     const buy = vi.fn<typeof buyRouterBalance>(async () => {
       throw new SpendCapError("per_call_cap_exceeded", "Refusing to sign.");
     });
@@ -1191,7 +1222,7 @@ describe("vapi router buy", () => {
   });
 
   it("preserves a typed spend-cap refusal for the top-level JSON handler", async () => {
-    await initializedHome();
+    await initializedHome({ linked: true });
     const refusal = new SpendCapExceededError({
       cap: "per_call",
       amountUsd: "5",
@@ -1298,7 +1329,7 @@ describe("vapi router chat", () => {
   it.each(["chat", "buy"] as const)(
     "preserves refill while normalizing not_linked %s errors",
     async (command) => {
-      await initializedHome();
+      await initializedHome({ linked: true });
       const refill = {
         ...purchaseResult(null),
         warnings: [
@@ -1994,13 +2025,14 @@ function allOutput(captured: { stdout: string[]; stderr: string[] }): string {
   return [...captured.stdout, ...captured.stderr].join("\n");
 }
 
-async function initializedHome(): Promise<string> {
+async function initializedHome({ linked = false } = {}): Promise<string> {
   const home = await mkdtemp(join(tmpdir(), "vapi-router-cli-"));
   homes.push(home);
   process.env.VAPI_HOME = home;
   const secrets = secretStoreStub();
   const store = await WalletStore.open(home, { secrets });
   await store.create(WALLET, PASSPHRASE);
+  if (linked) await store.setLink(WALLET, pendingPurchase().link);
   return home;
 }
 

@@ -1435,31 +1435,76 @@ describe("vapi task", () => {
     expect(client.createOrder).not.toHaveBeenCalled();
   });
 
-  it.each(["post", "propose", "submit", "award", "message", "thread"])(
-    "requires the acting wallet's token for %s",
-    async (verb) => {
-      const { dependencies } = await fixture(false);
-      dependencies.readStdin = async () => BRIEF;
-      const args: Record<string, string[]> = {
-        post: postArgs,
-        propose: ["propose", ID, "--price", "95", "--duration", "2d", "--note", BRIEF],
-        submit: ["submit", ID, "--proof", "https://example.com/proof"],
-        award: ["award", ID, PROPOSAL_ID],
-        message: ["message", ID, "Hello"],
-        thread: ["thread", ID],
-      };
-      const result = await invoke(args[verb]!, dependencies);
+  it.each([
+    postArgs,
+    [...postArgs, "--fund"],
+    ["profile", "--name", "Worker"],
+    ["offer", "--title", "Build APIs"],
+    ["checkin", ID, "--status", "on-track"],
+    ["propose", ID, "--price", "95", "--duration", "2d", "--note", BRIEF],
+    ["submit", ID, "--proof", "https://example.com/proof"],
+    ["milestone", ID, "approve", "--index", "0"],
+    ["cancel", ID, "pool"],
+    ["claim", ID, "--claimant", ADDRESS],
+    ["pool-claim-file", ID, PROPOSAL_ID, FILE_ID],
+    ["pool-claims", ID, "--download", "downloads"],
+    ["award", ID, PROPOSAL_ID],
+    ["award", ID, "--worker", ADDRESS, "--action", "request-consent"],
+    ["sign", ID],
+    ["sign", ID, "--action", "award-consent"],
+    ["fund", ID],
+    ["deliver", ID, "--note", "Delivered"],
+    ["release", ID],
+    ["refund", ID],
+    ["dispute", ID],
+    ["counter-evidence", ID, "--evidence", BRIEF],
+    ["resolve-unmatched", ID],
+    ["close-rejected", ID, "--index", "0"],
+    ["bump-consent-nonce", ID, "--new-nonce", "7"],
+    ["prune-reviewer", ID, "--reviewer", ADDRESS],
+    ["prune-reviewers", ID, "--reviewers", `${ADDRESS},${ESCROW}`],
+    ["jury", ID, "--index", "0", "--step", "draw"],
+    ["vote", ID, "--index", "0", "--commit", "worker"],
+    ["approve-bond", ID, "--yes"],
+    ["claim-owed", ID],
+    ["message", ID, "Hello"],
+    ["thread", ID],
+    ["ask", ID, "How should I validate this deliverable?"],
+    ["answer", ID, PROPOSAL_ID, "Use the regression tests for verification."],
+    ["reply", ID, PROPOSAL_ID, "I ran those tests locally."],
+    ["watch", ID, "--auto-release"],
+    ["status", ID, "--operation", KEY, "--step", "v2-reveal-vote", "--abandon"],
+  ])("requires the acting wallet's token before lookup or unlock for %s", async (verb, ...args) => {
+    const getOrder = vi.fn(async () => {
+      throw new Error("Unexpected task lookup");
+    });
+    const client = fakeClient({ getOrder, prepareV2: vi.fn() });
+    const { dependencies, home } = await fixture(false, client);
+    dependencies.readStdin = async () => BRIEF;
+    if (verb === "deliver") {
+      const path = join(home, "delivery.txt");
+      await writeFile(path, "completed work");
+      args.push("--files", path);
+    }
+    const unlock = vi.spyOn(WalletStore.prototype, "unlock");
+    try {
+      const result = await invoke([verb!, ...args], dependencies);
       expect(result.code).toBe(1);
       expect(result.value).toEqual({
         ok: false,
         error: { code: "not_signed_in", message: "Not linked to a vAPI account. Run vapi login." },
       });
-      const human = await invoke(args[verb]!, dependencies, false);
+      const human = await invoke([verb!, ...args], dependencies, false);
       expect(human.code).toBe(1);
       expect(human.stdout).toEqual([]);
       expect(human.stderr).toEqual(["Not linked to a vAPI account. Run vapi login."]);
-    },
-  );
+      expect(getOrder).not.toHaveBeenCalled();
+      expect(dependencies.fetchImpl).not.toHaveBeenCalled();
+      expect(unlock).not.toHaveBeenCalled();
+    } finally {
+      unlock.mockRestore();
+    }
+  });
 
   it("signs proposal terms locally without using the chain adapter", async () => {
     const { client, dependencies } = await fixture();

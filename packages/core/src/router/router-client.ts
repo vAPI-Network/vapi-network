@@ -250,11 +250,14 @@ export async function listRouterModels(deps: {
   return parsed.data.models;
 }
 
-export async function routerUsage(deps: RouterClientDeps): Promise<AgentRouterUsage> {
+export async function routerUsage(
+  deps: RouterClientDeps,
+  signal?: AbortSignal,
+): Promise<AgentRouterUsage> {
   const response = await consoleRequest(
     deps,
     "/api/agents/self/router",
-    { method: "GET" },
+    { method: "GET", ...(signal === undefined ? {} : { signal }) },
     "The vAPI Router usage request failed.",
   );
   if (!response.ok) {

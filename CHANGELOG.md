@@ -12,6 +12,11 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Breaking
+
+- `vapi init --json` now returns the setup result. The `vault` field changes from a path to `created`, `restored`, or `existing`. Use `account` and `address` for the selected wallet. The former `wallets` array is gone.
+- `vapi setup --json` and its `init` alias return `cloudBackup: "on"` or `"off"`, including with `--no-cloud-backup`. Scripts that check for `"skipped"` can read the current backup state from this field.
+
 ### Added
 
 - Bounty entrants can commit a stored signed entry and withdraw an active commitment onchain with `vapi task submit <id> --action commit` or `--action withdraw`, SDK `commitBountyEntryTask` and `withdrawBountyCommitmentTask`, and MCP `tasks.submit` with `action`. Both actions support V2 operation recovery and cost gas without moving USDC. When vAPI hides a bounty's private matching location from the entrant, so the escrow's terms hash cannot be checked, the client refuses with `bounty_terms_hidden` and signs nothing.

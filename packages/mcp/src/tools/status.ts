@@ -1,5 +1,6 @@
 import {
   BASE_MAINNET_CAIP2,
+  DEFAULT_WALLET_NAME,
   STATUS_TIMEOUT_MS,
   buildStatus,
   createPublicFetch,
@@ -131,33 +132,30 @@ type WalletStatusOptions = Pick<
   StatusToolsOptions,
   "config" | "secrets" | "env" | "now" | "linkStatus" | "usdcBalance" | "timeoutMs"
 > & {
-  wallets: WalletStore;
+  wallets?: WalletStore | undefined;
   wallet?: WalletName | undefined;
-  address?: `0x${string}`;
+  address?: `0x${string}` | undefined;
   includeBalance?: boolean;
   fetchImpl?: typeof fetch;
 };
 
 export async function readWalletStatus(options: WalletStatusOptions): Promise<WalletStatus> {
   const { wallets } = options;
-  await wallets.refreshRegistry();
-  if (wallets.names().length === 0 && options.address === undefined) {
+  await wallets?.refreshRegistry();
+  if ((wallets?.names().length ?? 0) === 0 && options.address === undefined) {
     throw new Error(NO_STORE_MESSAGE);
   }
-  const name = options.wallet ?? wallets.resolve({ env: options.env }).name;
-  const storedAddress = await wallets.readAddress(name);
+  const name = options.wallet ?? wallets?.resolve({ env: options.env }).name ?? DEFAULT_WALLET_NAME;
+  const storedAddress = await wallets?.readAddress(name);
   const address = options.address ?? storedAddress;
   if (address === undefined || !/^0x[0-9a-fA-F]{40}$/u.test(address)) {
     throw new Error(`No readable address for wallet ${name}. Run vapi setup.`);
   }
   const link =
-    storedAddress === undefined || storedAddress.toLowerCase() === address.toLowerCase()
-      ? wallets.entry(name)?.link
-      : undefined;
+    storedAddress?.toLowerCase() === address.toLowerCase() ? wallets?.entry(name)?.link : undefined;
   const fetchImpl =
     options.fetchImpl ??
     createPublicFetch({ allowPrivateNetwork: options.config.allowPrivateNetwork ?? false });
-  const readLink = options.linkStatus ?? linkStatusFor({ ...options, fetchImpl }, wallets, link);
   const readBalance = options.usdcBalance ?? usdcBalanceFor({ ...options, fetchImpl });
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -169,9 +167,16 @@ export async function readWalletStatus(options: WalletStatusOptions): Promise<Wa
   });
   try {
     const [linkStatus, balanceUsdc] = await Promise.all([
-      link === undefined
+      wallets === undefined || link === undefined
         ? undefined
-        : beforeDeadline(() => readLink(name, controller.signal), deadline),
+        : beforeDeadline(
+            () =>
+              (options.linkStatus ?? linkStatusFor({ ...options, fetchImpl }, wallets, link))(
+                name,
+                controller.signal,
+              ),
+            deadline,
+          ),
       !options.includeBalance
         ? undefined
         : beforeDeadline(
@@ -180,7 +185,7 @@ export async function readWalletStatus(options: WalletStatusOptions): Promise<Wa
           ),
     ]);
     let owner: WalletLinkStatus["owner"] = null;
-    if (link !== undefined && linkStatus !== "revoked") {
+    if (wallets !== undefined && link !== undefined && linkStatus !== "revoked") {
       const registry = await wallets.refreshRegistry();
       const currentLink = registry.wallets[name]?.link;
       if (currentLink !== undefined && sameLink(currentLink, link)) owner = link.owner;
@@ -222,7 +227,7 @@ type StatusToolResult =
 export function createStatusTools(options: StatusToolsOptions): {
   status(input: Record<string, never>): Promise<StatusToolResult>;
   accounts(input: Record<string, never>): Promise<StatusToolResult>;
-  walletStatus(wallet?: WalletName): Promise<StatusToolResult>;
+  walletStatus(wallet?: WalletName, address?: `0x${string}`): Promise<StatusToolResult>;
 } {
   const readStatus = async (): Promise<StatusReport | undefined> => {
     if (options.wallets === undefined) return undefined;
@@ -259,15 +264,9 @@ export function createStatusTools(options: StatusToolsOptions): {
       const report = await readStatus();
       return report === undefined ? noStoreResult() : toolResult({ accounts: report.accounts });
     },
-    async walletStatus(wallet) {
-      if (options.wallets === undefined) return noStoreResult();
+    async walletStatus(wallet, address) {
       return toolResult(
-        await readWalletStatus({
-          ...options,
-          wallets: options.wallets,
-          wallet,
-          includeBalance: true,
-        }),
+        await readWalletStatus({ ...options, wallet, address, includeBalance: true }),
       );
     },
   };
@@ -297,12 +296,15 @@ function routerUsageFor(
 ): StatusDeps["agents"]["routerUsage"] {
   const readUsage = options.routerClientUsage ?? routerUsage;
   return async (account, signal) =>
-    await readUsage({
-      secrets: options.secrets,
-      wallets,
-      wallet: account,
-      fetchImpl: withDeadlineSignal(options.fetchImpl, signal),
-    });
+    await readUsage(
+      {
+        secrets: options.secrets,
+        wallets,
+        wallet: account,
+        fetchImpl: options.fetchImpl,
+      },
+      signal,
+    );
 }
 
 function linkStatusFor(
@@ -324,17 +326,18 @@ function linkStatusFor(
       return await withAgentCredentialLock(wallets, `wallet:${account}`, async () => {
         await wallets.reload();
         const currentLink = wallets.entry(account)?.link;
-        if (currentLink === undefined || !sameLink(currentLink, link)) return "unknown";
+        if (signal?.aborted || currentLink === undefined || !sameLink(currentLink, link))
+          return "unknown";
         const response = await agentFetch(
           {
             secrets: options.secrets,
             wallets,
             wallet: account,
-            fetchImpl: withDeadlineSignal(options.fetchImpl, signal),
+            fetchImpl: options.fetchImpl,
             ...(options.now === undefined ? {} : { now: () => options.now!().getTime() }),
           },
           `${link.apiBase.replace(/\/+$/u, "")}/api/agents/self`,
-          { method: "GET" },
+          { method: "GET", signal },
         );
         const body = await response
           .clone()

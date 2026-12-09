@@ -85,6 +85,7 @@ export async function taskV2Command(
   )
     return null;
   const context = await taskContext(parsed, io, dependencies);
+  const target = signedIn(context);
   let poolFunding = false;
   if (!explicit) {
     const client = context.client;
@@ -103,7 +104,6 @@ export async function taskV2Command(
     if (!(await taskUsesV2({ client: versionClient }, id))) return null;
   }
   const waitTimeout = verb === "claim" || poolFunding ? taskIndexTimeout(parsed, now) : undefined;
-  const target = signedIn(context);
   if (verb === "status" && parsed.one("--operation")) {
     const operationId = parsed.one("--operation")!;
     const step = taskV2StepSchema.safeParse(parsed.one("--step"));

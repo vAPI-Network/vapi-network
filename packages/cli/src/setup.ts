@@ -20,7 +20,6 @@ import {
   writeDefaultConfig,
   type VapiConfig,
 } from "@vapi-network/core";
-import { AgentLinkError } from "@vapi-network/core/agent-link";
 
 import {
   PRIVATE_KEY_ARGV_REFUSAL,
@@ -54,7 +53,6 @@ import {
 const SETUP_ARGUMENT_ERROR = `vapi setup accepts --yes, --no-link, --import, --networks <base,arc>, --no-cloud-backup and --accounts <n> (1-${MAX_RESTORE_ACCOUNTS}). Type a recovery phrase at the hidden prompt.`;
 const WALLET_CHOICE = "Create a new wallet, or restore one from a recovery phrase? [new/restore] ";
 const LINK_CHOICE = "Link this wallet to your vAPI account? [Y/n] ";
-const LOGIN_HINT = "Not linked. Run vapi login to link it to your vAPI account.";
 
 type SetupResult = {
   vault: "created" | "restored" | "existing";
@@ -190,26 +188,26 @@ export async function setupCommand(
     !parsed.has("--no-link") &&
     (acceptDefaults || (interactive && (await confirmLink(dependencies))))
   ) {
-    try {
-      await runLoginFlow(
-        ["--account", account, "--label", account],
-        json,
-        json ? { stdout: () => undefined, stderr: io.stderr } : io,
-        interactive ? dependencies : { ...dependencies, interactive: false },
-      );
-      steps.push("link");
-    } catch (error) {
-      if (!(error instanceof AgentLinkError) || error.code !== "http") throw error;
-    }
+    await runLoginFlow(
+      ["--account", account, "--label", account],
+      json,
+      json ? { stdout: () => undefined, stderr: io.stderr } : io,
+      interactive ? dependencies : { ...dependencies, interactive: false },
+      { allowUnavailableService: true },
+    );
     await store.reload();
+    if (store.entry(account)?.link !== undefined) steps.push("link");
   }
 
   const link = store.entry(account)?.link;
   const linked = link !== undefined;
+  const accountOption =
+    (env.VAPI_WALLET?.trim() || store.defaultName) === account ? "" : ` --account ${account}`;
+  const loginHint = `Not linked. Run vapi login${accountOption} to link it to your vAPI account.`;
   const cloudBackup = await cloudBackupStatus(config, dependencies);
   humanIo.stdout("Encrypted cloud backup: run vapi backup --cloud.");
   if (json) {
-    if (!linked) io.stderr(LOGIN_HINT);
+    if (!linked) io.stderr(loginHint);
     io.stdout(
       JSON.stringify({
         vault,
@@ -226,15 +224,15 @@ export async function setupCommand(
 
   io.stdout(walletHeader({ name: account, address }));
   if (link === undefined) {
-    io.stdout(LOGIN_HINT);
+    io.stdout(loginHint);
   } else {
     const identity = await lookupWalletIdentity(link.owner, dependencies, io);
     const name = identity?.ok ? identity.identity?.name : undefined;
     io.stdout(`Linked to ${shortAddress(link.owner)}${name === undefined ? "" : ` (${name})`}`);
   }
-  io.stdout("Fund it: vapi fund");
+  io.stdout(`Fund it: vapi fund${accountOption}`);
   io.stdout('vapi search "weather"');
-  io.stdout('vapi router chat --model <id> "hello"');
+  io.stdout(`vapi router chat${accountOption} --model <id> "hello"`);
   io.stdout("vapi task search");
 }
 

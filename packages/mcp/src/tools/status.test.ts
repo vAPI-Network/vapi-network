@@ -356,19 +356,83 @@ describe("status tools", () => {
     await server.close();
   });
 
-  it("says there is nothing to read without a wallet store", async () => {
+  it("lets a rotating refresh finish after the wallet status deadline", async () => {
+    const { server: fixtureServer, store, secrets } = await statusFixture();
+    await fixtureServer.close();
+    const tokens = agentSecretAccounts("main").tokens;
+    await secrets.set(
+      tokens,
+      JSON.stringify({
+        accessToken: "expired-access-token",
+        refreshToken: "old-refresh-token",
+        expiresAt: 1,
+        scopes: [],
+      }),
+    );
+    let releaseRefresh!: (response: Response) => void;
+    const refreshResponse = new Promise<Response>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    let refreshSignal: AbortSignal | null | undefined;
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      if (new URL(String(input)).pathname !== "/oauth/token") throw new Error("Unexpected request");
+      refreshSignal = init?.signal;
+      return await refreshResponse;
+    });
     const server = createVapiServer({
-      account: privateKeyToAccount(PRIVATE_KEY),
+      account: await store.unlock("main", ""),
+      store,
+      secretStore: secrets,
+      config: getDefaultConfig({}),
+      status: { timeoutMs: 100, usdcBalance: async () => 0n },
+      fetchImpl,
+    });
+    try {
+      const result = await server.callTool({ name: "wallet.status" });
+      expect(result.structuredContent).toMatchObject({ linked: true, owner: OWNER });
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(refreshSignal?.aborted).not.toBe(true);
+    } finally {
+      releaseRefresh(
+        Response.json({
+          access_token: "new-access-token",
+          refresh_token: "rotated-refresh-token",
+          expires_in: 600,
+        }),
+      );
+      await vi.waitFor(async () => {
+        expect(JSON.parse((await secrets.get(tokens))!)).toMatchObject({
+          refreshToken: "rotated-refresh-token",
+        });
+      });
+      await server.close();
+    }
+  });
+
+  it("reports a supplied wallet without a wallet store", async () => {
+    const account = privateKeyToAccount(PRIVATE_KEY);
+    const server = createVapiServer({
+      account,
+      wallet: "external",
+      status: { usdcBalance: async () => 250000n },
       config: getDefaultConfig({}),
       fetchImpl: () => Promise.reject(new Error("The status test makes no network call.")),
     });
 
-    for (const name of ["vapi.status", "vapi.accounts", "wallet.status"]) {
+    for (const name of ["vapi.status", "vapi.accounts"]) {
       await expect(server.callTool({ name })).resolves.toEqual({
         isError: true,
         content: [{ type: "text", text: NO_STORE_MESSAGE }],
       });
     }
+    const result = await server.callTool({ name: "wallet.status" });
+    expect(result.structuredContent).toEqual({
+      name: "external",
+      address: account.address,
+      linked: false,
+      owner: null,
+      balanceUsdc: "0.25",
+    });
     await server.close();
   });
 

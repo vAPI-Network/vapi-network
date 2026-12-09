@@ -866,6 +866,21 @@ describe("wallet store", () => {
     });
   });
 
+  it.each([
+    ["zero", `0x${"0".repeat(64)}`],
+    ["above the curve order", `0x${"f".repeat(64)}`],
+  ])("rejects a private scalar %s before creating the vault", async (_label, key) => {
+    const home = await makeHome();
+    const store = await openStore(home);
+
+    await expect(store.importKey("main", PASSPHRASE, key)).rejects.toThrow(KeystoreError);
+    await expect(stat(join(home, "vault.json"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(store.names()).toEqual([]);
+    await expect(store.importKey("main", PASSPHRASE, PRIVATE_KEY)).resolves.toMatchObject({
+      account: { address: LEGACY_ADDRESS },
+    });
+  });
+
   it(
     "creates, imports, lists, unlocks and re-labels wallets",
     async () => {

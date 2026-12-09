@@ -207,6 +207,13 @@ only if you pass `--yes` without `--no-link`.
 vapi setup --yes --no-link --json
 ```
 
+Both `vapi setup --json` and `vapi init --json` return a single object on success.
+The fields are `vault` (`created`, `restored`, or `existing`), `account` (the
+selected wallet name), `address`, `linked` (a boolean), and `steps` (an array of
+completed steps). `cloudBackup` reports `on` or `off`, even with
+`--no-cloud-backup`. A phrase restore can also report `scannedAddresses`.
+The former `init` vault path and `wallets` array are absent from this result.
+
 Run `vapi login` to link later, including after a service outage. Setup reports
 the current cloud backup state. To enable encrypted cloud backup, run the backup
 command separately.

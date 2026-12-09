@@ -2,8 +2,14 @@ import { AGENT_LINK_REVOKED_MESSAGE } from "@vapi-network/core/agent-link";
 import { RouterClientError } from "@vapi-network/core/router-client";
 
 import type { CliIo } from "./cli-context.js";
+import type { WalletTarget } from "./wallet-session.js";
 
 export const NOT_LINKED_MESSAGE = "Not linked to a vAPI account. Run vapi login.";
+
+export async function requireWalletLink(target: WalletTarget): Promise<void> {
+  await target.store.refreshRegistry();
+  if (target.store.entry(target.name)?.link === undefined) throw new Error(NOT_LINKED_MESSAGE);
+}
 
 export async function withRouterError<T>(
   operation: () => Promise<T>,

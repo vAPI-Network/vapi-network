@@ -33,7 +33,12 @@ import {
   type WalletTaskPolicy,
 } from "../config.js";
 import { deriveEvmPrivateKey, phraseToSeed } from "./hd.js";
-import { KeystoreError, unlockKeystore, type VapiPaymentAccount } from "./keystore.js";
+import {
+  KeystoreError,
+  unlockKeystore,
+  validatePrivateKey,
+  type VapiPaymentAccount,
+} from "./keystore.js";
 import { isOpenMovementLeg } from "../pay/movement-open.js";
 import { PASSPHRASE_ENVIRONMENT_VARIABLE } from "./passphrase.js";
 import { renameReceiptWallet } from "../pay/receipts.js";
@@ -578,6 +583,7 @@ export class WalletStore {
   ): Promise<ImportedWallet> {
     void passphrase;
     const nameToImport = assertWalletName(name);
+    const validated = validatePrivateKey(privateKey);
     return await withAccountMutationLocks(
       this.home,
       [nameToImport],
@@ -587,7 +593,7 @@ export class WalletStore {
         const path = await this.prepareNewWallet(nameToImport);
         const account = await this.withVault({ create: true }, async ({ vault }) => {
           try {
-            await vault.importAccount(nameToImport, privateKey as `0x${string}`);
+            await vault.importAccount(nameToImport, validated);
           } catch (error) {
             if (error instanceof VaultError && error.code === "bad_key") {
               throw new KeystoreError("The imported private key is not valid.", { cause: error });

@@ -107,6 +107,51 @@ describe("vapi status", () => {
     );
   });
 
+  it("keeps CLI status from aborting a credential refresh when its probes time out", async () => {
+    const secrets = secretStoreStub();
+    const home = await initializedHome("vapi-status-refresh-", secrets, false);
+    const store = await WalletStore.open(home, { secrets });
+    await linkAccount(store, secrets, "main", MAIN_TOKEN);
+
+    const tokens = agentSecretAccounts("main").tokens;
+    const expired = JSON.parse((await secrets.get(tokens))!) as { expiresAt: number };
+    await secrets.set(tokens, JSON.stringify({ ...expired, expiresAt: 1 }));
+    let releaseRefresh!: (response: Response) => void;
+    const refreshResponse = new Promise<Response>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    const refresh = vi.fn(async (_signal?: AbortSignal | null) => await refreshResponse);
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) =>
+      new URL(String(input)).pathname === "/oauth/token"
+        ? await refresh(init?.signal)
+        : Response.json({}),
+    );
+    try {
+      expect(
+        await runCli([], captureIo().io, {
+          ...dependencies(secrets),
+          fetchImpl,
+          status: { timeoutMs: 200 },
+        }),
+      ).toBe(0);
+      expect(refresh).toHaveBeenCalledOnce();
+      expect(refresh.mock.calls[0]?.[0]?.aborted).not.toBe(true);
+    } finally {
+      releaseRefresh(
+        Response.json({
+          access_token: "new-access-token",
+          refresh_token: "rotated-refresh-token",
+          expires_in: 600,
+        }),
+      );
+      await vi.waitFor(async () => {
+        expect(JSON.parse((await secrets.get(tokens))!)).toMatchObject({
+          refreshToken: "rotated-refresh-token",
+        });
+      });
+    }
+  });
+
   it("returns the complete status report as one JSON object", async () => {
     const fixture = await twoAccountFixture();
     const captured = captureIo();
