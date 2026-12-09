@@ -1,11 +1,11 @@
-import { discardBody } from "./x402.js";
+import { discardBody } from "./pay/x402.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { arch, platform, release } from "node:os";
 import { join } from "node:path";
 
 import { DEFAULT_REGISTRY_URL, getVapiPaths } from "./config.js";
-import { createPublicFetch, type LookupFn } from "./net-guard.js";
-import { readReceipts } from "./receipts.js";
+import { createPublicFetch, type LookupFn } from "./pay/net-guard.js";
+import { readReceipts } from "./pay/receipts.js";
 
 export const VAPI_CLIENT_VERSION = "0.18.1";
 

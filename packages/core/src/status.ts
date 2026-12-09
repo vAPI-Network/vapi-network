@@ -1,19 +1,19 @@
 import { join } from "node:path";
 
-import { ceilingFloorApplies } from "./ceiling.js";
-import type { AgentRouterUsage } from "./router-client.js";
-import { listUnfinishedMovements, type MovementSummary } from "./movement.js";
-import type { SecretStore } from "./secret-store.js";
-import { formatUsdc } from "./networks.js";
-import { unlockProtectedVault, VAULT_KEY_ACCOUNT } from "./vault-key.js";
-import { openVault, readVaultFileUnlocked, VaultError } from "./vault.js";
-import type { WalletName } from "./wallet-name.js";
+import { ceilingFloorApplies } from "./pay/ceiling.js";
+import type { AgentRouterUsage } from "./router/router-client.js";
+import { listUnfinishedMovements, type MovementSummary } from "./pay/movement.js";
+import type { SecretStore } from "./wallet/secret-store.js";
+import { formatUsdc } from "./pay/networks.js";
+import { unlockProtectedVault, VAULT_KEY_ACCOUNT } from "./wallet/vault-key.js";
+import { openVault, readVaultFileUnlocked, VaultError } from "./wallet/vault.js";
+import type { WalletName } from "./wallet/wallet-name.js";
 import {
   formatCeilingUsd,
   type WalletCeilingCaps,
   type WalletInfo,
   type WalletStore,
-} from "./wallet-store.js";
+} from "./wallet/wallet-store.js";
 
 export type AccountLinkStatus = "active" | "paused" | "revoked" | "not_linked" | "unknown";
 export type StatusAccount = {

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { readSpendLedger, reserveSpend, type SpendKind } from "../spend-policy.js";
+import { readSpendLedger, reserveSpend, type SpendKind } from "../pay/spend-policy.js";
 import { disputeTask, type DisputeTaskInput } from "./actions.js";
 import { TasksChainError, type TasksChain } from "./chain-port.js";
 import type { TasksClient } from "./client.js";

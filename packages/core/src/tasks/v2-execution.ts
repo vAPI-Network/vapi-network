@@ -36,8 +36,8 @@ import {
   reserveSpend,
   SpendCapError,
   taskReservedAtomic,
-} from "../spend-policy.js";
-import type { WalletName } from "../wallet-name.js";
+} from "../pay/spend-policy.js";
+import type { WalletName } from "../wallet/wallet-name.js";
 import type { TaskFundingApproval } from "./actions.js";
 import type { TasksChainOptions } from "./chain.js";
 import { TasksClientError } from "./client.js";

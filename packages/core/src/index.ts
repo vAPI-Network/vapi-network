@@ -1,11 +1,11 @@
-export * from "./call-contracts.js";
-export * from "./call-contracts-wire.js";
-export * from "./accounts.js";
-export * from "./account-add.js";
+export * from "./call/call-contracts.js";
+export * from "./call/call-contracts-wire.js";
+export * from "./wallet/accounts.js";
+export * from "./account/account-add.js";
 export * from "./atomic-file.js";
-export * from "./agent-guard.js";
-export * from "./agent-profile.js";
-export * from "./agent-run.js";
+export * from "./experimental/agent-guard.js";
+export * from "./experimental/agent-profile.js";
+export * from "./experimental/agent-run.js";
 export {
   AllocationError,
   planAllocation,
@@ -17,8 +17,8 @@ export {
   type AllocationPolicy,
   type AllocationPurpose,
   type BlockedAllocationLeg,
-} from "./allocation.js";
-export type { AgentTokens, DeviceLinkStart, LinkResult } from "./agent-link.js";
+} from "./experimental/allocation.js";
+export type { AgentTokens, DeviceLinkStart, LinkResult } from "./account/agent-link.js";
 export type {
   AgentRouterUsage,
   ChatMessage,
@@ -27,16 +27,16 @@ export type {
   RouterModel,
   RouterPurchaseResult,
   RouterPurchaseWarning,
-} from "./router-client.js";
-export { buyRouterBalance } from "./router-client.js";
+} from "./router/router-client.js";
+export { buyRouterBalance } from "./router/router-client.js";
 export { TASKS_CLIENT_VERBS, prepareDeliveryManifest, sha256Hex } from "./tasks/index.js";
 export type { TasksClientVerb, DeliveryManifest, FrozenDeliveryManifest } from "./tasks/index.js";
 export * from "./audit.js";
-export * from "./authorization-state.js";
-export { withAccountMovementLock } from "./account-movement-lock.js";
-export * from "./ceiling.js";
+export * from "./pay/authorization-state.js";
+export { withAccountMovementLock } from "./pay/account-movement-lock.js";
+export * from "./pay/ceiling.js";
 export * from "./config.js";
-export * from "./discovery.js";
+export * from "./call/discovery.js";
 export * from "./docs.js";
 export {
   DistributeError,
@@ -46,9 +46,9 @@ export {
   type DistributeErrorCode,
   type DistributeLegResult,
   type DistributeResult,
-} from "./distribute.js";
-export * from "./device.js";
-export * from "./funding-policy.js";
+} from "./experimental/distribute.js";
+export * from "./wallet/device.js";
+export * from "./pay/funding-policy.js";
 export {
   deriveEvmPrivateKey,
   deriveSolanaPrivateKey,
@@ -59,7 +59,7 @@ export {
   phraseToSeed,
   SOLANA_DERIVATION_PATH,
   validateRecoveryPhrase,
-} from "./hd.js";
+} from "./wallet/hd.js";
 // The keystore functions that return a recovery phrase or a private key are
 // not part of this entry point. They live behind `@vapi-network/core/secrets`
 // so a package that must never hold a secret cannot import one by accident.
@@ -82,9 +82,9 @@ export {
   type VapiKeystore,
   type VapiKeystoreV3,
   type VapiPaymentAccount,
-} from "./keystore.js";
-export * from "./marketplace-contracts.js";
-export * from "./listing-fee.js";
+} from "./wallet/keystore.js";
+export * from "./call/marketplace-contracts.js";
+export * from "./call/listing-fee.js";
 export {
   cancelMovement,
   executeMovement,
@@ -99,15 +99,15 @@ export {
   type MovementPlan,
   type MovementSummary,
   type MovementTransfer,
-} from "./movement.js";
-export * from "./net-guard.js";
-export * from "./networks.js";
-export * from "./onramp.js";
-export * from "./passphrase.js";
-export * from "./policy.js";
-export * from "./receipts.js";
-export * from "./run-budget.js";
-export * from "./searches.js";
+} from "./pay/movement.js";
+export * from "./pay/net-guard.js";
+export * from "./pay/networks.js";
+export * from "./pay/onramp.js";
+export * from "./wallet/passphrase.js";
+export * from "./pay/policy.js";
+export * from "./pay/receipts.js";
+export * from "./experimental/run-budget.js";
+export * from "./call/searches.js";
 export {
   memorySecretStore,
   osSecretStore,
@@ -119,44 +119,44 @@ export {
   type SecretStoreOptions,
   type SecretStoreOutcome,
   type SecretStoreRunner,
-} from "./secret-store.js";
-export * from "./file-secret-store.js";
+} from "./wallet/secret-store.js";
+export * from "./wallet/file-secret-store.js";
 export {
   chooseSecretBackend,
   readSecretBackend,
   secretBackendPath,
   secretsFilePath,
   type SecretBackend,
-} from "./secret-backend.js";
-export * from "./siblings.js";
-export * from "./link-state.js";
-export * from "./stats.js";
-export * from "./spend-policy.js";
-export * from "./spend-cap-exceeded.js";
-export * from "./swarm-capital.js";
-export * from "./swarm.js";
+} from "./wallet/secret-backend.js";
+export * from "./experimental/siblings.js";
+export * from "./account/link-state.js";
+export * from "./call/stats.js";
+export * from "./pay/spend-policy.js";
+export * from "./pay/spend-cap-exceeded.js";
+export * from "./experimental/swarm-capital.js";
+export * from "./experimental/swarm.js";
 export * from "./status.js";
 export * from "./support-report.js";
-export * from "./sweep.js";
-export * from "./transfer.js";
-export * from "./siwx.js";
-export * from "./svm.js";
-export * from "./vault-key.js";
-export * from "./vault-setup.js";
+export * from "./experimental/sweep.js";
+export * from "./pay/transfer.js";
+export * from "./account/siwx.js";
+export * from "./wallet/svm.js";
+export * from "./wallet/vault-key.js";
+export * from "./wallet/vault-setup.js";
 export {
   readVaultFileUnlocked,
   VaultError,
   type StoredVaultFile,
   type VaultAccount,
   type VaultErrorCode,
-} from "./vault.js";
-export * from "./wallet.js";
-export * from "./wallet-store.js";
-export * from "./x402.js";
-export * from "./remote-account.js";
-export * from "./x402-pay.js";
-export { PAYMENT_WARNING_CODES } from "./payment-warning.js";
-export type { PaymentWarning } from "./payment-warning.js";
+} from "./wallet/vault.js";
+export * from "./wallet/wallet.js";
+export * from "./wallet/wallet-store.js";
+export * from "./pay/x402.js";
+export * from "./experimental/remote-account.js";
+export * from "./pay/x402-pay.js";
+export { PAYMENT_WARNING_CODES } from "./pay/payment-warning.js";
+export type { PaymentWarning } from "./pay/payment-warning.js";
 export {
   ARC_MAINNET_CAIP2,
   BROWSER_ENABLED_X402_NETWORK_CONFIG,
@@ -167,4 +167,4 @@ export {
   type CanonicalX402UsdcNetwork,
   type X402NetworkConfig,
   type X402TokenDomain,
-} from "./x402-networks.js";
+} from "./pay/x402-networks.js";

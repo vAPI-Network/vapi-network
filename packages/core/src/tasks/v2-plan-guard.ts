@@ -14,7 +14,7 @@ import {
   zeroHash,
 } from "viem";
 import { z } from "zod";
-import { EIP3009_AUTHORIZATION_STATE_ABI } from "../authorization-state.js";
+import { EIP3009_AUTHORIZATION_STATE_ABI } from "../pay/authorization-state.js";
 import { canonicalJson } from "./canonical-json.js";
 import { getTrustedTasksDurations } from "./trusted-deployments.js";
 import { DEFAULT_ACCEPTANCE_WINDOW_SECONDS } from "./scope-terms.js";

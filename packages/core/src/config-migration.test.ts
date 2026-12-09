@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { __setAtomicFileTestHooks } from "./atomic-file.js";
 import { getVapiPaths, migrateLegacyVapiHome } from "./config.js";
-import { appendReceipt, readReceipts } from "./receipts.js";
+import { appendReceipt, readReceipts } from "./pay/receipts.js";
 
 const temporaryDirectories: string[] = [];
 

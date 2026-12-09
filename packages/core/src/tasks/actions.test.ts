@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { readSpendLedger, reserveSpend } from "../spend-policy.js";
+import { readSpendLedger, reserveSpend } from "../pay/spend-policy.js";
 import {
   autoReleaseDecision,
   deliverTask,

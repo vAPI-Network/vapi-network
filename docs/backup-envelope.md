@@ -264,4 +264,4 @@ Authentication failures do not reveal which authenticated field, key, ciphertext
 
 ## Test vectors
 
-Deterministic interoperability vectors live in [`packages/core/src/backup-vectors.json`](../packages/core/src/backup-vectors.json). They cover owner-signature HKDF, password scrypt and X25519 relay sealing.
+Deterministic interoperability vectors live in [`packages/core/src/wallet/backup-vectors.json`](../packages/core/src/wallet/backup-vectors.json). They cover owner-signature HKDF, password scrypt and X25519 relay sealing.

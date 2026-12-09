@@ -24,7 +24,7 @@ import {
   BASE_MAINNET_CAIP2,
   NETWORKS,
   SOLANA_MAINNET_CAIP2,
-} from "./networks.js";
+} from "./pay/networks.js";
 
 const temporaryDirectories: string[] = [];
 

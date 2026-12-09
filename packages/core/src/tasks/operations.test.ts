@@ -7,7 +7,7 @@ import { recoverMessageAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { readSpendLedger } from "../spend-policy.js";
+import { readSpendLedger } from "../pay/spend-policy.js";
 import {
   deliverTaskOperation,
   fundTaskOperation,

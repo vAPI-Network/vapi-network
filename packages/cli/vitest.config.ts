@@ -8,20 +8,22 @@ export default defineConfig({
       // The more specific entry point has to come first: an alias key also
       // matches every import that starts with it.
       "@vapi-network/core/secrets": fileURLToPath(
-        new URL("../core/src/secrets.ts", import.meta.url),
+        new URL("../core/src/wallet/secrets.ts", import.meta.url),
       ),
-      "@vapi-network/core/backup": fileURLToPath(new URL("../core/src/backup.ts", import.meta.url)),
+      "@vapi-network/core/backup": fileURLToPath(
+        new URL("../core/src/wallet/backup.ts", import.meta.url),
+      ),
       "@vapi-network/core/cloud-backup": fileURLToPath(
-        new URL("../core/src/cloud-backup.ts", import.meta.url),
+        new URL("../core/src/wallet/cloud-backup.ts", import.meta.url),
       ),
       "@vapi-network/core/api-key": fileURLToPath(
-        new URL("../core/src/api-key.ts", import.meta.url),
+        new URL("../core/src/account/api-key.ts", import.meta.url),
       ),
       "@vapi-network/core/agent-link": fileURLToPath(
-        new URL("../core/src/agent-link.ts", import.meta.url),
+        new URL("../core/src/account/agent-link.ts", import.meta.url),
       ),
       "@vapi-network/core/router-client": fileURLToPath(
-        new URL("../core/src/router-client.ts", import.meta.url),
+        new URL("../core/src/router/router-client.ts", import.meta.url),
       ),
       "@vapi-network/core/tasks": fileURLToPath(
         new URL("../core/src/tasks/index.ts", import.meta.url),

@@ -28,7 +28,7 @@ import type { TasksChainOptions } from "./chain.js";
 import { TasksClientError, type TasksClient } from "./client.js";
 import type { TaskOperationContext, TaskOperationError } from "./operation-support.js";
 import { createPendingTransactions } from "./pending-transactions.js";
-import { readSpendLedger } from "../spend-policy.js";
+import { readSpendLedger } from "../pay/spend-policy.js";
 import { disputeResolverV3Abi, escrowV2Abi } from "./v2-abi.js";
 import { createTaskV2Executor, executeTaskV2, recoverTaskV2 } from "./v2-execution.js";
 import {
@@ -42,7 +42,7 @@ import {
 import { acceptedV2TermsHash, verifyV2Plan, verifyV2Target } from "./v2-plan-guard.js";
 import { taskV2OperationResponseSchema, type TaskV2Action } from "./v2-write.js";
 import { V2_WRITE_OPERATION, V2_WRITE_ORDER } from "./fixtures/tasks-v2-writes.js";
-import type { WalletName } from "../wallet-name.js";
+import type { WalletName } from "../wallet/wallet-name.js";
 
 vi.mock("viem/actions", () => ({
   prepareTransactionRequest: vi.fn(async (_rpc, request) => ({

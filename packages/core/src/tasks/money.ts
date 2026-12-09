@@ -1,5 +1,5 @@
-import { formatUsdc } from "../networks.js";
-import { getCanonicalX402Usdc } from "../x402-networks.js";
+import { formatUsdc } from "../pay/networks.js";
+import { getCanonicalX402Usdc } from "../pay/x402-networks.js";
 import type { DeploymentResponse } from "./types.js";
 
 export type TaskMoneyAmount = { usd: string; baseUnits: string };

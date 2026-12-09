@@ -24,27 +24,27 @@
       "import": "./dist/index.js"
     },
     "./secrets": {
-      "types": "./dist/secrets.d.ts",
+      "types": "./dist/wallet/secrets.d.ts",
       "import": "./dist/secrets.js"
     },
     "./backup": {
-      "types": "./dist/backup.d.ts",
+      "types": "./dist/wallet/backup.d.ts",
       "import": "./dist/backup.js"
     },
     "./cloud-backup": {
-      "types": "./dist/cloud-backup.d.ts",
+      "types": "./dist/wallet/cloud-backup.d.ts",
       "import": "./dist/cloud-backup.js"
     },
     "./api-key": {
-      "types": "./dist/api-key.d.ts",
+      "types": "./dist/account/api-key.d.ts",
       "import": "./dist/api-key.js"
     },
     "./agent-link": {
-      "types": "./dist/agent-link.d.ts",
+      "types": "./dist/account/agent-link.d.ts",
       "import": "./dist/agent-link.js"
     },
     "./router-client": {
-      "types": "./dist/router-client.d.ts",
+      "types": "./dist/router/router-client.d.ts",
       "import": "./dist/router-client.js"
     },
     "./tasks": {
@@ -53,7 +53,7 @@
     }
   },
   "scripts": {
-    "build": "node ../../scripts/build-package.mjs index=src/index.ts secrets=src/secrets.ts backup=src/backup.ts cloud-backup=src/cloud-backup.ts api-key=src/api-key.ts agent-link=src/agent-link.ts router-client=src/router-client.ts tasks=src/tasks/index.ts",
+    "build": "node ../../scripts/build-package.mjs index=src/index.ts secrets=src/wallet/secrets.ts backup=src/wallet/backup.ts cloud-backup=src/wallet/cloud-backup.ts api-key=src/account/api-key.ts agent-link=src/account/agent-link.ts router-client=src/router/router-client.ts tasks=src/tasks/index.ts",
     "lint": "eslint src --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

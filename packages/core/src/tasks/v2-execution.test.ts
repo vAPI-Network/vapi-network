@@ -59,8 +59,8 @@ import { TRUSTED_TASKS_V2_DEPLOYMENTS, type TasksV2Deployment } from "./v2-trust
 import { canonicalJson } from "./canonical-json.js";
 import { prepareTransactionRequest } from "viem/actions";
 import { missingTasksChain } from "./chain-port.js";
-import { readSpendLedger, reserveSpend } from "../spend-policy.js";
-import type { WalletName } from "../wallet-name.js";
+import { readSpendLedger, reserveSpend } from "../pay/spend-policy.js";
+import type { WalletName } from "../wallet/wallet-name.js";
 
 vi.mock("viem/actions", () => ({
   prepareTransactionRequest: vi.fn(async (_rpc, request) => ({

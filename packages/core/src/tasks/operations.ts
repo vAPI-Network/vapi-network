@@ -90,7 +90,7 @@ import type {
 } from "./types.js";
 import { submissionProofSchema, submitInputSchema } from "./types.js";
 import type { SpendCaps } from "../config.js";
-import type { WalletName } from "../wallet-name.js";
+import type { WalletName } from "../wallet/wallet-name.js";
 export async function searchTasks(
   context: TaskOperationContext,
   input: { tab?: BoardQuery["tab"]; limit?: number; open?: boolean; min?: bigint },

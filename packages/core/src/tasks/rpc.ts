@@ -5,7 +5,7 @@ import {
   createChain,
   createNetworkHttpTransport,
   type NetworkTransportOptions,
-} from "../networks.js";
+} from "../pay/networks.js";
 import { TasksChainError } from "./chain-port.js";
 
 /** Resolve the server-selected Tasks deployment through guarded JSON-RPC. */

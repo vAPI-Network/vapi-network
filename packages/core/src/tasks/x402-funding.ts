@@ -1,11 +1,11 @@
 import { withFundingAttempt } from "./funding-attempts.js";
 import type { VapiConfig, SpendCaps } from "../config.js";
-import type { VapiPaymentAccount } from "../keystore.js";
-import { assertPublicUrl, createPublicFetch, type LookupFn } from "../net-guard.js";
-import { parse402Response } from "../x402.js";
-import { completeX402Payment, type X402PaymentAttempt } from "../x402-pay.js";
-import { escrowFundingDayRemainingAtomic, taskReservedAtomic } from "../spend-policy.js";
-import type { WalletName } from "../wallet-name.js";
+import type { VapiPaymentAccount } from "../wallet/keystore.js";
+import { assertPublicUrl, createPublicFetch, type LookupFn } from "../pay/net-guard.js";
+import { parse402Response } from "../pay/x402.js";
+import { completeX402Payment, type X402PaymentAttempt } from "../pay/x402-pay.js";
+import { escrowFundingDayRemainingAtomic, taskReservedAtomic } from "../pay/spend-policy.js";
+import type { WalletName } from "../wallet/wallet-name.js";
 import {
   fundingRefusalReason,
   TaskOperationError,

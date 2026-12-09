@@ -60,22 +60,22 @@ export default tseslint.config(
           ],
           patterns: [
             {
-              group: ["**/core/src/secrets", "**/core/src/secrets.js"],
+              group: ["**/core/src/wallet/secrets", "**/core/src/wallet/secrets.js"],
               message:
                 "The MCP server must never import a secret-returning function. Secrets stay in the CLI, in front of a person.",
             },
             {
-              group: ["**/core/src/api-key", "**/core/src/api-key.js"],
+              group: ["**/core/src/account/api-key", "**/core/src/account/api-key.js"],
               message:
                 "The MCP server must never reach the registry API key. Publishing is a human act, in the CLI.",
             },
             {
-              group: ["**/core/src/backup", "**/core/src/backup.js"],
+              group: ["**/core/src/wallet/backup", "**/core/src/wallet/backup.js"],
               message:
                 "The MCP server must never reach a vault backup. Backup and restore are human acts, in the CLI and the console.",
             },
             {
-              group: ["**/core/src/cloud-backup", "**/core/src/cloud-backup.js"],
+              group: ["**/core/src/wallet/cloud-backup", "**/core/src/wallet/cloud-backup.js"],
               message:
                 "The MCP server must never reach a vault backup. Backup and restore are human acts, in the CLI and the console.",
             },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { SpendCapExceededError } from "../spend-cap-exceeded.js";
-import { SpendCapError } from "../spend-policy.js";
+import { SpendCapExceededError } from "../pay/spend-cap-exceeded.js";
+import { SpendCapError } from "../pay/spend-policy.js";
 import { fundingRefusalReason } from "./operation-support.js";
 
 describe("fundingRefusalReason", () => {
