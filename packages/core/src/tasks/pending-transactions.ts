@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { parseTransaction, type Address, type Hex } from "viem";
+import { isAddressEqual, parseTransaction, type Address, type Hex } from "viem";
 import { z } from "zod";
 
 import { withFileLock, writeJsonAtomic } from "../atomic-file.js";
@@ -14,7 +14,12 @@ import {
   type ReconcileOperationResponse,
 } from "./types.js";
 
-import { taskV2PreparedSchema, type TaskV2Prepared, taskV2StepSchema } from "./v2-write.js";
+import {
+  taskV2OperationResponseSchema,
+  taskV2PreparedSchema,
+  type TaskV2Prepared,
+  taskV2StepSchema,
+} from "./v2-write.js";
 
 export type PendingTransaction = {
   chainId: number;
@@ -61,6 +66,12 @@ export interface PendingTransactions {
   bindPreparationOperation(milestoneId: string, verb: string, operationId: string): Promise<void>;
   markPreparationSigned?(milestoneId: string, verb: string): Promise<void>;
   completePreparation(milestoneId: string, verb: string): Promise<void>;
+  completeBountyEntryPreparation?(
+    orderId: string,
+    step: "v2-commit-submission" | "v2-withdraw-submission",
+    operationId: string,
+    actor?: Address,
+  ): Promise<void>;
   reservationId(escrowId: string, generate: () => string): Promise<string>;
   clearExpiredFunding?(escrowId: string, reservationId: string): Promise<void>;
   existingReservationId?(escrowId: string): Promise<string | undefined>;
@@ -455,6 +466,28 @@ export function createPendingTransactions(home: string): PendingTransactions {
         if (!state.preparations[key]) return;
         delete state.preparations[key];
         await save(state);
+      });
+    },
+    async completeBountyEntryPreparation(orderId, step, operationId, actor) {
+      const prefix = `${milestoneKey(orderId)}:v2:`;
+      await locked(async (state) => {
+        let changed = false;
+        for (const [key, entry] of Object.entries(state.preparations)) {
+          if (!key.startsWith(prefix)) continue;
+          // A process may have stopped before bindPreparationOperation ran.
+          const prepared = taskV2OperationResponseSchema.safeParse(entry.preparedV2);
+          if (!prepared.success || prepared.data.orderId !== orderId) continue;
+          const operation = prepared.data.operation;
+          if (
+            operation.id !== operationId ||
+            operation.step !== step ||
+            (actor !== undefined && !isAddressEqual(actor, operation.expectedActor))
+          )
+            continue;
+          delete state.preparations[key];
+          changed = true;
+        }
+        if (changed) await save(state);
       });
     },
     reservationId(escrowId, generate) {

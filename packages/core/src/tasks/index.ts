@@ -1,4 +1,5 @@
 export * from "./canonical-json.js";
+export { bountySubmissionHash } from "./bounty-submission-hash.js";
 export * from "./scope-terms.js";
 export * from "./scope-bindings.js";
 export * from "./delivery-manifest.js";

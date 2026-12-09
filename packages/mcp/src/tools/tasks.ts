@@ -11,6 +11,8 @@ import {
 import {
   taskV2PreparedSchema,
   executeTaskV2,
+  commitBountyEntryTask,
+  withdrawBountyCommitmentTask,
   taskUsesV2,
   recoverTaskV2,
   readTaskV2ReviewerStatus,
@@ -309,12 +311,13 @@ export const tasksProposeTool = descriptor(
   },
 );
 export const tasksSubmitTool = descriptor(
-  "Does not move money. Sign task submission terms locally with HTTPS proof and optional local files, or withdraw an existing bounty submission without a signature. Pass durationSeconds only when the task has no duration of its own.",
+  "Store a signed bounty entry with HTTPS proof and optional files, or use withdraw:true to remove the stored entry. Pass durationSeconds only when the task has no duration of its own. Use action commit or withdraw for a hosted-prepared onchain transaction. Onchain actions cost gas and move no USDC.",
   {
     ...participant,
     proofUrls: z.array(httpsUrl).min(1).optional(),
     durationSeconds: z.number().int().optional(),
     withdraw: z.boolean().optional(),
+    action: z.enum(["commit", "withdraw"]).optional(),
     proposalId: id.optional(),
     files: z.array(localPath).optional(),
   },
@@ -1081,6 +1084,31 @@ export function createTasksTools(options: TasksToolsOptions) {
       );
     },
     async submit(input: Input<typeof tasksSubmitTool>) {
+      if (input.action) {
+        if (
+          input.withdraw !== undefined ||
+          input.proofUrls !== undefined ||
+          input.files !== undefined ||
+          input.durationSeconds !== undefined
+        )
+          throw new TaskInputError(
+            "action cannot be combined with withdraw, proofUrls, files or durationSeconds.",
+          );
+        if (input.action === "withdraw" && input.proposalId !== undefined)
+          throw new TaskInputError("action withdraw does not take proposalId.");
+        const { ctx, base } = await v2Base(input);
+        const result =
+          input.action === "commit"
+            ? await commitBountyEntryTask(ctx, {
+                ...base,
+                address:
+                  ctx.chain.signingAddress ??
+                  (await options.session.addressesFor(ctx.selected.name)).address,
+                ...(input.proposalId ? { proposalId: input.proposalId } : {}),
+              })
+            : await withdrawBountyCommitmentTask(ctx, base);
+        return taskResult(result, !result.ok);
+      }
       if (input.withdraw && (input.proofUrls?.length || input.files?.length))
         throw new TaskInputError("withdraw cannot be combined with proof or files.");
       if (!input.withdraw && !input.proofUrls?.length)

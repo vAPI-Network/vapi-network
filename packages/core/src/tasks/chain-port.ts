@@ -51,6 +51,16 @@ export interface TasksChain {
   juryV2?: import("./v2-jury.js").TaskV2Jury;
   readonly available: boolean;
   readonly signingAddress?: Address;
+  /**
+   * Drops the saved preparation of a finished bounty commit or withdrawal from the journal
+   * this chain signs with, so a later run prepares afresh instead of resuming it.
+   */
+  completeBountyEntryPreparation?(
+    orderId: string,
+    step: "v2-commit-submission" | "v2-withdraw-submission",
+    operationId: string,
+    actor?: Address,
+  ): Promise<void>;
   /** Resolve the trusted local wallet identity without signing. */
   getSigningAddress?(): Promise<Address>;
   bindScope?(binding: ScopeBinding): Promise<void>;

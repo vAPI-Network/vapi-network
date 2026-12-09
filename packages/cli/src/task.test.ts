@@ -14,6 +14,7 @@ import { WalletStore, type SecretStore } from "@vapi-network/core";
 import { agentSecretAccounts } from "@vapi-network/core/agent-link";
 import {
   canonicalJson,
+  bountySubmissionHash,
   checkinResponseSchema,
   pendingActionsResponseSchema,
   taskTermsSchema,
@@ -4391,6 +4392,28 @@ describe("Tasks v2 terminal verbs", () => {
         .code,
     ).toBe(1);
   });
+  it("reports the chain withdrawal command when the stored entry still has a commitment", async () => {
+    const submit = vi
+      .fn()
+      .mockRejectedValue(
+        new TasksClientError("http", "Withdrawal pending", 409, "submission_withdrawal_pending"),
+      );
+    const { dependencies, store } = await fixture(true, fakeClient({ submit }));
+    const unlock = vi.spyOn(store, "unlock");
+    const result = await invoke(
+      ["submit", ID, "--withdraw", "--proposal-id", PROPOSAL_ID],
+      dependencies,
+    );
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({
+      ok: false,
+      error: {
+        code: "submission_withdrawal_pending",
+        message: expect.stringContaining(`vapi task submit ${ID} --action withdraw`),
+      },
+    });
+    expect(unlock).not.toHaveBeenCalled();
+  });
   it("guards post --fund with maxPerTaskUsd before signing and without reserving spend", async () => {
     const created = milestoneOrder();
     const client = fakeClient({
@@ -4576,6 +4599,20 @@ describe("post-and-fund confirmation", () => {
 
 describe("Tasks V2 prepared write arguments", () => {
   const worker = "0x3333333333333333333333333333333333333333";
+  const bountyEntryView = signingOrder("provider", scopeProposer.address);
+  bountyEntryView.workOrder.terms = taskTermsSchema.parse({
+    shape: "bounty",
+    bounty: {
+      deadlineAt: "2026-10-10T12:00:00.000Z",
+      winners: 1,
+      rewardPerWinnerBaseUnits: "20000000",
+    },
+  });
+  const bountyEntry = bountyEntryView.workOrder.proposals[0]!;
+  bountyEntry.state = "pending";
+  bountyEntry.signedPayload.kind = "submission";
+  bountyEntry.signedPayload.proof = [{ kind: "url", value: "https://proof.example/result" }];
+  const expectedSubmissionHash = bountySubmissionHash(bountyEntry.signedPayload);
   const cases: Array<[string[], object]> = [
     [
       ["milestone", ID, "submit", "--index", "0", "--proof", "https://proof.example/result"],
@@ -4601,6 +4638,15 @@ describe("Tasks V2 prepared write arguments", () => {
       ["award", ID, "--winners", `${worker},${ADDRESS}`],
       { write: { action: "award-bounty", winners: [worker, ADDRESS] } },
     ],
+    [
+      ["submit", ID, "--action", "commit"],
+      { write: { action: "commit-submission", proposalId: PROPOSAL_ID, expectedSubmissionHash } },
+    ],
+    [
+      ["submit", ID, "--action", "commit", "--proposal-id", PROPOSAL_ID],
+      { write: { action: "commit-submission", proposalId: PROPOSAL_ID, expectedSubmissionHash } },
+    ],
+    [["submit", ID, "--action", "withdraw"], { write: { action: "withdraw-submission" } }],
     [["sign", ID, "--action", "award-consent"], { consent: { action: "award-consent" } }],
     [
       ["sign", ID, "--action", "split-consent", "--index", "0", "--to-worker", "12000000"],
@@ -4625,7 +4671,15 @@ describe("Tasks V2 prepared write arguments", () => {
   it.each(cases)(
     "parses %j and retains lifecycle and operation in JSON",
     async (args, expected) => {
-      const f = await fixture();
+      const commit = args[0] === "submit" && args[3] === "commit";
+      if (commit)
+        bountyEntry.signature = await scopeProposer.signMessage({
+          message: canonicalJson(bountyEntry.signedPayload),
+        });
+      const f = await fixture(
+        true,
+        fakeClient(commit ? { getOrder: vi.fn(async () => bountyEntryView) } : {}),
+      );
       const executeV2 = vi.fn(async () => ({
         ok: true as const,
         money: v2TestMoney(),
@@ -4634,7 +4688,12 @@ describe("Tasks V2 prepared write arguments", () => {
         lifecycle: { shape: "task" as const, state: "Active" as const, milestones: [] },
         nextAction: { action: "none" as const },
       }));
-      f.dependencies.tasks!.chain = { ...missingTasksChain, available: true, executeV2 };
+      f.dependencies.tasks!.chain = {
+        ...missingTasksChain,
+        available: true,
+        executeV2,
+        signingAddress: scopeProposer.address,
+      };
       const result = await invoke(args, f.dependencies);
       expect(result.code).toBe(0);
       expect(executeV2).toHaveBeenCalledWith(expect.objectContaining({ id: ID, ...expected }));
@@ -4645,6 +4704,27 @@ describe("Tasks V2 prepared write arguments", () => {
       });
     },
   );
+  it.each(
+    [
+      ["--action", "reveal"],
+      ["--action", "commit", "--withdraw"],
+      ["--action", "commit", "--proof", "https://example.test/entry"],
+      ["--action", "withdraw", "--file", "missing.txt"],
+      ["--action", "commit", "--duration", "2d"],
+      ["--action", "withdraw", "--proposal-id", PROPOSAL_ID],
+      ["--action", "commit", "--proposal-id", "invalid"],
+    ].map((args) => [args]),
+  )("rejects conflicting or invalid submit args %j before any request", async (args) => {
+    const f = await fixture();
+    const executeV2 = vi.fn();
+    f.dependencies.tasks!.chain = { ...missingTasksChain, available: true, executeV2 };
+    const result = await invoke(["submit", ID, ...args], f.dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({ ok: false, error: { code: "usage_error" } });
+    expect(f.client.getOrder).not.toHaveBeenCalled();
+    expect(f.client.submit).not.toHaveBeenCalled();
+    expect(executeV2).not.toHaveBeenCalled();
+  });
   it("asks a worker to sign award consent without signing or preparing a write", async () => {
     const requested = {
       kind: "consent-requested" as const,

@@ -333,7 +333,17 @@ export async function submitTask(
           { idempotencyKey: context.randomUUID() },
         ),
       context,
-    );
+    ).catch((error: unknown) => {
+      // The hosted endpoint tests commitment finality under the same lock as the deletion.
+      if (error instanceof TaskOperationError && error.code === "submission_withdrawal_pending")
+        throw new TaskOperationError(
+          error.code,
+          `If your bounty commitment is still active, run vapi task submit ${input.id} --action withdraw with the same account. Once the chain withdrawal is confirmed, retry withdrawing the stored entry.`,
+          undefined,
+          error.details,
+        );
+      throw error;
+    });
   }
   const task = await taskRequest(
     "submit",

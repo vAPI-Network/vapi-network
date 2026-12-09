@@ -3,6 +3,8 @@ import { getVapiPaths, spendCapsForWallet } from "@vapi-network/core";
 import { registeredAgentProfileSchema } from "@vapi-network/mcp";
 import {
   executeTaskV2,
+  commitBountyEntryTask,
+  withdrawBountyCommitmentTask,
   taskUsesV2,
   taskPolicyForWallet,
   taskV2ActionSchema,
@@ -15,7 +17,13 @@ import {
   type TaskV2Action,
   type TaskV2Consent,
 } from "@vapi-network/core/tasks";
-import { taskContext, taskIndexTimeout, TaskCommandError, waitAfterPoolAction } from "./task.js";
+import {
+  taskContext,
+  taskId,
+  taskIndexTimeout,
+  TaskCommandError,
+  waitAfterPoolAction,
+} from "./task.js";
 import { parseArguments, UsageError, type CliDependencies, type CliIo } from "./cli.js";
 
 type Parsed = ReturnType<typeof parseArguments>;
@@ -28,6 +36,27 @@ export async function taskV2Command(
   dependencies: CliDependencies,
   now: Date,
 ): Promise<number | undefined | null> {
+  const submissionAction = verb === "submit" ? parsed.one("--action") : undefined;
+  let proposalId: string | undefined;
+  if (submissionAction !== undefined) {
+    if (submissionAction !== "commit" && submissionAction !== "withdraw")
+      throw new UsageError("Submit --action must be commit or withdraw.");
+    if (
+      parsed.has("--withdraw") ||
+      parsed.many("--proof").length ||
+      parsed.many("--file").length ||
+      parsed.one("--duration") !== undefined
+    )
+      throw new UsageError(
+        "Submit --action cannot be combined with --withdraw, --proof, --file or --duration.",
+      );
+    const raw = parsed.one("--proposal-id");
+    if (raw !== undefined) {
+      if (submissionAction !== "commit")
+        throw new UsageError("--action withdraw does not take --proposal-id.");
+      proposalId = taskId(raw, "proposalId");
+    }
+  }
   const explicit =
     [
       "milestone",
@@ -229,7 +258,7 @@ export async function taskV2Command(
         i: 0,
         ...(verb === "deliver" ? { proof: await proof() } : {}),
       });
-    } else write = taskV2ActionSchema.parse({ action: verb });
+    } else if (submissionAction === undefined) write = taskV2ActionSchema.parse({ action: verb });
   } catch (error) {
     if (error instanceof UsageError) throw error;
     throw new UsageError(
@@ -244,19 +273,28 @@ export async function taskV2Command(
   });
   let result: Awaited<ReturnType<typeof executeTaskV2>>;
   try {
-    result = await executeTaskV2(context, {
+    const input = {
       id,
-      ...(write ? { write } : {}),
-      ...(consent ? { consent } : {}),
       policy,
       caps: await spendCapsForWallet(target.store, target.name),
       wallet: target.name,
       ledgerPath: getVapiPaths().ledger,
       approval: { granted: parsed.has("--yes") },
-      onMoney: (money) => {
-        io.stderr(money.line);
-      },
-    });
+      onMoney: (money: { line: string }) => io.stderr(money.line),
+    };
+    result =
+      submissionAction === "commit"
+        ? await commitBountyEntryTask(context, {
+            ...input,
+            ...(proposalId === undefined ? {} : { proposalId }),
+          })
+        : submissionAction === "withdraw"
+          ? await withdrawBountyCommitmentTask(context, input)
+          : await executeTaskV2(context, {
+              ...input,
+              ...(write ? { write } : {}),
+              ...(consent ? { consent } : {}),
+            });
   } catch (error) {
     if (
       !explicit &&

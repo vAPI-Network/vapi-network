@@ -16,6 +16,7 @@ import {
 import { z } from "zod";
 import { EIP3009_AUTHORIZATION_STATE_ABI } from "../authorization-state.js";
 import { canonicalJson } from "./canonical-json.js";
+import { signedBountyEntry } from "./bounty-submission-hash.js";
 import { getTrustedTasksDurations } from "./trusted-deployments.js";
 import { DEFAULT_ACCEPTANCE_WINDOW_SECONDS } from "./scope-terms.js";
 import { freezeScopeTerms } from "./scope-terms.js";
@@ -369,6 +370,7 @@ function verifyAcceptedCreation(
   chainId: number,
   policy: CreationPolicy,
   requirePosterVerifier = true,
+  hiddenBountyLocation = false,
 ) {
   const order = view.workOrder;
   const poster = address.parse(order.clientAddress);
@@ -403,6 +405,11 @@ function verifyAcceptedCreation(
   )
     return v2GuardFailure(
       "V2 creation windows differ from accepted terms or their locally trusted defaults.",
+    );
+  if (terms.termsHash !== accepted.termsHash && hiddenBountyLocation)
+    throw new TaskOperationError(
+      "bounty_terms_hidden",
+      "vAPI does not show this bounty's private matching location to entrants, so this client cannot check the escrow's terms hash before signing. Nothing was signed. Commit or withdraw this entry on vapinetwork.ai.",
     );
   if (terms.termsHash !== accepted.termsHash || terms.shape !== accepted.shape)
     return v2GuardFailure(
@@ -733,6 +740,17 @@ export async function verifyV2Target(
     return v2GuardFailure(
       "The registered target or funding calldata differs from accepted order terms.",
     );
+  // vAPI omits the private matching location for ordinary entrants, so their view cannot
+  // always reproduce the escrow's terms hash. The hash is still required to match; this
+  // only selects a clear refusal instead of a generic mismatch when it does not.
+  const hiddenBountyLocation =
+    bounty &&
+    (action.action === "commit-submission" || action.action === "withdraw-submission") &&
+    order.version === "work-order-view-v1" &&
+    order.role === "proposer" &&
+    order.terms?.location === undefined &&
+    !same(options.account.address, poster) &&
+    !same(options.account.address, order.invitedProviderAddress);
   verifyAcceptedCreation(
     options,
     view,
@@ -742,6 +760,7 @@ export async function verifyV2Target(
     chainId,
     { feeBp },
     action.action === "fund",
+    hiddenBountyLocation,
   );
   if (suppliedCreation && canon(suppliedCreation) !== canon(creationArgs))
     return v2GuardFailure("Funding inputs differ from the registered escrow's frozen terms.");
@@ -967,6 +986,7 @@ export async function verifyV2Plan(
   action: TaskV2Action | TaskV2Consent,
   pays: bigint,
   fundingAuthorization?: { message: Record<string, unknown>; signature: Hex },
+  view?: GetOrderResponse,
 ) {
   const plan = op.plan;
   if (!plan) return v2GuardFailure("The hosted operation carries no plan to verify.");
@@ -1092,6 +1112,38 @@ export async function verifyV2Plan(
   }
   if (!same(plan.to, target.escrow) || plan.step !== `v2-${action.action}`)
     return v2GuardFailure("V2 step or destination differs from the requested verified target.");
+  if (action.action === "commit-submission" || action.action === "withdraw-submission") {
+    if (!target.bounty) return v2GuardFailure("Only a verified bounty supports entry commitments.");
+    const decoded = decodeExactCalldata({ abi: bountyEscrowV2Abi, data: plan.data });
+    if (action.action === "commit-submission") {
+      if (!view) return v2GuardFailure("The stored signed bounty entry is required.");
+      const { expectedSubmissionHash } = await signedBountyEntry(
+        view,
+        view.workOrder.id,
+        plan.from,
+        action.proposalId,
+      );
+      if (
+        expectedSubmissionHash !== action.expectedSubmissionHash ||
+        expectedSubmissionHash === zeroHash
+      )
+        return v2GuardFailure(
+          "The commitment differs from the locally verified signed bounty entry.",
+        );
+      return bind(decoded, ["commitSubmission"], [expectedSubmissionHash]);
+    }
+    bind(decoded, ["withdrawSubmission"], []);
+    const [, , active] = z
+      .tuple([hash, uint, z.boolean()])
+      .parse(
+        await v2Read(target.rpc, target.escrow, bountyEscrowV2Abi, "submissionCommitment", [
+          plan.from,
+        ]),
+      );
+    if (!active)
+      return v2GuardFailure("The acting wallet has no active on-chain bounty commitment.");
+    return;
+  }
   if (action.action === "claim-owed") {
     if (target.pool) return v2GuardFailure("Owed credits are claimed from a task escrow.");
     // plan.from is bound to the operation's expected actor, which the executor binds to the wallet.
