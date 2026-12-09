@@ -75,6 +75,12 @@ export const taskV2ActionSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("fund") }),
   z.strictObject({ action: z.literal("award"), worker: address }),
   z.strictObject({ action: z.literal("award-bounty"), winners: z.array(address).min(1).max(50) }),
+  z.strictObject({
+    action: z.literal("commit-submission"),
+    proposalId: z.uuid(),
+    expectedSubmissionHash: hash.optional(),
+  }),
+  z.strictObject({ action: z.literal("withdraw-submission") }),
   z.strictObject({ action: z.literal("submit"), i, proof: taskV2ProofSchema }),
   z.strictObject({ action: z.literal("approve"), i }),
   z.strictObject({ action: z.literal("reject"), i, reason: z.string().trim().min(1).max(8000) }),
@@ -131,6 +137,8 @@ export const taskV2StepSchema = z.enum([
   "v2-create-escrow",
   "v2-award",
   "v2-award-bounty",
+  "v2-commit-submission",
+  "v2-withdraw-submission",
   "v2-submit",
   "v2-approve",
   "v2-reject",
@@ -244,7 +252,16 @@ export const taskV2ConsentRequestResponseSchema = z.looseObject({
   requestedAt: z.iso.datetime(),
   validUntil: z.iso.datetime(),
 });
-export const taskV2PreparedSchema = z.union([taskV2IntentSchema, taskV2OperationResponseSchema]);
+export const taskV2WithdrawalCompleteSchema = z.strictObject({
+  kind: z.literal("withdrawal-complete"),
+  orderId: z.uuid(),
+  noCommitment: z.literal(true),
+});
+export const taskV2PreparedSchema = z.union([
+  taskV2IntentSchema,
+  taskV2OperationResponseSchema,
+  taskV2WithdrawalCompleteSchema,
+]);
 export const taskV2SignatureResponseSchema = z.union([
   taskV2ConsentResponseSchema,
   taskV2OperationResponseSchema,

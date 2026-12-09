@@ -13,6 +13,7 @@ import {
 import { agentSecretAccounts } from "@vapi-network/core/agent-link";
 import {
   freezeScopeTerms,
+  bountySubmissionHash,
   canonicalJson,
   TasksPartiesNotBoundError,
   TasksClientError,
@@ -1757,7 +1758,7 @@ describe("task MCP tools", () => {
           expect(tool.description).toContain("Posts a task with a budget");
           expect(tool.description).toContain("local vault");
           expect(tool.description).toContain("policy");
-        } else if (["award", "milestone", "cancel", "claim"].includes(verb)) {
+        } else if (["award", "milestone", "cancel", "claim", "submit"].includes(verb)) {
           expect(tool.description).toMatch(/hosted-prepared/u);
         } else {
           expect(tool.description).toContain("Does not move money");
@@ -2708,6 +2709,113 @@ describe("hosted-prepared V2 participant tools", () => {
       });
     },
   );
+  it.each([
+    { action: "commit" as const, proposalId: ESCROW },
+    { action: "commit" as const },
+    { action: "withdraw" as const },
+  ])("dispatches tasks.submit $action through the verified V2 executor", async (fields) => {
+    const account = privateKeyToAccount(PRIVATE_KEY);
+    const address = account.address.toLowerCase();
+    const signedPayload = {
+      version: "work-proposal-v1",
+      workOrderId: ID,
+      providerAddress: address,
+      pricingModel: "fixed",
+      kind: "submission",
+      milestones: [
+        {
+          version: "work-milestone-terms-v1",
+          title: "Build a page",
+          description: "Build a working page with tests.",
+          acceptanceCriteria: ["A working page"],
+          acceptanceWindowSeconds: 604800,
+          budget: {
+            network: "eip155:8453",
+            asset: `eip155:8453/erc20:${worker}`,
+            amountBaseUnits: "1000000",
+          },
+          escrow: { protocol: "escrow-v1", contract: worker },
+          evidenceRules: { acceptedInputs: ["text"], exactCommitRequired: false },
+        },
+      ],
+      proof: [{ kind: "url", value: "https://example.test/entry" }],
+    };
+    const getOrder = vi.fn(async () => ({
+      workOrder: {
+        id: ID,
+        version: "work-order-view-v1",
+        terms: { shape: "bounty" },
+        proposals: [
+          {
+            id: ESCROW,
+            workOrderId: ID,
+            providerAddress: address,
+            state: "pending",
+            signedPayload,
+            signature: await account.signMessage({ message: canonicalJson(signedPayload) }),
+          },
+        ],
+      },
+    }));
+    const submit = vi.fn();
+    const executeV2 = vi.fn().mockResolvedValue({
+      ok: true,
+      orderId: ID,
+      operation: { id: ESCROW, state: "confirmed" },
+    });
+    const { server } = await watchServer({
+      client: { getOrder, submit } as unknown as TasksClient,
+      chain: { ...missingTasksChain, executeV2, signingAddress: account.address },
+      now: () => new Date(NOW),
+    });
+    const result = await server.callTool({
+      name: "tasks.submit",
+      arguments: { id: ID, ...fields },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ operation: { state: "confirmed" } });
+    expect(executeV2).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        id: ID,
+        write:
+          fields.action === "commit"
+            ? {
+                action: "commit-submission",
+                proposalId: ESCROW,
+                expectedSubmissionHash: bountySubmissionHash(signedPayload),
+              }
+            : { action: "withdraw-submission" },
+      }),
+    );
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("rejects mixed stored-entry and on-chain submit modes before querying or signing", async () => {
+    const getOrder = vi.fn();
+    const executeV2 = vi.fn();
+    const submit = vi.fn();
+    const { server } = await watchServer({
+      client: { getOrder, submit } as unknown as TasksClient,
+      chain: { ...missingTasksChain, executeV2 },
+      now: () => new Date(NOW),
+    });
+    for (const fields of [
+      { action: "commit", withdraw: true },
+      { action: "commit", proofUrls: ["https://example.test/entry"] },
+      { action: "withdraw", files: ["entry.txt"] },
+      { action: "commit", durationSeconds: 172800 },
+      { action: "withdraw", proposalId: ESCROW },
+    ]) {
+      const result = await server.callTool({
+        name: "tasks.submit",
+        arguments: { id: ID, ...fields },
+      });
+      expect(result.isError).toBe(true);
+    }
+    expect(getOrder).not.toHaveBeenCalled();
+    expect(executeV2).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
   it("rejects an out-of-range C0 index and incompatible award fields before signing", async () => {
     const executeV2 = vi.fn();
     const { server } = await watchServer({

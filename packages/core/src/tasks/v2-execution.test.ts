@@ -18,6 +18,7 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { createTasksClient, TasksClientError, type TasksClient } from "./client.js";
+import type { GetOrderResponse } from "./types.js";
 import {
   escrowFactoryV2Abi,
   escrowV2Abi,
@@ -27,11 +28,13 @@ import {
   reviewerRegistryV2Abi,
 } from "./v2-abi.js";
 import { acceptedV2TermsHash } from "./v2-plan-guard.js";
-import { type TasksChainOptions } from "./chain.js";
+import { createTasksChain, type TasksChainOptions } from "./chain.js";
 import { createPendingTransactions } from "./pending-transactions.js";
 import { taskPostFundingRecovery } from "./post-options.js";
 import {
   createTaskV2Executor,
+  commitBountyEntryTask,
+  withdrawBountyCommitmentTask,
   executeTaskV2,
   recoverTaskV2,
   taskUsesV2,
@@ -43,7 +46,6 @@ import {
   taskV2RecoverySchema,
   taskV2AbandonSchema,
   type TaskV2OperationResponse,
-  type TaskV2Prepared,
   type TaskV2Action,
 } from "./v2-write.js";
 import {
@@ -57,6 +59,7 @@ import {
 import { publicTaskV2Operation } from "./v2-public.js";
 import { TRUSTED_TASKS_V2_DEPLOYMENTS, type TasksV2Deployment } from "./v2-trust.js";
 import { canonicalJson } from "./canonical-json.js";
+import { bountySubmissionHash, signedBountyEntry } from "./bounty-submission-hash.js";
 import { prepareTransactionRequest } from "viem/actions";
 import { missingTasksChain } from "./chain-port.js";
 import { readSpendLedger, reserveSpend } from "../pay/spend-policy.js";
@@ -354,7 +357,7 @@ async function fixture(step: TaskV2OperationResponse["operation"]["step"] = "v2-
     }),
   };
   const client = {
-    prepareV2: vi.fn(async (): Promise<TaskV2Prepared> => prepared),
+    prepareV2: vi.fn<NonNullable<TasksClient["prepareV2"]>>(async () => prepared),
     signV2: vi.fn(),
     confirmV2Signature: vi.fn(),
     operationV2: vi.fn(
@@ -2036,6 +2039,507 @@ async function bountyFixture(winners: 1 | 3, step: TaskV2OperationResponse["oper
   return { ...f, args, createData };
 }
 
+describe("V2 bounty entry writes", () => {
+  const proposalId = V2_WRITE_ORDER;
+  async function entryFixture(action: "commit" | "withdraw", isBounty = true) {
+    const step = action === "commit" ? "v2-commit-submission" : "v2-withdraw-submission";
+    const f = isBounty ? await bountyFixture(1, step) : await fixture(step);
+    const signedPayload = {
+      version: "work-proposal-v1",
+      workOrderId: V2_WRITE_ORDER,
+      providerAddress: account.address.toLowerCase(),
+      pricingModel: "fixed",
+      milestones: [
+        {
+          version: "work-milestone-terms-v1",
+          title: "Bounty entry",
+          description: "Deliver evidence for this bounty.",
+          acceptanceCriteria: ["Evidence for this bounty"],
+          acceptanceWindowSeconds: 604800,
+          budget: {
+            network: "eip155:84532",
+            asset: `eip155:84532/erc20:${USDC}`,
+            amountBaseUnits: "20000000",
+          },
+          escrow: { protocol: "escrow-v1", contract: FACTORY },
+          evidenceRules: { acceptedInputs: ["text"], exactCommitRequired: false },
+        },
+      ],
+      kind: "submission" as const,
+      proof: [{ kind: "url" as const, value: "https://example.test/entry" }],
+    };
+    const proposal = {
+      id: proposalId,
+      workOrderId: V2_WRITE_ORDER,
+      providerAddress: account.address,
+      state: "pending",
+      signedPayload,
+      signature: await account.signMessage({ message: canonicalJson(signedPayload) }),
+    };
+    // The hosted view can advertise a hash. The client must use the signed payload.
+    Object.assign(f.view.workOrder, {
+      version: "work-order-view-v1",
+      role: "proposer",
+      invitedProviderAddress: null,
+      proposals: [proposal],
+      v2State: { ...f.view.workOrder.v2State, submissionHash: zeroHash },
+    });
+    const expectedSubmissionHash = bountySubmissionHash(signedPayload);
+    const write =
+      action === "commit"
+        ? { action: "commit-submission" as const, proposalId, expectedSubmissionHash }
+        : { action: "withdraw-submission" as const };
+    f.prepared.operation.plan.data = encodeFunctionData(
+      action === "commit"
+        ? {
+            abi: bountyEscrowV2Abi,
+            functionName: "commitSubmission",
+            args: [expectedSubmissionHash],
+          }
+        : { abi: bountyEscrowV2Abi, functionName: "withdrawSubmission" },
+    );
+    const context = {
+      client: f.options.client,
+      chain: {
+        ...missingTasksChain,
+        available: true,
+        executeV2: f.execute,
+        signingAddress: account.address,
+      },
+      pending: f.pending,
+      randomUUID: () => V2_WRITE_OPERATION,
+      baseUrl: "https://tasks.example",
+      signInHint: "Sign in.",
+      sleep: f.sleep,
+    };
+    const run = () =>
+      action === "commit"
+        ? commitBountyEntryTask(context, f.input)
+        : withdrawBountyCommitmentTask(context, f.input);
+    return { ...f, context, run, proposal, write, step };
+  }
+
+  it.each(["commit", "withdraw"] as const)(
+    "prepares, journals and confirms a bounty %s while Tasks is unavailable",
+    async (action) => {
+      const f = await entryFixture(action);
+      f.client.deployment.mockResolvedValue({
+        ...(await f.client.deployment()),
+        configured: false,
+      });
+      await expect(f.run()).resolves.toMatchObject({
+        ok: true,
+        money: { gross: { baseUnits: "0" } },
+        operation: { step: f.step, state: "confirmed" },
+      });
+      expect(f.client.prepareV2).toHaveBeenCalledExactlyOnceWith(
+        V2_WRITE_ORDER,
+        f.write,
+        expect.objectContaining({ idempotencyKey: V2_WRITE_OPERATION }),
+      );
+      expect(f.sign).toHaveBeenCalledTimes(1);
+      const tx = f.rpc.sendRawTransaction.mock.calls[0]![0].serializedTransaction;
+      expect(parseTransaction(tx)).toMatchObject({
+        to: state.escrow,
+        data: f.prepared.operation.plan.data,
+      });
+      expect(await f.pending.get(V2_WRITE_OPERATION, f.step)).toMatchObject({ raw: tx });
+      expect(f.client.operationV2.mock.calls.map(([, mode, body]) => [mode, body])).toEqual([
+        ["recover", { step: f.step }],
+        ["transaction", { step: f.step, transactionHash: keccak256(tx) }],
+        ["reconcile", { step: f.step, transactionHash: keccak256(tx) }],
+      ]);
+      if (action === "withdraw")
+        expect(f.rpc.readContract).toHaveBeenCalledWith(
+          expect.objectContaining({
+            functionName: "submissionCommitment",
+            address: state.escrow,
+            args: [account.address.toLowerCase()],
+          }),
+        );
+    },
+  );
+
+  it("allowlists SDK withdrawal inputs before preparing or signing", async () => {
+    const f = await entryFixture("withdraw");
+    const reused: TaskV2ExecutionInput = {
+      ...f.input,
+      consent: { action: "split-consent", i: 0, toWorker: "1000000" },
+      beforeSigning: vi.fn().mockRejectedValue(new Error("Unexpected signing callback")),
+    };
+    f.client.signV2.mockRejectedValue(new Error("Unexpected consent preparation"));
+    await expect(withdrawBountyCommitmentTask(f.context, reused)).resolves.toMatchObject({
+      ok: true,
+      operation: { step: f.step, state: "confirmed" },
+    });
+    expect(f.client.signV2).not.toHaveBeenCalled();
+    expect(reused.beforeSigning).not.toHaveBeenCalled();
+    expect(f.client.prepareV2).toHaveBeenCalledWith(V2_WRITE_ORDER, f.write, expect.anything());
+    expect(f.typedSign).not.toHaveBeenCalled();
+  });
+
+  it("prepares withdrawals independently for two wallets sharing one order journal", async () => {
+    const first = await entryFixture("withdraw");
+    vi.mocked(prepareTransactionRequest).mockRejectedValueOnce(new Error("RPC timed out"));
+    await expect(first.run()).rejects.toMatchObject({ code: "chain_error" });
+    const second = await entryFixture("withdraw");
+    const signer = privateKeyToAccount(`0x${"78".repeat(32)}`);
+    const operationId = V2_WRITE_ORDER;
+    second.prepared.operation.id = operationId;
+    second.prepared.operation.plan.operationId = operationId;
+    second.prepared.operation.expectedActor = signer.address.toLowerCase() as Hex;
+    second.prepared.operation.plan.from = signer.address.toLowerCase() as Hex;
+    const context = {
+      ...second.context,
+      pending: first.pending,
+      randomUUID: () => operationId,
+      chain: {
+        ...second.context.chain,
+        signingAddress: signer.address,
+        executeV2: createTaskV2Executor({
+          ...second.options,
+          account: signer,
+          pending: first.pending,
+        }),
+      },
+    };
+    await expect(withdrawBountyCommitmentTask(context, second.input)).resolves.toMatchObject({
+      ok: true,
+      operation: { id: operationId, step: second.step, state: "confirmed" },
+    });
+    expect(second.client.prepareV2).toHaveBeenCalledOnce();
+    await expect(first.run()).resolves.toMatchObject({
+      ok: true,
+      operation: { id: V2_WRITE_OPERATION, state: "confirmed" },
+    });
+    expect(first.client.prepareV2).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["recover", "context"],
+    ["abandon", "context"],
+    // An SDK caller may hand the journal only to createTasksChain.
+    ["recover", "chain"],
+    ["abandon", "chain"],
+    // Another session abandoned it; a local recover only reads the terminal state.
+    ["abandoned elsewhere", "context"],
+  ] as const)(
+    "clears the matching withdrawal preparation after terminal %s with the journal on the %s",
+    async (mode, journal) => {
+      const f = await entryFixture("withdraw");
+      f.context.randomUUID = vi
+        .fn()
+        .mockReturnValueOnce(V2_WRITE_OPERATION)
+        .mockReturnValue(V2_WRITE_ORDER);
+      if (mode !== "abandon")
+        f.rpc.waitForTransactionReceipt.mockRejectedValueOnce(new Error("Receipt timed out"));
+      else vi.mocked(prepareTransactionRequest).mockRejectedValueOnce(new Error("RPC timed out"));
+      await expect(f.run()).rejects.toMatchObject({ code: "chain_error" });
+      f.client.operationV2.mockResolvedValueOnce(
+        mode === "recover"
+          ? {
+              ...f.prepared,
+              recovered: true,
+              scanComplete: true,
+              operation: {
+                ...f.prepared.operation,
+                state: "confirmed",
+                transactionHash: v2WriteConfirmed.operation.transactionHash,
+              },
+            }
+          : mode === "abandoned elsewhere"
+            ? {
+                ...f.prepared,
+                recovered: true,
+                scanComplete: true,
+                operation: { ...f.prepared.operation, state: "abandoned" },
+              }
+            : { orderId: V2_WRITE_ORDER, outcome: "abandoned", operation: null },
+      );
+      const recovery = {
+        id: V2_WRITE_ORDER,
+        operationId: V2_WRITE_OPERATION,
+        step: f.step,
+        abandon: mode === "abandon",
+      };
+      await recoverTaskV2(
+        journal === "context"
+          ? f.context
+          : { ...f.context, pending: undefined, chain: createTasksChain(f.options) },
+        recovery,
+      );
+      const nextOperation = V2_WRITE_ORDER;
+      f.prepared.operation.id = nextOperation;
+      f.prepared.operation.plan.operationId = nextOperation;
+      // The fixture's next chain read returns an active commitment again.
+      await expect(f.run()).resolves.toMatchObject({
+        ok: true,
+        operation: { id: nextOperation, step: f.step, state: "confirmed" },
+      });
+      expect(f.client.prepareV2.mock.calls.map(([, , record]) => record.idempotencyKey)).toEqual([
+        V2_WRITE_OPERATION,
+        V2_WRITE_ORDER,
+      ]);
+      expect(f.sign).toHaveBeenCalledTimes(mode === "abandon" ? 1 : 2);
+    },
+  );
+
+  it.each(["commit", "withdraw"] as const)(
+    "refuses a %s clearly when an entrant's view hides the location behind the frozen hash",
+    async (action) => {
+      const f = await entryFixture(action);
+      f.view.workOrder.clientAddress = WORKER;
+      const projectedView = f.view as unknown as GetOrderResponse;
+      const privateView = structuredClone(projectedView);
+      Object.assign(privateView.workOrder.terms!, { location: { lat: 52.37, lng: 4.89 } });
+      const frozenHash = acceptedV2TermsHash(privateView, PIN, 604800n);
+      expect(frozenHash).not.toBe(bountyTermsHashes[1]);
+      const read = f.rpc.readContract.getMockImplementation()!;
+      f.rpc.readContract.mockImplementation(async (call) => {
+        if (call.functionName === "terms.poster") return WORKER;
+        if (call.functionName === "terms.termsHash") return frozenHash;
+        if (call.functionName === "predictBountyEscrow") {
+          return call.args?.[2] === keccak256(toHex(V2_WRITE_ORDER)) &&
+            (call.args[0] as { termsHash: Hex }).termsHash === frozenHash
+            ? state.escrow
+            : zeroAddress;
+        }
+        return read(call);
+      });
+      // The client cannot reproduce the escrow's terms hash from this view, so it signs
+      // nothing and says why instead of trusting the clone's own hash.
+      await expect(f.run()).rejects.toMatchObject({
+        code: "bounty_terms_hidden",
+        message: expect.stringContaining("Nothing was signed"),
+      });
+      expect(f.sign).not.toHaveBeenCalled();
+    },
+  );
+
+  it("selects only a pending entry, as stored-entry withdrawal does", async () => {
+    const f = await entryFixture("commit");
+    const view = f.view as unknown as GetOrderResponse;
+    const proposals = (view.workOrder as { proposals: { id: string; state: string }[] }).proposals;
+    const rejectedId = "33333333-3333-4333-8333-333333333333";
+    proposals.unshift({ ...proposals[0]!, id: rejectedId, state: "rejected" });
+    await expect(signedBountyEntry(view, V2_WRITE_ORDER, account.address)).resolves.toMatchObject({
+      proposalId,
+    });
+    await expect(
+      signedBountyEntry(view, V2_WRITE_ORDER, account.address, rejectedId),
+    ).rejects.toThrow("not an active submission");
+  });
+
+  it("recomputes the commitment from a fresh view right before signing", async () => {
+    const f = await entryFixture("commit");
+    // Reads: the task, the executor's order view, then any later read. The entrant withdraws
+    // the stored entry after the executor's view, for example while hosted recovery scans.
+    let reads = 0;
+    f.client.getOrder.mockImplementation(async () => {
+      const view = structuredClone(f.view);
+      if (++reads >= 3)
+        (view.workOrder as unknown as { proposals: { state: string }[] }).proposals[0]!.state =
+          "withdrawn";
+      return view;
+    });
+    await expect(f.run()).rejects.toThrow("not an active submission");
+    expect(f.sign).not.toHaveBeenCalled();
+  });
+
+  it("refuses a bounty entry write on a journal that cannot clear it, before preparing", async () => {
+    const f = await entryFixture("withdraw");
+    const journal = { ...f.pending, completeBountyEntryPreparation: undefined };
+    await expect(
+      createTaskV2Executor({ ...f.options, pending: journal })({
+        ...f.input,
+        write: { action: "withdraw-submission" },
+      }),
+    ).rejects.toThrow("cannot clear finished bounty entry steps");
+    expect(f.client.prepareV2).not.toHaveBeenCalled();
+  });
+
+  it("rejects a hosted plan carrying a different entry hash", async () => {
+    const f = await entryFixture("commit");
+    f.prepared.operation.plan.data = encodeFunctionData({
+      abi: bountyEscrowV2Abi,
+      functionName: "commitSubmission",
+      args: [`0x${"23".repeat(32)}`],
+    });
+    await expect(f.run()).rejects.toMatchObject({
+      code: "v2_plan_mismatch",
+      message: expect.stringContaining("arguments"),
+    });
+    expect(f.sign).not.toHaveBeenCalled();
+  });
+
+  it("recomputes the hash even when the lower-level executor receives a matching caller and plan hash", async () => {
+    const f = await entryFixture("commit");
+    const expectedSubmissionHash = `0x${"23".repeat(32)}` as const;
+    f.prepared.operation.plan.data = encodeFunctionData({
+      abi: bountyEscrowV2Abi,
+      functionName: "commitSubmission",
+      args: [expectedSubmissionHash],
+    });
+    await expect(
+      executeTaskV2(f.context, {
+        ...f.input,
+        write: { action: "commit-submission", proposalId, expectedSubmissionHash },
+      }),
+    ).rejects.toMatchObject({
+      code: "v2_plan_mismatch",
+      message: expect.stringContaining("locally verified signed bounty entry"),
+    });
+    expect(f.sign).not.toHaveBeenCalled();
+  });
+
+  it.each(["commit", "withdraw"] as const)(
+    "reuses the signed %s bytes after a broadcast timeout",
+    async (action) => {
+      const f = await entryFixture(action);
+      f.rpc.sendRawTransaction.mockRejectedValueOnce(new Error("Broadcast timed out"));
+      await expect(f.run()).rejects.toMatchObject({
+        code: "chain_error",
+        details: { operation: { step: f.step, state: "submitted" } },
+      });
+      const serializedTransaction =
+        f.rpc.sendRawTransaction.mock.calls[0]![0].serializedTransaction;
+      expect(await f.pending.get(V2_WRITE_OPERATION, f.step)).toMatchObject({
+        raw: serializedTransaction,
+      });
+      await expect(f.run()).resolves.toMatchObject({
+        ok: true,
+        operation: { step: f.step, state: "confirmed" },
+      });
+      expect(f.rpc.sendRawTransaction).toHaveBeenNthCalledWith(2, { serializedTransaction });
+      expect(f.client.prepareV2).toHaveBeenCalledTimes(1);
+      expect(f.sign).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("rejects a substituted stored payload even when the hosted hash and entry metadata agree", async () => {
+    const f = await entryFixture("commit");
+    f.proposal.signedPayload.proof[0]!.value = "https://example.test/substituted";
+    await expect(f.run()).rejects.toMatchObject({
+      code: "v2_plan_mismatch",
+      message: expect.stringContaining("signature"),
+    });
+    expect(f.client.prepareV2).not.toHaveBeenCalled();
+    expect(f.sign).not.toHaveBeenCalled();
+  });
+
+  it("refuses to commit another wallet's proposal ID", async () => {
+    const f = await entryFixture("commit");
+    Object.assign(f.proposal, { providerAddress: WORKER });
+    await expect(
+      commitBountyEntryTask(f.context, { ...f.input, proposalId }),
+    ).rejects.toMatchObject({
+      code: "invalid_input",
+      message: expect.stringContaining("acting wallet"),
+    });
+    expect(f.client.prepareV2).not.toHaveBeenCalled();
+  });
+
+  it.each(["commit", "withdraw"] as const)(
+    "rejects a %s plan aimed at the wrong escrow",
+    async (action) => {
+      const f = await entryFixture(action);
+      f.prepared.operation.plan.to = WORKER;
+      await expect(f.run()).rejects.toMatchObject({
+        code: "v2_plan_mismatch",
+        message: expect.stringContaining("destination"),
+      });
+      expect(f.sign).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["commit", "withdraw"] as const)("rejects a %s for a non-bounty", async (action) => {
+    const f = await entryFixture(action, false);
+    await expect(f.run()).rejects.toMatchObject({
+      code: "v2_plan_mismatch",
+      message: expect.stringContaining("bounty"),
+    });
+    expect(f.sign).not.toHaveBeenCalled();
+  });
+
+  it("rejects withdrawal when the trusted chain reports no active commitment", async () => {
+    const f = await entryFixture("withdraw");
+    const original = f.rpc.readContract.getMockImplementation()!;
+    f.rpc.readContract.mockImplementation(async (call) =>
+      call.functionName === "submissionCommitment" ? [zeroHash, 0n, false] : original(call),
+    );
+    await expect(f.run()).rejects.toMatchObject({
+      code: "v2_plan_mismatch",
+      message: expect.stringContaining("no active"),
+    });
+    expect(f.sign).not.toHaveBeenCalled();
+  });
+
+  it("rejects a hosted withdrawal selector with trailing calldata", async () => {
+    const f = await entryFixture("withdraw");
+    f.prepared.operation.plan.data = `${f.prepared.operation.plan.data}${"00".repeat(32)}`;
+    await expect(f.run()).rejects.toMatchObject({ code: "v2_plan_mismatch" });
+    expect(f.sign).not.toHaveBeenCalled();
+  });
+
+  it("reports a hosted no-commitment response without signing or keeping a stale preparation", async () => {
+    const f = await entryFixture("withdraw");
+    f.client.prepareV2.mockResolvedValueOnce({
+      kind: "withdrawal-complete",
+      orderId: V2_WRITE_ORDER,
+      noCommitment: true,
+    });
+    await expect(f.run()).rejects.toMatchObject({ code: "submission_missing" });
+    expect(f.sign).not.toHaveBeenCalled();
+    await expect(f.run()).resolves.toMatchObject({ ok: true });
+    expect(f.client.prepareV2).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["commit", "withdraw"] as const)(
+    "recovers and abandons the hosted %s step through the client transport",
+    async (action) => {
+      const f = await entryFixture(action);
+      const fetch = vi.fn(async (resource: RequestInfo | URL, init?: RequestInit) =>
+        new Request(resource, init).url.endsWith("/recover")
+          ? Response.json({
+              ...asHosted({
+                ...f.prepared,
+                operation: {
+                  ...f.prepared.operation,
+                  state: "confirmed",
+                  transactionHash: v2WriteConfirmed.operation.transactionHash,
+                },
+              }),
+              recovered: true,
+              scanComplete: true,
+            })
+          : Response.json({ orderId: V2_WRITE_ORDER, outcome: "abandoned", operation: null }),
+      );
+      const wire = createTasksClient({ baseUrl: f.context.baseUrl, fetch });
+      const context = {
+        ...f.context,
+        client: { ...f.context.client, operationV2: wire.operationV2 },
+      };
+      const input = { id: V2_WRITE_ORDER, operationId: V2_WRITE_OPERATION, step: f.step };
+      await expect(recoverTaskV2(context, input)).resolves.toMatchObject({
+        recovered: true,
+        operation: { step: f.step, state: "confirmed" },
+      });
+      await expect(recoverTaskV2(context, { ...input, abandon: true })).resolves.toMatchObject({
+        outcome: "abandoned",
+        operation: null,
+      });
+      for (const [index, mode] of ["recover", "abandon"].entries()) {
+        const req = new Request(...fetch.mock.calls[index]!);
+        expect(req.url).toBe(
+          `${f.context.baseUrl}/v1/work-operations/${V2_WRITE_OPERATION}/${mode}`,
+        );
+        expect(await req.json()).toMatchObject({ step: f.step });
+      }
+      expect(f.sign).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe("repair3: accepted bounty windows and aggregate funding", () => {
   it.each([1, 3] as const)(
     "matches the hosted frozen aggregate-budget hash for %i winners",
@@ -3324,10 +3828,8 @@ describe("a rerun of an operation that already signed something", () => {
     current: () => TaskV2OperationResponse,
   ) => {
     const prepare = f.client.prepareV2.getMockImplementation()!;
-    f.client.prepareV2.mockImplementation((...args: unknown[]) =>
-      (args[2] as { idempotencyKey: string }).idempotencyKey === idempotencyKey
-        ? Promise.resolve(current())
-        : prepare(),
+    f.client.prepareV2.mockImplementation((...args) =>
+      args[2].idempotencyKey === idempotencyKey ? Promise.resolve(current()) : prepare(...args),
     );
   };
   const hostedCalls = (f: Fixture) =>

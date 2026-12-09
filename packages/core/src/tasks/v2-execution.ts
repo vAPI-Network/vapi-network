@@ -23,6 +23,7 @@ import {
   parseAbi,
   parseTransaction,
   recoverTransactionAddress,
+  type Address,
   type TransactionSerializable,
   type TransactionSerialized,
 } from "viem";
@@ -41,7 +42,7 @@ import type { WalletName } from "../wallet/wallet-name.js";
 import type { TaskFundingApproval } from "./actions.js";
 import type { TasksChainOptions } from "./chain.js";
 import { TasksClientError } from "./client.js";
-import { TaskOperationError, type TaskOperationContext } from "./operation-support.js";
+import { TaskOperationError, taskRequest, type TaskOperationContext } from "./operation-support.js";
 import { formatBaseUnitsUsd, taskMoney, taskPolicyAtomic, type TaskMoney } from "./money.js";
 import {
   taskV2AbandonSchema,
@@ -51,12 +52,14 @@ import {
   taskV2PreparedSchema,
   taskV2IntentSchema,
   taskV2ConsentResponseSchema,
+  taskV2WithdrawalCompleteSchema,
   type TaskV2Action,
   type TaskV2Consent,
   type TaskV2OperationResponse,
   type TaskV2Prepared,
 } from "./v2-write.js";
 import { canonicalJson } from "./canonical-json.js";
+import { signedBountyEntry } from "./bounty-submission-hash.js";
 import { readTasksReadiness, requireTasksAvailable, taskNetworkName } from "./availability.js";
 import {
   isTaskV2SecretAction,
@@ -228,6 +231,83 @@ export async function taskUsesV2(context: Pick<TaskOperationContext, "client">, 
       (workOrder.version === "work-order-view-v1" && workOrder.milestones.length === 0))
   );
 }
+type BountyEntryWriteInput = Pick<
+  TaskV2ExecutionInput,
+  "id" | "policy" | "caps" | "wallet" | "ledgerPath" | "onMoney"
+>;
+type BountyEntryWrite = Extract<
+  TaskV2Action,
+  { action: "commit-submission" | "withdraw-submission" }
+>;
+
+function executeBountyEntryWrite(
+  context: TaskOperationContext,
+  { id, policy, caps, wallet, ledgerPath, onMoney }: BountyEntryWriteInput,
+  write: BountyEntryWrite,
+) {
+  return executeTaskV2(context, {
+    id,
+    policy,
+    caps,
+    wallet,
+    ledgerPath,
+    ...(onMoney === undefined ? {} : { onMoney }),
+    write,
+  });
+}
+
+export async function commitBountyEntryTask(
+  context: TaskOperationContext,
+  {
+    address,
+    proposalId,
+    ...input
+  }: BountyEntryWriteInput & {
+    address?: Address;
+    proposalId?: string;
+  },
+) {
+  const entrant =
+    address ?? context.chain.signingAddress ?? (await context.chain.getSigningAddress?.());
+  if (!entrant)
+    throw new TaskOperationError(
+      "chain_unavailable",
+      "An acting wallet is required to commit a bounty entry.",
+    );
+  const view = await taskRequest(
+    "submit",
+    "getOrder",
+    () => context.client.getOrder(input.id),
+    context,
+  );
+  const entry = await signedBountyEntry(view, input.id, entrant, proposalId);
+  return executeBountyEntryWrite(context, input, { action: "commit-submission", ...entry });
+}
+
+export function withdrawBountyCommitmentTask(
+  context: TaskOperationContext,
+  input: BountyEntryWriteInput,
+) {
+  return executeBountyEntryWrite(context, input, { action: "withdraw-submission" });
+}
+
+async function checkV2WithdrawalPreparation(
+  prepared: TaskV2Prepared,
+  action: TaskV2Action | TaskV2Consent,
+  orderId: string,
+  complete: () => Promise<void>,
+) {
+  const withdrawal = taskV2WithdrawalCompleteSchema.safeParse(prepared);
+  if (!withdrawal.success) return;
+  if (action.action !== "withdraw-submission" || withdrawal.data.orderId !== orderId)
+    fail("Hosted withdrawal response does not match the requested task or action.");
+  await complete();
+  throw new TaskOperationError(
+    "submission_missing",
+    "vAPI found no active on-chain commitment to withdraw.",
+  );
+}
+
 export async function executeTaskV2(context: TaskOperationContext, input: TaskV2ExecutionInput) {
   if (!context.chain.executeV2)
     throw new TaskOperationError(
@@ -235,6 +315,16 @@ export async function executeTaskV2(context: TaskOperationContext, input: TaskV2
       "The local wallet cannot execute prepared V2 steps.",
     );
   try {
+    // Entry writes prepare and execute under the same journal lock. The executor
+    // owns the acting address and status recovery can retire the preparation.
+    if (
+      !input.consent &&
+      (input.write?.action === "commit-submission" || input.write?.action === "withdraw-submission")
+    )
+      return await context.chain.executeV2({
+        ...input,
+        preparationKey: input.preparationKey ?? context.randomUUID(),
+      });
     // Ask the hosted API before opening the vault, so disabled writes and stable
     // preparation errors retain their original behavior without a local signature.
     let prepared = input.prepared;
@@ -294,8 +384,18 @@ export function createTaskV2Executor(options: TasksChainOptions) {
     const action = input.consent
       ? taskV2ConsentSchema.parse(input.consent)
       : taskV2ActionSchema.parse(input.write);
-    const verb = `v2:${canonicalJson(action)}`;
+    const verb =
+      action.action === "withdraw-submission"
+        ? `v2:${account.address.toLowerCase()}:${canonicalJson(action)}`
+        : `v2:${canonicalJson(action)}`;
     const secret = action.action === "reveal-vote";
+    // A finished commit or withdrawal must be cleared from this journal, or a later run of
+    // the same action would resume it; refuse before anything is prepared.
+    if (
+      (action.action === "commit-submission" || action.action === "withdraw-submission") &&
+      !pending.completeBountyEntryPreparation
+    )
+      fail("This transaction journal cannot clear finished bounty entry steps.");
     return pending
       .withFundingLock(input.id, async () => {
         let journal = await pending.preparation(input.id, verb);
@@ -308,7 +408,12 @@ export function createTaskV2Executor(options: TasksChainOptions) {
         // fund command resumes it instead of preparing a conflicting operation.
         const supplied = input.prepared ?? journal.preparedV2;
         let current = supplied === undefined ? undefined : taskV2PreparedSchema.parse(supplied);
-        if (current) await pending.bindPreparedV2!(input.id, verb, current);
+        if (current) {
+          await checkV2WithdrawalPreparation(current, action, input.id, () =>
+            pending.completePreparation(input.id, verb),
+          );
+          await pending.bindPreparedV2!(input.id, verb, current);
+        }
         // A worker bond is only a USDC approval of the verified clone.
         const finalStep =
           action.action === "approve-bond" ? "v2-approve-usdc" : `v2-${action.action}`;
@@ -442,6 +547,9 @@ export function createTaskV2Executor(options: TasksChainOptions) {
             await (input.consent
               ? sign(input.id, input.consent, journal)
               : prepare(input.id, input.write!, journal)),
+          );
+          await checkV2WithdrawalPreparation(current, action, input.id, () =>
+            pending.completePreparation(input.id, verb),
           );
           await pending.bindPreparedV2!(input.id, verb, current);
         }
@@ -898,8 +1006,12 @@ export function createTaskV2Executor(options: TasksChainOptions) {
             );
             if (!isAddressEqual(refreshed.escrow, target.escrow))
               v2GuardFailure("The continuation changed the verified V2 target.");
+            // The stored entry may change while hosted recovery scans: recompute its hash
+            // from a fresh view right before signing.
+            const entryView =
+              action.action === "commit-submission" ? await client.getOrder(input.id) : view;
             try {
-              await verifyV2Plan(refreshed, step, action, pays, fundingAuthorization);
+              await verifyV2Plan(refreshed, step, action, pays, fundingAuthorization, entryView);
             } catch (error) {
               if (error instanceof TaskOperationError) throw error;
               v2GuardFailure("Unknown V2 selector or malformed ABI arguments.");
@@ -1077,6 +1189,25 @@ export async function recoverTaskV2(
         response.operation?.state !== "submitted") ||
       response.operation?.state === "confirmed"
     ) {
+      const { pending, chain } = context;
+      const { step } = input;
+      if (
+        (step === "v2-commit-submission" || step === "v2-withdraw-submission") &&
+        (("outcome" in response && response.outcome === "abandoned") ||
+          ((response.operation?.state === "confirmed" ||
+            response.operation?.state === "abandoned") &&
+            response.operation.step === step))
+      ) {
+        // The executor journals in the chain's store; an SDK caller may set `pending` only
+        // there. Clean that store first, and the context's when no signer is loaded.
+        const actor = response.operation?.expectedActor;
+        if (chain.completeBountyEntryPreparation)
+          await chain.completeBountyEntryPreparation(input.id, step, input.operationId, actor);
+        else if (pending?.completeBountyEntryPreparation)
+          await pending.withFundingLock(input.id, () =>
+            pending.completeBountyEntryPreparation!(input.id, step, input.operationId, actor),
+          );
+      }
       const view = await hosted(() => context.client.getOrder(input.id));
       return { ...publicTaskV2Recovery(response, input.step), ...publicTaskV2Progress(view) };
     }

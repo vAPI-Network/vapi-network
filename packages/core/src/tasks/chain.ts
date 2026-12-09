@@ -6,6 +6,7 @@ import {
   parseTransaction,
   recoverTransactionAddress,
   recoverTypedDataAddress,
+  type Address,
   type Hex,
   type LocalAccount,
   type PublicClient,
@@ -751,6 +752,19 @@ export function createTasksChain(options: TasksChainOptions): TasksChain {
     executeV2: createTaskV2Executor(options),
     juryV2: createTaskV2Jury(options),
     signingAddress: account.address,
+    ...(options.pending.completeBountyEntryPreparation
+      ? {
+          completeBountyEntryPreparation: async (
+            orderId: string,
+            step: "v2-commit-submission" | "v2-withdraw-submission",
+            operationId: string,
+            actor?: Address,
+          ) =>
+            await options.pending.withFundingLock(orderId, () =>
+              options.pending.completeBountyEntryPreparation!(orderId, step, operationId, actor),
+            ),
+        }
+      : {}),
     getSigningAddress: async () => account.address,
     bindScope: async (binding) => {
       if (!options.bindings)
