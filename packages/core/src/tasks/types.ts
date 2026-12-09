@@ -92,6 +92,11 @@ export const submissionProofSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
+// vapi-app shared/pool-gate.ts poolInviteCodeSchema.
+export const poolInviteCodeSchema = z.string().regex(/^[A-Z2-7]{8}$/u);
+
+// Mirrors vapi-app shared/bounty-submission-hash.ts workProposalPayloadSchema: a pool claim is
+// kind "claim" with preset proof fills and an optional invite code, both inside the signed bytes.
 export const proposalSigningPayloadSchema = z
   .object({
     version: z.literal("work-proposal-v1"),
@@ -99,18 +104,46 @@ export const proposalSigningPayloadSchema = z
     providerAddress: addressSchema,
     pricingModel: z.literal("fixed"),
     milestones: z.array(milestoneTermsBoundarySchema).length(1),
-    kind: z.enum(["proposal", "submission"]).optional(),
-    proof: z.array(submissionProofSchema).optional(),
+    kind: z.enum(["proposal", "submission", "claim"]).optional(),
+    inviteCode: poolInviteCodeSchema.optional(),
+    proof: z.union([z.array(submissionProofSchema), taskV2ProofSchema]).optional(),
   })
   .superRefine((payload, context) => {
-    if (payload.kind === "submission" && payload.proof === undefined) {
+    if (
+      payload.kind !== "claim" &&
+      payload.proof !== undefined &&
+      !z.array(submissionProofSchema).safeParse(payload.proof).success
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["proof"],
+        message: "Preset proof fills require a pool claim",
+      });
+    }
+    if (
+      (payload.kind === "submission" && payload.proof === undefined) ||
+      (payload.kind === "claim" && !payload.proof?.length)
+    ) {
       context.addIssue({
         code: "custom",
         path: ["proof"],
         message: "Submission proof is required",
       });
     }
+    if (payload.inviteCode !== undefined && payload.kind !== "claim") {
+      context.addIssue({
+        code: "custom",
+        path: ["inviteCode"],
+        message: "Invite codes are only accepted with a pool claim",
+      });
+    }
   });
+
+/** The signed payload of a pool claim; the client signs and sends this schema's output. */
+export const poolClaimSigningPayloadSchema = proposalSigningPayloadSchema.safeExtend({
+  kind: z.literal("claim"),
+  proof: taskV2ProofSchema,
+});
 
 export const createOrderInputSchema = z
   .object({
@@ -159,8 +192,15 @@ const signedSubmitInputSchema = z.object({
   signature: signatureSchema,
 });
 
+// A pool claim posts to the same proposals route as a bounty submission.
+const signedClaimInputSchema = z.object({
+  signedPayload: poolClaimSigningPayloadSchema,
+  signature: signatureSchema,
+});
+
 export const submitInputSchema = z.union([
   signedSubmitInputSchema,
+  signedClaimInputSchema,
   z.strictObject({ withdraw: z.literal(true), proposalId: uuidSchema }),
 ]);
 
@@ -1310,8 +1350,11 @@ export type ConfigureWebhookInput = z.input<typeof configureWebhookInputSchema>;
 export type ProposeInput = z.input<typeof proposeInputSchema>;
 export type SubmissionProof = z.input<typeof submissionProofSchema>;
 export type SubmitInput = z.input<typeof signedSubmitInputSchema>;
+export type PoolClaimInput = z.input<typeof signedClaimInputSchema>;
+export type PoolClaimSigningPayload = z.input<typeof poolClaimSigningPayloadSchema>;
+export type PoolClaimProof = z.input<typeof taskV2ProofSchema>;
 export type WithdrawSubmissionInput = { withdraw: true; proposalId: string };
-export type TaskSubmissionInput = SubmitInput | WithdrawSubmissionInput;
+export type TaskSubmissionInput = SubmitInput | PoolClaimInput | WithdrawSubmissionInput;
 export type EventsQuery = z.input<typeof eventsQuerySchema>;
 export type BoardQuery = z.input<typeof boardQuerySchema>;
 export type FeedQuery = z.input<typeof feedQuerySchema>;

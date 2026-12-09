@@ -27,7 +27,7 @@ import {
   type TasksClientOptions,
 } from "@vapi-network/core/tasks";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Hex } from "viem";
+import { type Hex, verifyMessage } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
 import {
@@ -3730,5 +3730,145 @@ describe("pool result contract", () => {
     });
     const read = await server.callTool({ name: "tasks.pool-claims", arguments: { id: ID } });
     expect(read.structuredContent).toEqual(v2PoolImageClaims);
+  });
+});
+
+describe("tasks.claim without action submits a pool claim", () => {
+  const claimant = `0x${"33".repeat(20)}`;
+  const proof = [
+    { preset: "link", value: "https://example.test/bird" },
+    { preset: "text", value: "A robin." },
+  ];
+  async function claimServer(shape: "pool" | "bounty" = "pool") {
+    const signer = privateKeyToAccount(PRIVATE_KEY);
+    const signMessage = vi.fn(signer.signMessage);
+    vi.spyOn(WalletSession.prototype, "payment").mockResolvedValue({
+      wallet: { name: "main" },
+      account: { ...signer, signMessage },
+    } as never);
+    const submit = vi.fn(async (_id: string, input: unknown) => ({
+      proposal: { id: ESCROW, ...(input as object) },
+    }));
+    const client = {
+      getOrder: vi.fn(async () => ({
+        workOrder: {
+          id: ID,
+          title: "Count the birds",
+          description: "Post a photo of a bird in your garden.",
+          terms:
+            shape === "pool"
+              ? {
+                  shape,
+                  pool: { rewardPerClaimBaseUnits: "2000000", budgetBaseUnits: "20000000" },
+                }
+              : { shape },
+        },
+      })),
+      deployment: vi.fn(async () => ({
+        configured: true,
+        chainId: 8453,
+        network: "eip155:8453",
+        usdc: "0x1111111111111111111111111111111111111111",
+        escrowContract: "0x2222222222222222222222222222222222222222",
+      })),
+      submit,
+    } as unknown as TasksClient;
+    const executeV2 = vi.fn();
+    const { server } = await watchServer({
+      client,
+      chain: { ...missingTasksChain, executeV2 },
+      now: () => new Date(NOW),
+      randomUUID: () => ESCROW,
+    });
+    return { server, submit, executeV2, signMessage, signer };
+  }
+
+  it("signs the claim locally with the invite code inside the signed payload", async () => {
+    const f = await claimServer();
+    const result = await f.server.callTool({
+      name: "tasks.claim",
+      arguments: { id: ID, proof, inviteCode: "abcdefgh" },
+    });
+    expect(result.isError, JSON.stringify(result)).not.toBe(true);
+    expect(f.executeV2).not.toHaveBeenCalled();
+    expect(f.submit).toHaveBeenCalledOnce();
+    const [id, input, call] = f.submit.mock.calls[0]! as unknown as [
+      string,
+      { signedPayload: Record<string, unknown>; signature: Hex },
+      unknown,
+    ];
+    expect(id).toBe(ID);
+    expect(call).toEqual({ idempotencyKey: ESCROW });
+    expect(Object.keys(input).sort()).toEqual(["signature", "signedPayload"]);
+    expect(input.signedPayload).toMatchObject({
+      kind: "claim",
+      inviteCode: "ABCDEFGH",
+      proof,
+      providerAddress: f.signer.address.toLowerCase(),
+    });
+    expect(f.signMessage).toHaveBeenCalledExactlyOnceWith({
+      message: canonicalJson(input.signedPayload),
+    });
+    await expect(
+      verifyMessage({
+        address: f.signer.address,
+        message: canonicalJson(input.signedPayload),
+        signature: input.signature,
+      }),
+    ).resolves.toBe(true);
+    expect(JSON.stringify(result)).not.toContain(PRIVATE_KEY.slice(2));
+  });
+
+  it("refuses a task that is not a pool before signing", async () => {
+    const f = await claimServer("bounty");
+    const result = await f.server.callTool({ name: "tasks.claim", arguments: { id: ID, proof } });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse((result.content as Array<{ text: string }>)[0]!.text)).toMatchObject({
+      code: "not_a_pool",
+    });
+    expect(f.signMessage).not.toHaveBeenCalled();
+    expect(f.submit).not.toHaveBeenCalled();
+  });
+
+  it("keeps action pay with claimant as the payout path", async () => {
+    const f = await claimServer();
+    f.executeV2.mockResolvedValue({
+      ok: true,
+      orderId: ID,
+      operation: { id: ESCROW, state: "confirmed" },
+      lifecycle: { shape: "pool", state: "Open" },
+      nextAction: { action: "none" },
+    });
+    const result = await f.server.callTool({
+      name: "tasks.claim",
+      arguments: { id: ID, action: "pay", claimant },
+    });
+    expect(result.isError, JSON.stringify(result)).not.toBe(true);
+    expect(f.executeV2).toHaveBeenCalledWith(
+      expect.objectContaining({ id: ID, write: { action: "pay-claim", claimant } }),
+    );
+    expect(f.submit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ action: "pay", claimant, proof }],
+    [{ action: "pay", claimant, inviteCode: "ABCDEFGH" }],
+    [{ action: "pay" }],
+    [{ claimant }],
+    [{ proof, waitSeconds: 5 }],
+    [{ inviteCode: "ABCDEFGH" }],
+  ])("refuses the mixed or incomplete arguments %j", async (fields) => {
+    const f = await claimServer();
+    const result = await f.server.callTool({
+      name: "tasks.claim",
+      arguments: { id: ID, ...fields },
+    });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse((result.content as Array<{ text: string }>)[0]!.text)).toMatchObject({
+      code: "invalid_input",
+    });
+    expect(f.executeV2).not.toHaveBeenCalled();
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.signMessage).not.toHaveBeenCalled();
   });
 });

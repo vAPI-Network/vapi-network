@@ -41,6 +41,8 @@ export {
   feedRowSchema,
   newTaskQuestionIdSchema,
   partyBadgeSchema,
+  poolClaimSigningPayloadSchema,
+  poolInviteCodeSchema,
   publicReceiptSchema,
   publicTaskCardSchema,
   publicTaskDetailSchema,

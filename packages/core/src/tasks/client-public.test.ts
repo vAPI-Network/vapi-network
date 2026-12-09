@@ -743,4 +743,18 @@ describe("tasks client submissions", () => {
     ).rejects.toMatchObject({ code: "invalid_input" });
     expect(fetch).not.toHaveBeenCalled();
   });
+
+  it("rejects an empty pool claim proof through propose before fetching", async () => {
+    const fetch = vi.fn(async () => json({ proposal }));
+    const original = submissionInput();
+    const client = createTasksClient({ baseUrl: "https://tasks.example", fetch });
+    await expect(
+      client.propose(
+        ID,
+        { ...original, signedPayload: { ...original.signedPayload, kind: "claim", proof: [] } },
+        { idempotencyKey: KEY },
+      ),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });

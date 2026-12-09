@@ -158,6 +158,29 @@ const serverErrorSchema = z.object({
   message: z.string().optional().catch(undefined),
 });
 
+// Admission codes from work.service.ts and pool-gate.service.ts. Authentication bodies
+// otherwise stay hidden because they can contain credentials.
+const poolEligibilityCodes = new Set([
+  "vapi_id_required",
+  "vapi_id_unavailable",
+  "pool_gate_unavailable",
+  "pool_gate_changed",
+  "paid_outcome_required",
+  "not_allowlisted",
+  "invite_required",
+  "invite_invalid",
+  "invite_used",
+  "x_not_linked",
+  "x_account_too_new",
+  "x_check_unavailable",
+  "phone_not_available",
+  "open_check_required",
+  "invalid_claimant",
+]);
+export function isPoolClaimEligibilityCode(code: string | undefined): code is string {
+  return code !== undefined && (code.startsWith("audience_") || poolEligibilityCodes.has(code));
+}
+
 /** HTTP transport for Tasks; OAuth reads use tasks:read and writes use tasks:write.
  * Signing happens outside this client.
  */
@@ -264,12 +287,14 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
           (typeof server?.error === "string" ? server.error : nested?.message) || server?.message;
         const fallback = response.statusText || `HTTP ${response.status}`;
         const message =
-          response.status === 401 || response.status === 403
-            ? (serverCode ?? fallback)
-            : serverMessage ||
-              (errorBody === undefined && raw.trim()
-                ? raw.replace(/\s+/gu, " ").trim().slice(0, 300)
-                : fallback);
+          response.status === 403 && isPoolClaimEligibilityCode(serverCode)
+            ? serverMessage || serverCode
+            : response.status === 401 || response.status === 403
+              ? (serverCode ?? fallback)
+              : serverMessage ||
+                (errorBody === undefined && raw.trim()
+                  ? raw.replace(/\s+/gu, " ").trim().slice(0, 300)
+                  : fallback);
         throw new TasksClientError(
           "http",
           message,

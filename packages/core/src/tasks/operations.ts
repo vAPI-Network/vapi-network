@@ -10,6 +10,7 @@ export {
   nextTaskEvents,
   orderReceipts,
   parseTaskDuration,
+  poolClaimTerms,
   proposalTerms,
   publicNotFoundFetch,
   readTaskFile,
@@ -25,6 +26,7 @@ export {
 } from "./operation-support.js";
 export type {
   MoneySnapshot,
+  PoolClaimTerms,
   ProposalTerms,
   TaskOperationContext,
   TaskPolicy,
@@ -48,11 +50,11 @@ import {
   type TaskDeliveryFile,
   type TaskFundingApproval,
 } from "./actions.js";
-import { requireTasksAvailable, tasksUnavailableError } from "./availability.js";
+import { requireTasksAvailable, taskNetworkName, tasksUnavailableError } from "./availability.js";
 import { assertWithinTaskV2Limit, type TaskV2Shape } from "./v2-limits.js";
 import { canonicalJson } from "./canonical-json.js";
 import { TasksChainUnavailableError, type TasksChain } from "./chain-port.js";
-import { TasksClientError, type TasksClient } from "./client.js";
+import { isPoolClaimEligibilityCode, TasksClientError, type TasksClient } from "./client.js";
 import type { PendingTransactions } from "./pending-transactions.js";
 import { redactTaskV2Ballots, taskReadWithoutBallots } from "./v2-public.js";
 import { parseFeeBp, taskMoney, type TaskMoney } from "./money.js";
@@ -66,6 +68,7 @@ import {
   fundingRefusalReason,
   isMissingTaskEntity,
   orderReceipts,
+  poolClaimTerms,
   proposalTerms,
   taskMoneySnapshot,
   taskRequest,
@@ -83,13 +86,20 @@ import type {
   CreateOrderInput,
   CreateOrderResponse,
   GetOrderResponse,
+  PoolClaimProof,
   ProposeResponse,
   ReplyTaskInput,
   SubmissionProof,
   SubmitResponse,
   UploadFileInput,
 } from "./types.js";
-import { submissionProofSchema, submitInputSchema } from "./types.js";
+import {
+  poolClaimSigningPayloadSchema,
+  poolInviteCodeSchema,
+  submissionProofSchema,
+  submitInputSchema,
+} from "./types.js";
+import { matchesPoolProofSpec, taskV2ProofSchema } from "./v2-write.js";
 import type { SpendCaps } from "../config.js";
 import type { WalletName } from "../wallet/wallet-name.js";
 export async function searchTasks(
@@ -442,6 +452,131 @@ export async function submitTask(
         { idempotencyKey: context.randomUUID() },
       ),
     { ...context, claimsCloseAt: task.claimsCloseAt ?? task.terms?.claimsCloseAt },
+  );
+}
+
+const nothingSubmitted = "Nothing was submitted.";
+
+function poolClaimRefusal(error: unknown): unknown {
+  if (!(error instanceof TasksClientError)) return error;
+  if (error.status === 403) {
+    if (error.serverCode === "provider_owner_wallet_required")
+      return new TaskOperationError(
+        error.serverCode,
+        `This vAPI server still refuses pool claims from linked agent wallets. Claim with the owner wallet. ${nothingSubmitted}`,
+      );
+    if (isPoolClaimEligibilityCode(error.serverCode))
+      return new TaskOperationError(error.serverCode, error.message);
+  }
+  // Older servers return a plain-text 409 for a duplicate.
+  if (
+    error.status === 409 &&
+    (error.serverCode === "proposal_exists" ||
+      (error.serverCode === undefined && /\bproposal already exists\b/iu.test(error.message)))
+  )
+    return new TaskOperationError(
+      "pool_claim_exists",
+      `This account already has a claim on this pool. ${nothingSubmitted}`,
+    );
+  return error;
+}
+
+/**
+ * Submits a claim on a reward pool: a work-proposal-v1 payload of kind "claim", signed locally
+ * with EIP-191 personal_sign over its canonical JSON, then posted with the Tasks sign-in. No
+ * USDC moves; the pool's verifier pays a stored claim. The order is read first, and a task
+ * that is not a pool is refused before anything is uploaded, signed or sent. A `proof`
+ * function runs only after that check, so file uploads wait for it.
+ */
+export async function claimPoolTask(
+  context: TaskOperationContext,
+  input: {
+    id: string;
+    proof: PoolClaimProof | (() => Promise<PoolClaimProof>);
+    inviteCode?: string;
+    unlock: TaskUnlock;
+  },
+): Promise<SubmitResponse> {
+  const inviteCode = input.inviteCode?.trim().toUpperCase();
+  if (inviteCode !== undefined && !poolInviteCodeSchema.safeParse(inviteCode).success)
+    throw new TaskInputError(
+      "The invite code must be the 8-character code from the pool's poster (A-Z and 2-7).",
+    );
+  const { workOrder } = await taskRequest(
+    "claim",
+    "getOrder",
+    () => context.client.getOrder(input.id),
+    context,
+  );
+  if (workOrder.id !== input.id)
+    throw new TaskOperationError("invalid_response", "The response belongs to a different task.");
+  const terms = workOrder.terms;
+  if (terms?.shape !== "pool")
+    throw new TaskOperationError(
+      "not_a_pool",
+      `Task ${input.id} is not a reward pool, so it takes no claims. Nothing was signed or sent.`,
+    );
+  const reward = terms.pool?.rewardPerClaimBaseUnits;
+  if (reward === undefined || !validTaskBrief(workOrder.title, workOrder.description))
+    throw new TaskOperationError(
+      "invalid_response",
+      "The pool's reward or brief is unavailable, so no claim was signed or sent.",
+    );
+  const deployment = await taskRequest(
+    "claim",
+    "deployment",
+    () => context.client.deployment(),
+    context,
+  );
+  // The signed terms name the USDC and escrow addresses, which only a configured deployment has.
+  if (!deployment.configured)
+    throw new TaskOperationError(
+      "not_available",
+      `vAPI reports no Tasks contracts on ${taskNetworkName(deployment.chainId)} right now, so the claim terms cannot be built. Nothing was signed or sent.`,
+    );
+  const build = input.proof;
+  const proof = taskV2ProofSchema.safeParse(
+    typeof build === "function"
+      ? await taskRequest("claim", "uploadFile", () => build(), context)
+      : build,
+  );
+  if (!proof.success) throw new TaskInputError("Claim proof must be 1 to 20 valid proof fills.");
+  if (terms.proofSpec && !matchesPoolProofSpec(terms.proofSpec, proof.data))
+    throw new TaskOperationError(
+      "proof_requirements_not_met",
+      "Claim proof does not match the pool's requirements. Check the requested proof types and labels. Nothing was signed or submitted.",
+    );
+  const account = await input.unlock();
+  const built = poolClaimSigningPayloadSchema.safeParse(
+    poolClaimTerms(input.id, account.address, deployment, {
+      title: workOrder.title,
+      description: workOrder.description,
+      rewardBaseUnits: reward,
+      proof: proof.data,
+      ...(inviteCode === undefined ? {} : { inviteCode }),
+    }),
+  );
+  if (!built.success)
+    throw new TaskInputError("The claim terms do not fit the current pool contract.");
+  // vAPI verifies the canonical JSON of its own parse of the payload, so sign and send the
+  // parsed payload: parsing it again changes nothing.
+  const signedPayload = built.data;
+  const signature = await account.signMessage(canonicalJson(signedPayload));
+  return await taskRequest(
+    "claim",
+    "submit",
+    async () => {
+      try {
+        return await context.client.submit(
+          input.id,
+          { signedPayload, signature },
+          { idempotencyKey: context.randomUUID() },
+        );
+      } catch (error) {
+        throw poolClaimRefusal(error);
+      }
+    },
+    { ...context, claimsCloseAt: terms.claimsCloseAt },
   );
 }
 

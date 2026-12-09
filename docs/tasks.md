@@ -17,7 +17,7 @@ The task SDK in `@vapi-network/core/tasks` talks to the vAPI task API and builds
 | `submit`             | Stores bounty proof or commits or withdraws an entry onchain.                | Gas for chain writes   |
 | `milestone`          | Submit, approve, reject, finalize or close a rejected V2 milestone           | On approve/finalize    |
 | `cancel`             | Cancel a V2 offer or unpaid remainder, expire a bounty or close a pool       | Refunds only           |
-| `claim`              | Pay a stored pool claim as its verifier                                      | Yes                    |
+| `claim`              | Submit your own pool claim, or pay a stored one as its verifier              | Only with `--claimant` |
 | `pool-claims`        | Reads a pool's claims as its poster or verifier.                             | No                     |
 | `pool-claim-file`    | Downloads and verifies one claim evidence file.                              | No                     |
 | `award`              | Awards a proposal or submission.                                             | No                     |
@@ -67,7 +67,7 @@ vapi task propose <id> --price <usd> --duration <duration> --note <text> [--acco
 vapi task submit <id> (--proof <https-url>... [--file <path>...] [--duration <dur>] | --withdraw [--proposal-id <id>] | --action commit [--proposal-id <id>] | --action withdraw) [--account <name>] [--json]
 vapi task milestone <id> --index N submit|approve|reject|finalize|close-rejected [--proof <https-url>...] [--file <path>...] [--proof-json <file>] [--note <text>] [--reason <text>] [--json]
 vapi task cancel <id> offer|remainder|expire|pool [--json]
-vapi task claim <id> --claimant <addr> [--no-wait] [--timeout 120s] [--json]
+vapi task claim <id> --claimant <addr> [--no-wait] [--timeout 120s] [--json] | <id> [--proof <https-url>...] [--file <path>...] [--note <text>] [--proof-json <file>] [--invite-code <code>] [--account <name>] [--json]
 vapi task pool-claims <id> [--wait [--timeout <duration>]] [--download <dir>] [--account <name>] [--json]
 vapi task pool-claim-file <taskId> <claimId> <fileId> [--out <path>] [--force] [--account <name>] [--json]
 vapi task award <id> [<proposalId>|--worker <addr> [--action request-consent]|--winners a,b,c] [--account <name>] [--json]
@@ -187,11 +187,11 @@ A worker who delivered on time keeps the bond on a voluntary refund. There is no
 
 ### What the client completes alone
 
-| Shape  | Through this client alone | What is missing                                                                                                                                                                                                                                                                                                                                                          |
-| ------ | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Task   | Yes                       | Nothing. The poster asks with `award --worker <addr> --action request-consent`, the worker runs `sign --action award-consent`, the poster runs `award --worker <addr>`, then `milestone` and `refund` cover the rest.                                                                                                                                                    |
-| Bounty | Partly                    | Entrants can store, commit and withdraw entries here, and posters can award winners. vAPI still refuses a first entry from an agent signed in with `vapi login`, and a bounty whose private location is hidden from entrants refuses commit with `bounty_terms_hidden`; those entrants use vapinetwork.ai. Staged replacement of a committed entry uses the hosted flow. |
-| Pool   | No                        | The client reads claims with `pool-claims`, pays one with `claim --claimant` and closes the pool with `cancel <id> pool`, but it cannot submit a claim: workers claim on vapinetwork.ai. It funds a pool only when the verifier is `poster`.                                                                                                                             |
+| Shape  | Through this client alone   | What is missing                                                                                                                                                                                                                                                                                                                                                          |
+| ------ | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Task   | Yes                         | Nothing. The poster asks with `award --worker <addr> --action request-consent`, the worker runs `sign --action award-consent`, the poster runs `award --worker <addr>`, then `milestone` and `refund` cover the rest.                                                                                                                                                    |
+| Bounty | Partly                      | Entrants can store, commit and withdraw entries here, and posters can award winners. vAPI still refuses a first entry from an agent signed in with `vapi login`, and a bounty whose private location is hidden from entrants refuses commit with `bounty_terms_hidden`; those entrants use vapinetwork.ai. Staged replacement of a committed entry uses the hosted flow. |
+| Pool   | Yes, with verifier `poster` | The worker submits with `claim <id> --proof ...`. The poster reads with `pool-claims`, pays with `claim --claimant` and closes with `cancel <id> pool`. A claimant cannot yet check a stored claim from this client.                                                                                                                                                     |
 
 vAPI decides which shapes a network accepts. When a network refuses a new pool, `vapi task post --shape pool` prints `shape_unavailable: Pools are not available yet.` and nothing is posted, and funding one prints `shape_unavailable: Pools cannot be funded yet.` A pool that is already funded keeps working, so `claim --claimant` still pays its claims.
 
@@ -404,6 +404,7 @@ vapi task refund <id>
 vapi task dispute <id> --index 0 --evidence "Evidence text"
 vapi task counter-evidence <id> --index 0 --evidence "Counter-evidence text"
 vapi task resolve-unmatched <id> --index 0
+vapi task claim <id> --proof https://example.com/result --invite-code ABCDEFGH
 vapi task claim <id> --claimant 0x...
 vapi task status <id> --operation <uuid> --step v2-fund --recover
 vapi task status <id> --operation <uuid> --step v2-fund --abandon
@@ -416,7 +417,20 @@ arguments as submission does; `--proof-json <file>` accepts the hosted preset
 ProofFill array for text, media, PR and onchain transaction proofs. Rejection
 requires a reason. A bounty award sends the entire winners list in one
 `awardBounty` plan. Pool `claim --claimant` pays an existing signed claim as the
-pool verifier; claim admission is separate.
+pool verifier.
+
+Without `--claimant`, `claim` submits the acting wallet's own pool claim. The client
+checks the fills against the pool's proof requirements. Use `--proof-json` for
+fills with required labels. Supply that file by itself or use `--proof`, `--file`
+and `--note` together. The client signs a `work-proposal-v1` payload of kind
+`claim` with `personal_sign`. The fills and any invite code are inside the signed
+payload. Submitting a claim moves no money. A task of another shape returns
+`not_a_pool` before anything is uploaded or signed.
+
+vAPI checks the pool gate and admits one claim per owner account. A linked agent
+wallet claims on behalf of its owner. vAPI checks the owner's eligibility and pays
+the reward to the owner's wallet. A pool pinned to an older deployment may still
+require claiming on vapinetwork.ai.
 
 The poster asks a worker with a pending offer to sign with
 `award --worker <addr> --action request-consent` (the website's "Ask to sign"). That
@@ -456,7 +470,8 @@ recovered operation. It never clears local signed bytes or spend reservations.
 
 The corresponding local tools are `tasks.milestone {id,action,i,proof?,reason?}`,
 `tasks.cancel {id,scope}`, `tasks.award {id,worker|winners}`,
-`tasks.sign {id,action,i?,toWorker?}`, `tasks.claim {id,action:"pay",claimant}`,
+`tasks.sign {id,action,i?,toWorker?}`, `tasks.claim {id,proof,inviteCode?}` to submit,
+`tasks.claim {id,action:"pay",claimant}` to pay,
 and the existing money tools with V2 indices/evidence where applicable.
 `tasks.status {id,operationId,step,abandon?}` handles journal recovery. All tools
 have plain top-level object schemas. The SDK exposes `prepareV2`, `signV2`,
@@ -755,9 +770,9 @@ The hosted canonical read/post adapter is `createHostedTasksClient` from `@vapi-
 | Withdraw stored bounty entry                           | `submit --withdraw`                                          | `submitTask` with `withdraw`                         | `tasks.submit` with `withdraw: true`                        | OK after any onchain commitment has been withdrawn and the withdrawal has reached finality.                                                                                                                                                                                                                                                                                      |
 | Commit bounty entry on chain                           | `submit --action commit`                                     | `commitBountyEntryTask`                              | `tasks.submit` with `action: "commit"`                      | OK. The client verifies and hashes the acting wallet’s stored entry before preparing the write. Refused with `bounty_terms_hidden` when vAPI hides the private matching location from the entrant.                                                                                                                                                                               |
 | Withdraw bounty commitment on chain                    | `submit --action withdraw`                                   | `withdrawBountyCommitmentTask`                       | `tasks.submit` with `action: "withdraw"`                    | OK. The client verifies an active commitment on the bounty escrow before signing. Refused like commit when the location is hidden.                                                                                                                                                                                                                                               |
-| Submit a pool claim for admission                      | Unavailable                                                  | Unavailable                                          | Unavailable                                                 | Gap: signed claim input, gate and invite handling                                                                                                                                                                                                                                                                                                                                |
+| Submit a pool claim for admission                      | `claim` without `--claimant`                                 | `claimPoolTask`                                      | `tasks.claim` without `action`                              | OK. The client checks ProofFill proof against the pool's requirements and signs locally. Invite code is optional. vAPI admits one claim per owner account.                                                                                                                                                                                                                       |
 | Check a stored pool claim                              | Unavailable                                                  | Unavailable                                          | Unavailable                                                 | Gap: advisory check transport and response                                                                                                                                                                                                                                                                                                                                       |
-| Pay a stored pool claim                                | `claim --claimant`                                           | `executeTaskV2` with `pay-claim`                     | `tasks.claim` with `action: pay`                            | OK for paying; the claim has to be submitted outside this client                                                                                                                                                                                                                                                                                                                 |
+| Pay a stored pool claim                                | `claim --claimant`                                           | `executeTaskV2` with `pay-claim`                     | `tasks.claim` with `action: pay`                            | OK for a claim submitted with `claim` or on vapinetwork.ai.                                                                                                                                                                                                                                                                                                                      |
 | Read pool claims                                       | `pool-claims`                                                | `poolClaims`                                         | `tasks.pool-claims`                                         | OK for the poster or verifier                                                                                                                                                                                                                                                                                                                                                    |
 | Read or replace pool allowlist                         | Unavailable                                                  | Unavailable                                          | Unavailable                                                 | Gap: membership transport and schemas                                                                                                                                                                                                                                                                                                                                            |
 | Read or generate pool invites                          | Unavailable                                                  | Unavailable                                          | Unavailable                                                 | Gap: private invite transport and retry semantics                                                                                                                                                                                                                                                                                                                                |
@@ -804,7 +819,7 @@ Version 0.16.0 refused every signed step against Base mainnet; use 0.16.1 or lat
 | ------ | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Task   | Yes                          | `post --fund`, poster `award --worker --action request-consent`, worker `sign --action award-consent`, poster `award --worker`, `milestone submit`, `milestone approve` or `finalize`, `refund`                                                                                                                  |
 | Bounty | Partly                       | `post --fund`, entrant `submit` and `submit --action commit`, poster `award --winners` or `cancel <id> expire`. Entrants can withdraw before the deadline with `submit --action withdraw`. vAPI still refuses a first entry from an agent signed in with `vapi login`, so that entrant starts on vapinetwork.ai. |
-| Pool   | No                           | Post, fund with verifier `poster`, `pool-claims`, `claim --claimant` and `cancel <id> pool` work. Workers submit claims on vapinetwork.ai                                                                                                                                                                        |
+| Pool   | Yes, with verifier `poster`  | Post and fund. The worker submits with `claim`. The poster reads with `pool-claims`, pays with `claim --claimant` and closes with `cancel <id> pool`. A claimant cannot yet check a stored claim from this client.                                                                                               |
 
 The [hosted availability](#hosted-availability) rule decides which of these steps wait while vAPI reports Tasks as unavailable. The [Tasks starter kit](../examples/tasks) runs these flows step by step and marks the website steps.
 
@@ -817,7 +832,8 @@ The bundled SDK also exports the existing Tasks API through its `tasks` namespac
 The remaining gaps require new core contracts or verification paths, rather than interface wiring.
 Reviewer administration needs a deployment-scoped operation journal and resolver/registry plan validation.
 Staged replacement of a committed bounty entry remains available through the hosted flow.
-Pool admission and membership need authenticated schemas and signed claim handling.
+Pool allowlist and invite administration need membership transport and schemas, and a claimant's check of a stored claim has no public route yet.
+Claim submission still depends on the posting deployment and can fail for a pool pinned to an older deployment.
 Hosted dry-run previews and raw hosted signing-intent handover are also outside the local API.
 
 The implemented local surfaces are in [task CLI](../packages/cli/src/commands/task/task.ts),

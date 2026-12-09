@@ -3,6 +3,7 @@
 // and client/domain/{chain-operation,v2-operation}. Jury, vote, approve-bond and claim-owed
 // actions follow tasks-v1 2621284b3 shared/v2-write.ts. No calldata is built locally.
 import { z } from "zod";
+import type { ProofRequirement, TaskTerms } from "./v2.js";
 
 const address = z
   .string()
@@ -64,7 +65,51 @@ const fillItemSchema = z.discriminatedUnion("preset", [
   z.strictObject({ preset: z.literal("media"), value: z.uuid(), ...base }),
 ]);
 
-export const taskV2ProofSchema = z.array(fillItemSchema).min(1).max(20);
+export const taskV2ProofSchema = z
+  .array(fillItemSchema)
+  .min(1)
+  .max(20)
+  .overwrite((proof) => {
+    // An omitted field and an explicitly undefined field have the same wire representation.
+    for (const fill of proof) {
+      for (const [key, value] of Object.entries(fill)) {
+        if (value === undefined) Reflect.deleteProperty(fill, key);
+      }
+    }
+    return proof;
+  });
+
+/** Match proof slots the same way as the hosted claim form's validateFill. */
+export function matchesPoolProofSpec(
+  spec: NonNullable<TaskTerms["proofSpec"]>,
+  proof: z.output<typeof taskV2ProofSchema>,
+): boolean {
+  const requirements = Array.isArray(spec) ? spec : spec.items;
+  const matches = (requirement: ProofRequirement, fill: (typeof proof)[number]) =>
+    fill.preset === requirement.preset &&
+    (requirement.label === undefined || fill.label === requirement.label) &&
+    (requirement.preset !== "text" || fill.value.trim().length >= (requirement.minLength ?? 1)) &&
+    (requirement.preset !== "onchain-tx" ||
+      requirement.chain === undefined ||
+      (requirement.chain === "solana" ? solanaSignatureSchema : evmHashSchema).safeParse(fill.value)
+        .success);
+
+  if (!Array.isArray(spec) && spec.anyOf)
+    return requirements.some((requirement) => proof.some((fill) => matches(requirement, fill)));
+
+  // Each requirement needs its own fill. Move an earlier match if a later slot needs it.
+  const assigned = new Map<number, ProofRequirement>();
+  const assign = (requirement: ProofRequirement, seen: Set<number>): boolean =>
+    proof.some((fill, index) => {
+      if (seen.has(index) || !matches(requirement, fill)) return false;
+      seen.add(index);
+      const previous = assigned.get(index);
+      if (previous && !assign(previous, seen)) return false;
+      assigned.set(index, requirement);
+      return true;
+    });
+  return requirements.every((requirement) => assign(requirement, new Set()));
+}
 
 export const taskV2ConsentNonceSchema = z
   .string()
