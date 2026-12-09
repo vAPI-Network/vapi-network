@@ -10,7 +10,6 @@ import {
 } from "@vapi-network/core";
 import {
   ROUTER_TOPUP_TIERS,
-  RouterClientError,
   buyRouterBalance,
   ensureRouterPurchaseReceipt,
   listRouterModels,
@@ -25,7 +24,8 @@ import {
   type RouterClientDeps,
   type RouterTopupTier,
 } from "@vapi-network/core/router-client";
-import { AGENT_LINK_REVOKED_MESSAGE } from "@vapi-network/core/agent-link";
+import { withAgentCredentialLock } from "@vapi-network/core/agent-link";
+import { requireWalletLink, withRouterError } from "./require-link.js";
 
 import { registryBaseUrl } from "./publish-cli.js";
 import {
@@ -302,7 +302,7 @@ async function chatCommand(
         },
         request,
       ),
-    { json, io },
+    { output: { json, io } },
   );
   if (json) {
     io.stdout(
@@ -349,31 +349,28 @@ async function buyCommand(
 
   if (auto !== undefined) {
     if (tierArgument !== undefined) throw new UsageError(BUY_USAGE);
-    if (auto === "off") {
-      if (below !== undefined) throw new UsageError("--below cannot be used with --auto off.");
-      await target.store.setRouterRefill(target.name, null);
-      io.stdout(
-        json
-          ? JSON.stringify({ wallet: target.name, routerRefill: null })
-          : "Automatic Router refill is off.",
-      );
-      return;
+    const routerRefill = auto === "off" ? null : parseRefill(auto, below);
+    if (auto === "off" && below !== undefined) {
+      throw new UsageError("--below cannot be used with --auto off.");
     }
-    const tierUsd = routerTier(auto);
-    if (below === undefined) throw new UsageError("--auto requires --below <usd>.");
-    const belowUsd = nonNegativeUsd(below, "--below");
-    const routerRefill = { tierUsd, belowUsd };
-    await target.store.setRouterRefill(target.name, routerRefill);
+    await withAgentCredentialLock(target.store, `wallet:${target.name}`, async () => {
+      await requireWalletLink(target);
+      await target.store.setRouterRefill(target.name, routerRefill);
+    });
     io.stdout(
       json
         ? JSON.stringify({ wallet: target.name, routerRefill })
-        : `Automatic Router refill: buy $${tierUsd.toFixed(2)} when the balance is below $${belowUsd.toFixed(2)}.`,
+        : routerRefill === null
+          ? "Automatic Router refill is off."
+          : `Automatic Router refill: buy $${routerRefill.tierUsd.toFixed(2)} when the balance is below $${routerRefill.belowUsd.toFixed(2)}.`,
     );
     return;
   }
 
   if (below !== undefined || tierArgument === undefined) throw new UsageError(BUY_USAGE);
   const tierUsd = routerTier(tierArgument);
+  // A pending purchase may already have moved money; the buy flow recovers its evidence first.
+  if (target.entry.routerPendingPurchase === undefined) await requireWalletLink(target);
   const paths = getVapiPaths();
   const config = await loadConfig(paths.config, process.env, { notice: io.stderr });
   const caps = await spendCapsForWallet(target.store, target.name);
@@ -394,7 +391,7 @@ async function buyCommand(
           },
           tierUsd,
         ),
-      { json, io },
+      { output: { json, io } },
     );
   } catch (error) {
     // The shared error already carries the cap, amounts, wallet, and exact remedy
@@ -518,32 +515,6 @@ async function configuredRefill(
   }
 }
 
-async function withRouterError<T>(
-  operation: () => Promise<T>,
-  output?: { json: boolean; io: CliIo },
-): Promise<T> {
-  try {
-    return await operation();
-  } catch (error) {
-    if (error instanceof RouterClientError) {
-      if (output !== undefined && !output.json) {
-        for (const warning of error.refill?.warnings ?? []) output.io.stderr(warning.message);
-      }
-      if (error.code === "not_linked") {
-        const message =
-          error.message === AGENT_LINK_REVOKED_MESSAGE
-            ? AGENT_LINK_REVOKED_MESSAGE
-            : "Not linked. Run vapi login.";
-        if (error.refill !== undefined) {
-          throw new RouterClientError(error.code, message, error.status, error.refill);
-        }
-        throw new Error(message);
-      }
-    }
-    throw error;
-  }
-}
-
 function money(value: number): string {
   return value.toFixed(2);
 }
@@ -554,6 +525,12 @@ function routerTier(value: string): RouterTopupTier {
     throw new UsageError("Router balance tier must be 1, 5, 20, or 50.");
   }
   return tier;
+}
+
+function parseRefill(auto: string, below: string | undefined) {
+  const tierUsd = routerTier(auto);
+  if (below === undefined) throw new UsageError("--auto requires --below <usd>.");
+  return { tierUsd, belowUsd: nonNegativeUsd(below, "--below") };
 }
 
 function nonNegativeUsd(value: string, option: string): number {

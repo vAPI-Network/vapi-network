@@ -111,6 +111,7 @@ import {
   type WalletTarget,
 } from "./cli.js";
 import { commandFetch } from "./cli-context.js";
+import { NOT_LINKED_MESSAGE } from "./require-link.js";
 import { downloadPoolClaimFile, downloadPoolClaims } from "./task-claim-media.js";
 
 import { taskV2Command } from "./task-v2.js";
@@ -448,7 +449,7 @@ export async function taskContext(
             wallets: target.store as unknown as Parameters<typeof resolveTaskBearer>[0]["wallets"],
             wallet: target.name,
             baseUrl,
-            signInHint: "Run vapi login for this server.",
+            signInHint: NOT_LINKED_MESSAGE,
             fetchImpl,
             ...(dependencies.now === undefined ? {} : { now: () => dependencies.now!().getTime() }),
           }),
@@ -510,7 +511,7 @@ export async function taskContext(
     chain,
     pending,
     randomUUID: dependencies.tasks?.randomUUID ?? randomUUID,
-    signInHint: "Run vapi login for the acting wallet.",
+    signInHint: NOT_LINKED_MESSAGE,
     sleep:
       dependencies.tasks?.sleep ??
       ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))),
@@ -524,7 +525,7 @@ export async function taskRequest<T>(
 ): Promise<T> {
   return await mapped(() =>
     coreTaskRequest(verb, route, operation, {
-      signInHint: "Run vapi login for the acting wallet.",
+      signInHint: NOT_LINKED_MESSAGE,
     }),
   );
 }
@@ -587,10 +588,7 @@ function postFundingFailureLines(
 
 export function signedIn(context: TaskContext): WalletTarget {
   if (!context.token || !context.target)
-    throw new TaskCommandError(
-      "not_signed_in",
-      "Sign-in is needed for the acting wallet. Run vapi login.",
-    );
+    throw new TaskCommandError("not_signed_in", NOT_LINKED_MESSAGE);
   return context.target;
 }
 

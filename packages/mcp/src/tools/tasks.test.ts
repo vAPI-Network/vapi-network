@@ -1352,7 +1352,7 @@ describe("task wallet and route boundaries", () => {
     expect(configureWebhook).toHaveBeenCalledWith(ID, { url: "https://example.test/hook" });
     expect(JSON.parse(insufficient.content[0]!.text)).toEqual({
       code: "insufficient_scope",
-      message: "This sign-in lacks Tasks access. Call auth.link again.",
+      message: "This sign-in lacks Tasks access. Run vapi login again.",
     });
     expect(payment.mock.calls).toEqual([["work"], ["work"]]);
     expect(signMessage).toHaveBeenCalledTimes(2);
@@ -1384,7 +1384,7 @@ describe("task wallet and route boundaries", () => {
     expect(JSON.parse(result.content[0]!.text)).toEqual({
       code: "not_signed_in",
       message:
-        "The acting wallet is linked to a different server. Call auth.link for the acting wallet.",
+        "The acting wallet is linked to a different server. Not linked to a vAPI account. Run vapi login.",
     });
     expect(factory).not.toHaveBeenCalled();
     expect(client.sendMessage).not.toHaveBeenCalled();
@@ -1394,7 +1394,7 @@ describe("task wallet and route boundaries", () => {
     expect(JSON.parse(show.content[0]!.text)).toEqual({
       code: "not_signed_in",
       message:
-        "The acting wallet is linked to a different server. Call auth.link for the acting wallet.",
+        "The acting wallet is linked to a different server. Not linked to a vAPI account. Run vapi login.",
     });
     expect(factory).not.toHaveBeenCalled();
     expect(client.publicTask).not.toHaveBeenCalled();
@@ -2111,7 +2111,7 @@ describe("task MCP tools", () => {
         });
         expect(unauthorized).toMatchObject({ isError: true });
         expect(JSON.stringify(unauthorized)).toContain(
-          "message needs sign-in. Call auth.link for the acting wallet.",
+          "message needs sign-in. Not linked to a vAPI account. Run vapi login.",
         );
         const ledgerBeforeRefusal = await readFile(ledgerPath);
         // Policy checks use a fresh milestone: the funded one must refuse another attempt.
@@ -2338,9 +2338,10 @@ describe("task MCP tools", () => {
             arguments: { id: ID, text: "hello" },
           });
           expect(missingBearer).toMatchObject({ isError: true });
-          expect(JSON.stringify(missingBearer)).toContain(
-            "Sign-in is needed for the acting wallet. Call auth.link.",
-          );
+          expect(JSON.parse(missingBearer.content[0]!.text)).toEqual({
+            code: "not_signed_in",
+            message: "Not linked to a vAPI account. Run vapi login.",
+          });
         } finally {
           await publicServer.close();
         }

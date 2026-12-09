@@ -1,12 +1,17 @@
 import {
   BASE_MAINNET_CAIP2,
+  DEFAULT_WALLET_NAME,
+  STATUS_TIMEOUT_MS,
   buildStatus,
+  createPublicFetch,
+  formatUsdAmount,
   readUsdcBalance,
   type AgentLink,
   type SecretStore,
   type StatusDeps,
   type StatusReport,
   type VapiConfig,
+  type WalletName,
   type WalletStore,
 } from "@vapi-network/core";
 import {
@@ -82,6 +87,18 @@ export const vapiAccountsTool = {
   outputSchema: z.object({ accounts: z.array(statusAccountSchema) }),
 };
 
+export const walletStatusTool = {
+  description: "Show the active wallet's address, account link and Base USDC balance. Read-only.",
+  inputSchema: {},
+  outputSchema: z.object({
+    name: z.string(),
+    address: z.string(),
+    linked: z.boolean(),
+    owner: z.string().nullable(),
+    balanceUsdc: z.string().optional(),
+  }),
+};
+
 export type StatusCoreOverrides = {
   usdcBalance?: StatusDeps["chain"]["usdcBalance"] | undefined;
   routerUsage?: StatusDeps["agents"]["routerUsage"] | undefined;
@@ -102,6 +119,101 @@ export type StatusToolsOptions = StatusCoreOverrides & {
   routerClientUsage?: typeof routerUsage | undefined;
 };
 
+export type WalletLinkStatus = {
+  name: string;
+  address: `0x${string}`;
+  linked: boolean;
+  owner: `0x${string}` | null;
+};
+
+type WalletStatus = WalletLinkStatus & { balanceUsdc?: string };
+
+type WalletStatusOptions = Pick<
+  StatusToolsOptions,
+  "config" | "secrets" | "env" | "now" | "linkStatus" | "usdcBalance" | "timeoutMs"
+> & {
+  wallets?: WalletStore | undefined;
+  wallet?: WalletName | undefined;
+  address?: `0x${string}` | undefined;
+  includeBalance?: boolean;
+  fetchImpl?: typeof fetch;
+};
+
+export async function readWalletStatus(options: WalletStatusOptions): Promise<WalletStatus> {
+  const { wallets } = options;
+  await wallets?.refreshRegistry();
+  if ((wallets?.names().length ?? 0) === 0 && options.address === undefined) {
+    throw new Error(NO_STORE_MESSAGE);
+  }
+  const name = options.wallet ?? wallets?.resolve({ env: options.env }).name ?? DEFAULT_WALLET_NAME;
+  const storedAddress = await wallets?.readAddress(name);
+  const address = options.address ?? storedAddress;
+  if (address === undefined || !/^0x[0-9a-fA-F]{40}$/u.test(address)) {
+    throw new Error(`No readable address for wallet ${name}. Run vapi setup.`);
+  }
+  const link =
+    storedAddress?.toLowerCase() === address.toLowerCase() ? wallets?.entry(name)?.link : undefined;
+  const fetchImpl =
+    options.fetchImpl ??
+    createPublicFetch({ allowPrivateNetwork: options.config.allowPrivateNetwork ?? false });
+  const readBalance = options.usdcBalance ?? usdcBalanceFor({ ...options, fetchImpl });
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(undefined);
+    }, options.timeoutMs ?? STATUS_TIMEOUT_MS);
+  });
+  try {
+    const [linkStatus, balanceUsdc] = await Promise.all([
+      wallets === undefined || link === undefined
+        ? undefined
+        : beforeDeadline(
+            () =>
+              (options.linkStatus ?? linkStatusFor({ ...options, fetchImpl }, wallets, link))(
+                name,
+                controller.signal,
+              ),
+            deadline,
+          ),
+      !options.includeBalance
+        ? undefined
+        : beforeDeadline(
+            async () => formatUsdAmount(await readBalance(address, controller.signal)),
+            deadline,
+          ),
+    ]);
+    let owner: WalletLinkStatus["owner"] = null;
+    if (wallets !== undefined && link !== undefined && linkStatus !== "revoked") {
+      const registry = await wallets.refreshRegistry();
+      const currentLink = registry.wallets[name]?.link;
+      if (currentLink !== undefined && sameLink(currentLink, link)) owner = link.owner;
+    }
+    return {
+      name,
+      address: address as `0x${string}`,
+      linked: owner !== null,
+      owner,
+      ...(balanceUsdc === undefined ? {} : { balanceUsdc }),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function beforeDeadline<T>(
+  read: () => Promise<T>,
+  deadline: Promise<undefined>,
+): Promise<T | undefined> {
+  return Promise.race([
+    Promise.resolve()
+      .then(read)
+      .catch(() => undefined),
+    deadline,
+  ]);
+}
+
 type StatusToolResult =
   | {
       structuredContent: Record<string, unknown>;
@@ -115,6 +227,7 @@ type StatusToolResult =
 export function createStatusTools(options: StatusToolsOptions): {
   status(input: Record<string, never>): Promise<StatusToolResult>;
   accounts(input: Record<string, never>): Promise<StatusToolResult>;
+  walletStatus(wallet?: WalletName, address?: `0x${string}`): Promise<StatusToolResult>;
 } {
   const readStatus = async (): Promise<StatusReport | undefined> => {
     if (options.wallets === undefined) return undefined;
@@ -151,10 +264,17 @@ export function createStatusTools(options: StatusToolsOptions): {
       const report = await readStatus();
       return report === undefined ? noStoreResult() : toolResult({ accounts: report.accounts });
     },
+    async walletStatus(wallet, address) {
+      return toolResult(
+        await readWalletStatus({ ...options, wallet, address, includeBalance: true }),
+      );
+    },
   };
 }
 
-function usdcBalanceFor(options: StatusToolsOptions): StatusDeps["chain"]["usdcBalance"] {
+function usdcBalanceFor(
+  options: Pick<StatusToolsOptions, "config" | "fetchImpl">,
+): StatusDeps["chain"]["usdcBalance"] {
   return async (address, signal) => {
     const configured = options.config.networks[BASE_MAINNET_CAIP2];
     if (configured === undefined) throw new Error("Base mainnet is not configured.");
@@ -176,20 +296,24 @@ function routerUsageFor(
 ): StatusDeps["agents"]["routerUsage"] {
   const readUsage = options.routerClientUsage ?? routerUsage;
   return async (account, signal) =>
-    await readUsage({
-      secrets: options.secrets,
-      wallets,
-      wallet: account,
-      fetchImpl: withDeadlineSignal(options.fetchImpl, signal),
-    });
+    await readUsage(
+      {
+        secrets: options.secrets,
+        wallets,
+        wallet: account,
+        fetchImpl: options.fetchImpl,
+      },
+      signal,
+    );
 }
 
 function linkStatusFor(
-  options: StatusToolsOptions,
+  options: Pick<StatusToolsOptions, "secrets" | "fetchImpl" | "now">,
   wallets: WalletStore,
+  expectedLink?: AgentLink,
 ): StatusDeps["agents"]["linkStatus"] {
   return async (account, signal) => {
-    const link = wallets.entry(account)?.link;
+    const link = expectedLink ?? wallets.entry(account)?.link;
     if (link === undefined) return "unknown";
     try {
       if (
@@ -202,17 +326,18 @@ function linkStatusFor(
       return await withAgentCredentialLock(wallets, `wallet:${account}`, async () => {
         await wallets.reload();
         const currentLink = wallets.entry(account)?.link;
-        if (currentLink === undefined || !sameLink(currentLink, link)) return "unknown";
+        if (signal?.aborted || currentLink === undefined || !sameLink(currentLink, link))
+          return "unknown";
         const response = await agentFetch(
           {
             secrets: options.secrets,
             wallets,
             wallet: account,
-            fetchImpl: withDeadlineSignal(options.fetchImpl, signal),
+            fetchImpl: options.fetchImpl,
             ...(options.now === undefined ? {} : { now: () => options.now!().getTime() }),
           },
           `${link.apiBase.replace(/\/+$/u, "")}/api/agents/self`,
-          { method: "GET" },
+          { method: "GET", signal },
         );
         const body = await response
           .clone()
@@ -271,7 +396,7 @@ function withDeadlineSignal(fetchImpl: typeof fetch, deadline?: AbortSignal): ty
 }
 
 function toolResult(
-  value: StatusReport | { accounts: StatusReport["accounts"] },
+  value: StatusReport | WalletStatus | { accounts: StatusReport["accounts"] },
 ): StatusToolResult {
   return {
     structuredContent: value,
@@ -279,7 +404,7 @@ function toolResult(
   };
 }
 
-function noStoreResult(): StatusToolResult {
+export function noStoreResult(): StatusToolResult {
   return {
     isError: true,
     content: [{ type: "text", text: NO_STORE_MESSAGE }],

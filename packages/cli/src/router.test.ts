@@ -868,7 +868,7 @@ describe("vapi router usage", () => {
 
 describe("vapi router buy", () => {
   it("does not claim payment succeeded when settlement was rejected", async () => {
-    await initializedHome();
+    await initializedHome({ linked: true });
     const purchase = purchaseResult(null);
     const captured = captureIo();
     const dependencies = commandDependencies({
@@ -999,7 +999,7 @@ describe("vapi router buy", () => {
   ])(
     "reports $label after a successful purchase",
     async ({ quote, evidence, amountUsd, network }) => {
-      await initializedHome();
+      await initializedHome({ linked: true });
       const receipt: Receipt = {
         ...purchaseResult().receipt,
         quote,
@@ -1036,7 +1036,7 @@ describe("vapi router buy", () => {
   );
 
   it("unlocks the wallet, applies its spend caps, and prints the paid balance", async () => {
-    await initializedHome();
+    await initializedHome({ linked: true });
     const buy = vi.fn<typeof buyRouterBalance>(async () => purchaseResult());
     const secret = vi.fn(async () => PASSPHRASE);
     const captured = captureIo();
@@ -1071,7 +1071,7 @@ describe("vapi router buy", () => {
   });
 
   it("prints a secret-free JSON summary and handles a not-yet-visible balance", async () => {
-    await initializedHome();
+    await initializedHome({ linked: true });
     const buy = vi.fn<typeof buyRouterBalance>(async () => purchaseResult(null));
     const dependencies = {
       ...commandDependencies(),
@@ -1108,8 +1108,58 @@ describe("vapi router buy", () => {
     ]);
   });
 
-  it("stores and clears automatic refill without unlocking the wallet", async () => {
+  it.each([
+    { action: "direct purchase", args: ["5"] },
+    { action: "automatic refill", args: ["--auto", "5", "--below", "1"] },
+    { action: "disable automatic refill", args: ["--auto", "off"] },
+  ])("rejects $action on an unlinked wallet before unlock or policy writes", async ({ args }) => {
     const home = await initializedHome();
+    const store = await WalletStore.open(home, { secrets: currentSecretStore() });
+    await store.setRouterRefill(WALLET, { tierUsd: 1, belowUsd: 1 });
+    const unlock = vi.spyOn(WalletStore.prototype, "unlock").mockRejectedValue(new Error("Locked"));
+    const buy = vi.fn<typeof buyRouterBalance>();
+    const captured = captureIo();
+    try {
+      expect(
+        await runCli(["router", "buy", ...args, "--json"], captured.io, {
+          ...commandDependencies(),
+          router: { buyRouterBalance: buy },
+        }),
+      ).toBe(1);
+      expect(JSON.parse(captured.stdout[0]!)).toEqual({
+        error: "Not linked to a vAPI account. Run vapi login.",
+        exitCode: 1,
+      });
+      expect(unlock).not.toHaveBeenCalled();
+      expect(buy).not.toHaveBeenCalled();
+      await store.reload();
+      expect(store.entry(WALLET)?.routerRefill).toEqual({ tierUsd: 1, belowUsd: 1 });
+    } finally {
+      unlock.mockRestore();
+    }
+  });
+
+  it("lets a direct purchase recover a pending purchase on an unlinked wallet", async () => {
+    const home = await initializedHome();
+    const store = await WalletStore.open(home, { secrets: currentSecretStore() });
+    await store.setRouterPendingPurchase(WALLET, pendingPurchase());
+    const buy = vi.fn<typeof buyRouterBalance>(async () => {
+      throw new Error("recovered pending purchase");
+    });
+    const captured = captureIo();
+
+    expect(
+      await runCli(["router", "buy", "5", "--wallet", WALLET, "--json"], captured.io, {
+        ...commandDependencies(),
+        router: { buyRouterBalance: buy },
+      }),
+    ).toBe(1);
+    expect(buy).toHaveBeenCalledOnce();
+    expect(JSON.parse(captured.stdout[0]!)).toMatchObject({ error: "recovered pending purchase" });
+  });
+
+  it("stores and clears automatic refill without unlocking the wallet", async () => {
+    const home = await initializedHome({ linked: true });
     const secret = vi.fn(async () => PASSPHRASE);
     const human = captureIo();
     const dependencies = {
@@ -1152,7 +1202,7 @@ describe("vapi router buy", () => {
   });
 
   it("rejects unsupported tiers as usage errors", async () => {
-    await initializedHome();
+    await initializedHome({ linked: true });
     const captured = captureIo();
 
     expect(
@@ -1169,7 +1219,7 @@ describe("vapi router buy", () => {
   });
 
   it("reports spend-policy refusal as an operational error with the caps remedy", async () => {
-    await initializedHome();
+    await initializedHome({ linked: true });
     const buy = vi.fn<typeof buyRouterBalance>(async () => {
       throw new SpendCapError("per_call_cap_exceeded", "Refusing to sign.");
     });
@@ -1191,7 +1241,7 @@ describe("vapi router buy", () => {
   });
 
   it("preserves a typed spend-cap refusal for the top-level JSON handler", async () => {
-    await initializedHome();
+    await initializedHome({ linked: true });
     const refusal = new SpendCapExceededError({
       cap: "per_call",
       amountUsd: "5",
@@ -1279,14 +1329,16 @@ describe("vapi router chat", () => {
         });
         if (mode === "stake") expect(output.content).toBe("stake answer");
         else expect(output.code).toBe(mode === "missing" ? "not_linked" : "budget_exhausted");
-        if (mode === "missing") expect(output.error).toBe("Not linked. Run vapi login.");
+        if (mode === "missing")
+          expect(output.error).toBe("Not linked to a vAPI account. Run vapi login.");
       } else {
         expect(captured.stderr.join("\n")).toContain(pending.receiptId);
         expect(captured.stderr.join("\n")).toContain(
           `vapi router clear-pending --confirm-settled --account ${WALLET}`,
         );
         if (mode === "stake") expect(captured.stdout).toEqual(["stake answer"]);
-        if (mode === "missing") expect(captured.stderr).toContain("Not linked. Run vapi login.");
+        if (mode === "missing")
+          expect(captured.stderr).toContain("Not linked to a vAPI account. Run vapi login.");
       }
       expect(fetchImpl).toHaveBeenCalledTimes(mode === "missing" ? 0 : 1);
       expect((await WalletStore.open(home)).entry(WALLET)?.routerPendingPurchase).toEqual(pending);
@@ -1296,7 +1348,7 @@ describe("vapi router chat", () => {
   it.each(["chat", "buy"] as const)(
     "preserves refill while normalizing not_linked %s errors",
     async (command) => {
-      await initializedHome();
+      await initializedHome({ linked: true });
       const refill = {
         ...purchaseResult(null),
         warnings: [
@@ -1319,7 +1371,7 @@ describe("vapi router chat", () => {
       const json = captureIo();
       expect(await runCli([...args, "--json"], json.io, dependencies)).toBe(1);
       expect(JSON.parse(json.stdout[0]!)).toMatchObject({
-        error: "Not linked. Run vapi login.",
+        error: "Not linked to a vAPI account. Run vapi login.",
         code: "not_linked",
         refill: {
           receipt: { id: "router-receipt", settlement: "succeeded" },
@@ -1329,7 +1381,7 @@ describe("vapi router chat", () => {
       const human = captureIo();
       expect(await runCli(args, human.io, dependencies)).toBe(1);
       expect(human.stderr).toContain(refill.warnings[0]!.message);
-      expect(human.stderr).toContain("Not linked. Run vapi login.");
+      expect(human.stderr).toContain("Not linked to a vAPI account. Run vapi login.");
     },
   );
 
@@ -1837,7 +1889,7 @@ describe("Router client errors", () => {
     expect(await runCli(["router", "usage", "--wallet", WALLET], human.io, dependencies)).toBe(1);
     expect(human.stderr).toEqual([
       "--wallet is now --account; --wallet keeps working for one release.",
-      "Not linked. Run vapi login.",
+      "Not linked to a vAPI account. Run vapi login.",
     ]);
 
     const json = captureIo();
@@ -1845,7 +1897,7 @@ describe("Router client errors", () => {
       await runCli(["router", "usage", "--wallet", WALLET, "--json"], json.io, dependencies),
     ).toBe(1);
     expect(JSON.parse(json.stdout[0]!)).toEqual({
-      error: "Not linked. Run vapi login.",
+      error: "Not linked to a vAPI account. Run vapi login.",
       exitCode: 1,
     });
   });
@@ -1992,13 +2044,14 @@ function allOutput(captured: { stdout: string[]; stderr: string[] }): string {
   return [...captured.stdout, ...captured.stderr].join("\n");
 }
 
-async function initializedHome(): Promise<string> {
+async function initializedHome({ linked = false } = {}): Promise<string> {
   const home = await mkdtemp(join(tmpdir(), "vapi-router-cli-"));
   homes.push(home);
   process.env.VAPI_HOME = home;
   const secrets = secretStoreStub();
   const store = await WalletStore.open(home, { secrets });
   await store.create(WALLET, PASSPHRASE);
+  if (linked) await store.setLink(WALLET, pendingPurchase().link);
   return home;
 }
 

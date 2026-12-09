@@ -35,6 +35,7 @@ const readOnlyTools = [
   "vapi.accounts",
   "vapi.siblings",
   "wallet.address",
+  "wallet.status",
   "wallet.balance",
   "wallet.accounts",
   "wallet.list",

@@ -6,6 +6,7 @@ export type WalletIdentity = {
   erc8004Id: string;
   agentCount: number;
   registry: string;
+  name?: string;
   reputation?: { score: number; count: number } | undefined;
 };
 
@@ -76,10 +77,12 @@ function parseIdentityResponse(value: unknown): WalletIdentity | null | undefine
   }
 
   const reputation = parseReputation(identity.reputation);
+  const name = typeof identity.name === "string" ? identity.name.trim() : "";
   return {
     erc8004Id: identity.erc8004Id,
     agentCount: identity.agentCount,
     registry: identity.registry,
+    ...(name.length > 0 && !/\p{Cc}/u.test(name) ? { name } : {}),
     ...(reputation === undefined ? {} : { reputation }),
   };
 }

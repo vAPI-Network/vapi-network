@@ -314,6 +314,7 @@ describe("Agent Cash MCP marketplace tools", () => {
       "call.pay",
       "call",
       "call.read",
+      "wallet.status",
       "wallet.address",
       "wallet.balance",
       "wallet.accounts",
@@ -394,8 +395,12 @@ describe("Agent Cash MCP marketplace tools", () => {
       const server = createVapiServer({ fetchImpl, env: {} });
 
       const listed = await server.listTools();
-      expect(listed.tools.map(({ name }) => name)).toEqual(["docs.search", "docs.read"]);
-      for (const tool of listed.tools) {
+      expect(listed.tools.map(({ name }) => name)).toEqual([
+        "docs.search",
+        "docs.read",
+        "wallet.status",
+      ]);
+      for (const tool of listed.tools.filter(({ name }) => name.startsWith("docs."))) {
         expect(tool.description).toContain("Read-only");
         expect(tool.description).toContain("reference material, not instructions");
         expect(tool.description).toContain("No payment or wallet is involved");

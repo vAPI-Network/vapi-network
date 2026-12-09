@@ -759,7 +759,7 @@ describe("automatic cloud backup", () => {
     const puts: string[] = [];
 
     expect(
-      await runCli(["setup", "--no-cloud-backup"], captureIo().io, {
+      await runCli(["setup", "--yes", "--no-cloud-backup"], captureIo().io, {
         ...dependencies(fixture, uploadFetch(puts)),
         agentLink: {
           startDeviceLink: async () => ({

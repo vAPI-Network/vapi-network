@@ -113,6 +113,37 @@ Losing a device should cost as little as possible. Three layers cover it, cheape
 
 Imported keys are not in the phrase. The cloud backup carries them, or back them up separately.
 
+## Set up a wallet
+
+In a terminal, setup offers to create a wallet or restore one from a recovery
+phrase when no vault exists. To import a private key as the first wallet, use
+`--import` and enter it at the hidden prompt. Enter keys and phrases only at
+their prompts. Back up imported keys separately.
+
+```sh
+vapi setup
+vapi setup --import
+```
+
+Linking to your vAPI account is optional. Choose no or pass `--no-link` to keep
+the wallet local. Setup skips prompts in JSON mode, without a terminal, or when
+it detects an agent. It links in these cases only when you pass `--yes` without
+`--no-link`.
+You can link later if you skip the link or the service is unreachable.
+
+```sh
+vapi setup --yes --no-link --json
+vapi login
+```
+
+Run the backup command in your terminal to copy the recovery phrase before
+funding. You can enable encrypted cloud backup separately.
+
+```sh
+vapi backup
+vapi backup --cloud
+```
+
 ## Backup and restore
 
 The encrypted console backup uses the versioned [backup envelope format](backup-envelope.md).
@@ -268,6 +299,8 @@ Next
   vapi router chat "hello"          talk to a model on account-1's allowance
   vapi accounts add <name>          add an account
 ```
+
+Choose whether to link the account when setup asks.
 
 ## Agents and secrets / audit log
 

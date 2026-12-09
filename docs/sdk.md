@@ -14,8 +14,8 @@ npm i vapi-network
 ```
 
 The wallet-backed methods below need a local wallet: run `vapi setup`
-first (or `vapi init` for a non-interactive setup). With no `account`,
-the client uses your default account; pass `{ account: "researcher" }`
+first. For a local wallet without prompts, run `vapi setup --yes --no-link --json`.
+With no `account`, the client uses your default account. Pass `{ account: "researcher" }`
 only for an agent account you created, as in the
 [agents guide](./agents.md). The `docs` namespace further down needs
 no wallet.
@@ -46,6 +46,18 @@ for (const warning of purchase.warnings ?? []) console.warn(warning.message);
 ```
 
 Never repeat a purchase because of a warning; the receipt is the proof of payment.
+
+Read the selected wallet's current address and link state with
+`client.wallet.status()`. It returns `{ name, address, linked, owner }`.
+The owner is `null` when the wallet has no link or the service reports a revoked
+link. If the service is unreachable, the method uses the recorded local link.
+The original `wallet.name`, `wallet.address`, and `wallet.owner` fields are
+snapshots from client creation.
+
+```ts
+const wallet = await vapi.wallet.status();
+console.log(wallet.address, wallet.linked, wallet.owner);
+```
 
 The `docs` namespace needs no wallet, account, credential or payment. It is
 available before `vapi init` or `vapi setup`:

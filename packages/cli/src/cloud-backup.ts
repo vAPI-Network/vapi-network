@@ -9,6 +9,7 @@ import {
   loadOrCreateDeviceKey,
   writeDefaultConfig,
   type SiblingsResult,
+  type VapiConfig,
   type WalletName,
 } from "@vapi-network/core";
 import {
@@ -343,31 +344,20 @@ export async function restoreFromOwnerCommand(
   }
 }
 
-export async function cloudBackupSetupChoice(
-  json: boolean,
-  io: CliIo,
+export async function cloudBackupStatus(
+  config: VapiConfig,
   dependencies: CliDependencies,
-): Promise<{ status: "on" | "off" | "skipped"; changed: boolean }> {
-  const device = await currentDevice(dependencies);
+): Promise<"on" | "off"> {
+  const device = deviceName({
+    env: getEnvironment(dependencies),
+    config,
+    ...(dependencies.hostname === undefined ? {} : { hostname: dependencies.hostname() }),
+  });
   const state = await readCloudBackupState({
     secrets: getSecretStore(dependencies),
     device,
   });
-  if (state.enabled) return { status: "on", changed: false };
-  if (!isInteractive(dependencies)) return { status: "skipped", changed: false };
-
-  const humanIo = json ? io.stderr : io.stdout;
-  humanIo(
-    "vAPI can keep an encrypted copy of this vault. Only your owner wallet can unlock it; vAPI cannot.",
-  );
-  const answer = await getLinePrompt(dependencies)("Turn on cloud backup? [Y/n] ");
-  if (!isYes(answer, true)) return { status: "off", changed: false };
-  await enrollCloudBackup(
-    json,
-    json ? { stdout: () => undefined, stderr: io.stderr } : io,
-    dependencies,
-  );
-  return { status: "on", changed: true };
+  return state.enabled ? "on" : "off";
 }
 
 export async function autoUploadBackup(

@@ -49,7 +49,12 @@ export async function runLoginFlow(
   json: boolean,
   io: CliIo,
   dependencies: CliDependencies,
-  options: { routerAllowanceUsd?: number; home?: string; apiBase?: string } = {},
+  options: {
+    routerAllowanceUsd?: number;
+    home?: string;
+    apiBase?: string;
+    allowUnavailableService?: boolean;
+  } = {},
 ): Promise<void> {
   const parsed = parseArguments(argv, {
     valueOptions: new Set([WALLET_OPTION, "--label"]),
@@ -92,21 +97,22 @@ export async function runLoginFlow(
   });
   const begin = dependencies.agentLink?.startDeviceLink ?? startDeviceLink;
   const poll = dependencies.agentLink?.pollDeviceLink ?? pollDeviceLink;
-  const started = await begin({
-    apiBase,
-    account,
-    label,
-    scopes,
-    fetchImpl,
-    device,
-    trustDevice: true,
-    ...(bearer === undefined ? {} : { bearer }),
-    ...(routerAllowanceUsd === undefined ? {} : { routerAllowanceUsd }),
-    ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
-  });
-  if (started.autoApproved) {
-    (json ? io.stderr : io.stdout)("Linked on this trusted device.");
-  } else {
+  const started = await deviceLinkRequest(options.allowUnavailableService, () =>
+    begin({
+      apiBase,
+      account,
+      label,
+      scopes,
+      fetchImpl,
+      device,
+      trustDevice: true,
+      ...(bearer === undefined ? {} : { bearer }),
+      ...(routerAllowanceUsd === undefined ? {} : { routerAllowanceUsd }),
+      ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
+    }),
+  );
+  if (started === undefined) return;
+  if (!started.autoApproved) {
     const instructions = loginInstructions(
       target.name,
       account.address,
@@ -124,12 +130,15 @@ export async function runLoginFlow(
     }
   }
 
-  const result = await poll({
-    apiBase,
-    start: started,
-    fetchImpl,
-    ...(started.autoApproved ? { immediate: true } : {}),
-  });
+  const result = await deviceLinkRequest(options.allowUnavailableService, () =>
+    poll({
+      apiBase,
+      start: started,
+      fetchImpl,
+      ...(started.autoApproved ? { immediate: true } : {}),
+    }),
+  );
+  if (result === undefined) return;
   const link = await saveAgentLink({
     secrets,
     wallets: target.store,
@@ -140,6 +149,9 @@ export async function runLoginFlow(
     label,
     home: target.store.home,
   });
+  if (started.autoApproved) {
+    (json ? io.stderr : io.stdout)("Linked on this trusted device.");
+  }
   const router = result.routerKey !== undefined;
 
   if (json) {
@@ -159,6 +171,20 @@ export async function runLoginFlow(
     ? `Router key stored in ${secrets.description}.`
     : "vAPI Router is not available right now; run vapi router key --rotate later.";
   io.stdout(`Linked ${target.name} to ${shortAddress(link.owner)}. ${routerMessage}`);
+}
+
+async function deviceLinkRequest<T>(
+  allowUnavailable: boolean | undefined,
+  request: () => Promise<T>,
+): Promise<T | undefined> {
+  try {
+    return await request();
+  } catch (error) {
+    if (allowUnavailable && error instanceof AgentLinkError && error.code === "http") {
+      return undefined;
+    }
+    throw error;
+  }
 }
 
 export async function logoutCommand(
@@ -255,7 +281,7 @@ export async function whoamiCommand(
   printIdentity(identity, io);
 }
 
-async function lookupWalletIdentity(
+export async function lookupWalletIdentity(
   address: string | undefined,
   dependencies: CliDependencies,
   io: CliIo,
@@ -294,6 +320,7 @@ export async function agentLinkStatus(
   target: Awaited<ReturnType<typeof targetWallet>>,
   link: NonNullable<Awaited<ReturnType<typeof targetWallet>>["entry"]["link"]>,
   dependencies: CliDependencies,
+  signal?: AbortSignal,
 ): Promise<AgentLinkStatus> {
   const secrets = getSecretStore(dependencies);
   try {
@@ -310,6 +337,7 @@ export async function agentLinkStatus(
     };
     return await withAgentCredentialLock(target.store, `wallet:${target.name}`, async () => {
       await target.store.reload();
+      if (signal?.aborted) return couldNotCheckStatus("status deadline exceeded");
       const currentLink = target.store.entry(target.name)?.link;
       if (currentLink === undefined || !sameAgentLink(currentLink, link)) {
         return couldNotCheckStatus("link changed during check");
@@ -317,7 +345,7 @@ export async function agentLinkStatus(
       const response = await agentFetch(
         agentFetchArgs,
         `${link.apiBase.replace(/\/+$/u, "")}/api/agents/self`,
-        { method: "GET" },
+        { method: "GET", ...(signal === undefined ? {} : { signal }) },
       );
       if (response.status === 200) {
         const body = await response
@@ -403,6 +431,6 @@ function walletHeading(name: string, address: string | undefined): string {
   return address === undefined ? `Wallet: ${name}` : `Wallet: ${name} (${address})`;
 }
 
-function shortAddress(address: string): string {
+export function shortAddress(address: string): string {
   return address.length <= 12 ? address : `${address.slice(0, 6)}…${address.slice(-4)}`;
 }

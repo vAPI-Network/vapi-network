@@ -1,11 +1,11 @@
 import { activeAgentMarker } from "@vapi-network/core";
-import { AGENT_LINK_REVOKED_MESSAGE } from "@vapi-network/core/agent-link";
-import { RouterClientError, ownerStake } from "@vapi-network/core/router-client";
+import { ownerStake } from "@vapi-network/core/router-client";
 import { formatUnits } from "viem";
 
 import { UsageError, parseArguments } from "./args.js";
 import { getEnvironment, type CliDependencies, type CliIo } from "./cli-context.js";
 import { openInBrowser } from "./platform.js";
+import { withRouterError } from "./require-link.js";
 import { routerDeps } from "./router.js";
 import { targetWallet } from "./wallet-session.js";
 
@@ -43,8 +43,9 @@ async function statusCommand(
   });
   const target = await targetWallet(parsed, dependencies);
   const readStake = dependencies.router?.ownerStake ?? ownerStake;
-  const result = await withRouterError(async () =>
-    readStake(await routerDeps(target, dependencies)),
+  const result = await withRouterError(
+    async () => readStake(await routerDeps(target, dependencies)),
+    { preserveRefill: false },
   );
   const stakeFormatted = formatUnits(BigInt(result.stake), 18);
   if (json) {
@@ -87,19 +88,4 @@ async function openCommand(
     (dependencies.openUrl ?? openInBrowser)(STAKE_URL);
   }
   io.stdout(json ? JSON.stringify({ url: STAKE_URL }) : STAKE_URL);
-}
-
-async function withRouterError<T>(operation: () => Promise<T>): Promise<T> {
-  try {
-    return await operation();
-  } catch (error) {
-    if (error instanceof RouterClientError && error.code === "not_linked") {
-      throw new Error(
-        error.message === AGENT_LINK_REVOKED_MESSAGE
-          ? AGENT_LINK_REVOKED_MESSAGE
-          : "Not linked. Run vapi login.",
-      );
-    }
-    throw error;
-  }
 }

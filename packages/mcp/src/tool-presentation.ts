@@ -105,6 +105,7 @@ export const TOOL_PRESENTATION: Readonly<Record<string, ToolPresentation>> = {
   call: { title: "Pay an x402 API (deprecated)", annotations: destructive },
   "call.read": { title: "Read a paid origin", annotations: readOnly },
   "wallet.address": { title: "Show the account address", annotations: readOnly },
+  "wallet.status": { title: "Show the active wallet status", annotations: readOnly },
   "wallet.balance": { title: "Show the account balance", annotations: readOnly },
   "wallet.accounts": { title: "Show the account's addresses", annotations: readOnly },
   "wallet.list": { title: "List local accounts", annotations: readOnly },

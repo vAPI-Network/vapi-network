@@ -17,13 +17,7 @@ import {
   type TaskV2Action,
   type TaskV2Consent,
 } from "@vapi-network/core/tasks";
-import {
-  taskContext,
-  taskId,
-  taskIndexTimeout,
-  TaskCommandError,
-  waitAfterPoolAction,
-} from "./task.js";
+import { signedIn, taskContext, taskId, taskIndexTimeout, waitAfterPoolAction } from "./task.js";
 import { parseArguments, UsageError, type CliDependencies, type CliIo } from "./cli.js";
 
 type Parsed = ReturnType<typeof parseArguments>;
@@ -84,6 +78,7 @@ export async function taskV2Command(
   )
     return null;
   const context = await taskContext(parsed, io, dependencies);
+  const target = signedIn(context);
   let poolFunding = false;
   if (!explicit) {
     const client = context.client;
@@ -102,12 +97,6 @@ export async function taskV2Command(
     if (!(await taskUsesV2({ client: versionClient }, id))) return null;
   }
   const waitTimeout = verb === "claim" || poolFunding ? taskIndexTimeout(parsed, now) : undefined;
-  const target = context.target;
-  if (!context.token || !target)
-    throw new TaskCommandError(
-      "not_signed_in",
-      "Sign-in is needed for the acting wallet. Run vapi login.",
-    );
   if (verb === "status" && parsed.one("--operation")) {
     const operationId = parsed.one("--operation")!;
     const step = taskV2StepSchema.safeParse(parsed.one("--step"));

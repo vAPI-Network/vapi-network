@@ -162,19 +162,15 @@ export async function collectStatus(
         await readUsage(
           await routerDeps(await statusTarget(wallets, name, dependencies), {
             ...dependencies,
-            fetchImpl: withDeadlineSignal(fetchImpl, signal),
+            fetchImpl,
           }),
+          signal,
         ),
       linkStatus: async (name, signal) => {
         const target = await statusTarget(wallets, name, dependencies);
         const link = target.entry.link;
         if (link === undefined) return "unknown";
-        return (
-          await agentLinkStatus(target, link, {
-            ...dependencies,
-            fetchImpl: withDeadlineSignal(fetchImpl, signal),
-          })
-        ).value;
+        return (await agentLinkStatus(target, link, { ...dependencies, fetchImpl }, signal)).value;
       },
     },
     cloudBackup: async () =>

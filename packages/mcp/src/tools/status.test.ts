@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,11 +10,11 @@ import {
   type SecretStore,
 } from "@vapi-network/core";
 import { agentSecretAccounts } from "@vapi-network/core/agent-link";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
-import { createVapiServer } from "../server.js";
+import { createVapiServer, type VapiServerOptions } from "../server.js";
 
 const NOW = new Date("2026-09-28T12:00:00.000Z");
 const OWNER = "0xf699000000000000000000000000000000000b09c" as const;
@@ -97,7 +97,7 @@ function nextLine(command: string, description: string): string {
   return command.padEnd(34) + description;
 }
 
-async function statusFixture() {
+async function statusFixture(overrides: VapiServerOptions["status"] = {}) {
   const home = await makeHome();
   const secrets = secretsFor(home);
   const store = await WalletStore.open(home, { secrets, now: () => NOW });
@@ -120,6 +120,7 @@ async function statusFixture() {
       routerUsage: async () => usage(0.01, 1),
       linkStatus: async () => "active",
       now: () => NOW,
+      ...overrides,
     },
   });
   const account = {
@@ -159,6 +160,13 @@ async function statusFixture() {
 }
 
 describe("status tools", () => {
+  it("keeps the shared wallet status reader on public, inward imports", async () => {
+    const source = await readFile(new URL("./status.ts", import.meta.url), "utf8");
+    expect(source).not.toMatch(
+      /["'](?:@vapi-network\/(?:cli(?:\/|["'])|core\/(?:api-key|secrets))|[^"']*\/(?:cli\/|core\/src\/))/u,
+    );
+  });
+
   it("vapi.status returns the status report", async () => {
     const { server, report } = await statusFixture();
 
@@ -183,6 +191,130 @@ describe("status tools", () => {
     await server.close();
   });
 
+  it("reports the active wallet with the same Base balance as vapi.status", async () => {
+    const balance = vi.fn(async () => 980000n);
+    const routerUsage = vi.fn();
+    const { server, account } = await statusFixture({ usdcBalance: balance, routerUsage });
+    try {
+      const result = await server.callTool({ name: "wallet.status" });
+      expect(result.structuredContent).toEqual({
+        name: "main",
+        address: account.address,
+        linked: true,
+        owner: OWNER,
+        balanceUsdc: account.usdc,
+      });
+      expect(balance).toHaveBeenCalledOnce();
+      expect(routerUsage).not.toHaveBeenCalled();
+      const status = await server.callTool({ name: "vapi.status" });
+      expect(status.structuredContent).toMatchObject({ accounts: [{ usdc: account.usdc }] });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("tracks wallet.use and never borrows the default wallet's owner", async () => {
+    const linkStatus = vi.fn(async () => "active" as const);
+    const { server, store } = await statusFixture({ linkStatus });
+    try {
+      const researcher = await store.create("researcher", "");
+      await server.callTool({ name: "wallet.use", arguments: { name: "researcher" } });
+      const result = await server.callTool({ name: "wallet.status" });
+      expect(result.structuredContent).toEqual({
+        name: "researcher",
+        address: researcher.account.address,
+        linked: false,
+        owner: null,
+        balanceUsdc: "0.98",
+      });
+      expect(store.defaultName).toBe("main");
+      expect(linkStatus).not.toHaveBeenCalled();
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("reports a revoked link as unlinked and omits an unavailable balance", async () => {
+    const { server, account } = await statusFixture({
+      linkStatus: async () => "revoked",
+      usdcBalance: async () => {
+        throw new Error("RPC unavailable");
+      },
+    });
+    try {
+      const [wallet, status] = await Promise.all([
+        server.callTool({ name: "wallet.status" }),
+        server.callTool({ name: "vapi.status" }),
+      ]);
+      expect(status.structuredContent).toMatchObject({ accounts: [{ link: "revoked" }] });
+      expect(wallet.structuredContent).toEqual({
+        name: "main",
+        address: account.address,
+        linked: false,
+        owner: null,
+      });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("omits the balance and aborts an unresponsive Base RPC at the status deadline", async () => {
+    const usdcBalance = vi.fn(
+      (_address: string, _signal?: AbortSignal) => new Promise<bigint>(() => {}),
+    );
+    const { server, account } = await statusFixture({ usdcBalance, timeoutMs: 20 });
+    try {
+      const result = await server.callTool({ name: "wallet.status" });
+      expect(result.structuredContent).toEqual({
+        name: "main",
+        address: account.address,
+        linked: true,
+        owner: OWNER,
+      });
+      expect(usdcBalance.mock.calls[0]?.[1]?.aborted).toBe(true);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("does not return the old owner if the wallet is unlinked during the read", async () => {
+    const linkStatus = vi.fn(async () => "active" as const);
+    const { server, account, store } = await statusFixture({ linkStatus });
+    linkStatus.mockImplementation(async () => {
+      await store.clearLink("main");
+      return "active";
+    });
+    try {
+      const result = await server.callTool({ name: "wallet.status" });
+      expect(result.structuredContent).toEqual({
+        name: "main",
+        address: account.address,
+        linked: false,
+        owner: null,
+        balanceUsdc: "0.98",
+      });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("directs a wallet-less session to setup without creating a vault", async () => {
+    const home = await makeHome();
+    const store = await WalletStore.open(home, { secrets: secretsFor(home) });
+    const fetchImpl = vi.fn<typeof fetch>();
+    const server = createVapiServer({ store, fetchImpl });
+    try {
+      expect(await server.callTool({ name: "wallet.status" })).toEqual({
+        isError: true,
+        content: [{ type: "text", text: NO_STORE_MESSAGE }],
+      });
+      expect(store.names()).toEqual([]);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    } finally {
+      await server.close();
+    }
+  });
+
   it("reloads accounts added after the server starts", async () => {
     const { server, home, secrets } = await statusFixture();
     const writer = await WalletStore.open(home, { secrets, env: {}, now: () => NOW });
@@ -204,13 +336,14 @@ describe("status tools", () => {
     await server.close();
   });
 
-  it("neither result leaks a secret", async () => {
+  it("keeps credentials out of every status response", async () => {
     const { server, secrets } = await statusFixture();
     await secrets.set(agentSecretAccounts("main").tokens, TOKEN);
 
     const results = await Promise.all([
       server.callTool({ name: "vapi.status" }),
       server.callTool({ name: "vapi.accounts" }),
+      server.callTool({ name: "wallet.status" }),
     ]);
 
     for (const result of results) {
@@ -223,9 +356,65 @@ describe("status tools", () => {
     await server.close();
   });
 
-  it("says there is nothing to read without a wallet store", async () => {
+  it("lets a rotating refresh finish after the wallet status deadline", async () => {
+    const { server: fixtureServer, store, secrets } = await statusFixture();
+    await fixtureServer.close();
+    const tokens = agentSecretAccounts("main").tokens;
+    await secrets.set(
+      tokens,
+      JSON.stringify({
+        accessToken: "expired-access-token",
+        refreshToken: "old-refresh-token",
+        expiresAt: 1,
+        scopes: [],
+      }),
+    );
+    let releaseRefresh!: (response: Response) => void;
+    const refreshResponse = new Promise<Response>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    let refreshSignal: AbortSignal | null | undefined;
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      if (new URL(String(input)).pathname !== "/oauth/token") throw new Error("Unexpected request");
+      refreshSignal = init?.signal;
+      return await refreshResponse;
+    });
     const server = createVapiServer({
-      account: privateKeyToAccount(PRIVATE_KEY),
+      account: await store.unlock("main", ""),
+      store,
+      secretStore: secrets,
+      config: getDefaultConfig({}),
+      status: { timeoutMs: 100, usdcBalance: async () => 0n },
+      fetchImpl,
+    });
+    try {
+      const result = await server.callTool({ name: "wallet.status" });
+      expect(result.structuredContent).toMatchObject({ linked: true, owner: OWNER });
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(refreshSignal?.aborted).not.toBe(true);
+    } finally {
+      releaseRefresh(
+        Response.json({
+          access_token: "new-access-token",
+          refresh_token: "rotated-refresh-token",
+          expires_in: 600,
+        }),
+      );
+      await vi.waitFor(async () => {
+        expect(JSON.parse((await secrets.get(tokens))!)).toMatchObject({
+          refreshToken: "rotated-refresh-token",
+        });
+      });
+      await server.close();
+    }
+  });
+
+  it("reports a supplied wallet without a wallet store", async () => {
+    const account = privateKeyToAccount(PRIVATE_KEY);
+    const server = createVapiServer({
+      account,
+      wallet: "external",
+      status: { usdcBalance: async () => 250000n },
       config: getDefaultConfig({}),
       fetchImpl: () => Promise.reject(new Error("The status test makes no network call.")),
     });
@@ -236,6 +425,14 @@ describe("status tools", () => {
         content: [{ type: "text", text: NO_STORE_MESSAGE }],
       });
     }
+    const result = await server.callTool({ name: "wallet.status" });
+    expect(result.structuredContent).toEqual({
+      name: "external",
+      address: account.address,
+      linked: false,
+      owner: null,
+      balanceUsdc: "0.25",
+    });
     await server.close();
   });
 

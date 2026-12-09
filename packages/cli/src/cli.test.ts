@@ -114,61 +114,48 @@ afterEach(() => {
 });
 
 describe("CLI JSON output", () => {
-  it("initializes a wallet without printing a QR code", async () => {
+  it("routes init to setup and keeps JSON separate from notices", async () => {
     const home = await mkdtemp(join(tmpdir(), "vapi-cli-init-"));
     process.env.VAPI_HOME = home;
     const captured = captureIo();
+    const fetchImpl = vi.fn<typeof fetch>();
 
-    expect(await runCli(["init", "--json"], captured.io, { fetchImpl: zeroBalanceRpc() })).toBe(0);
-    expect(captured.stderr).toEqual([]);
+    expect(
+      await runCli(["init", "--yes", "--no-link", "--json"], captured.io, {
+        fetchImpl,
+        interactive: true,
+        prompts: refusingPrompts(),
+      }),
+    ).toBe(0);
+    expect(captured.stderr).toContain("vapi init is now vapi setup.");
     expect(captured.stdout).toHaveLength(1);
-    const value = JSON.parse(captured.stdout[0]!) as Record<string, unknown>;
-    expect(value).toMatchObject({
-      accounts: [
-        {
-          caip2: "eip155:8453",
-          usdcBalance: { atomic: "0", formatted: "0" },
-          gasTokenBalance: { symbol: "ETH", atomic: "0", formatted: "0" },
-        },
-      ],
-      wallet: "main",
-      config: join(home, "config.json"),
-      vault: vaultPath(home),
-      message: "vAPI wallet created. Its encrypted key stays on this machine.",
+    expect(JSON.parse(captured.stdout[0]!)).toEqual({
+      account: "main",
+      address: expect.stringMatching(/^0x[0-9a-fA-F]{40}$/u),
+      vault: "created",
+      linked: false,
+      steps: ["config", "vault"],
+      cloudBackup: "off",
     });
-    expect(value.address).toMatch(/^0x[0-9a-fA-F]{40}$/);
-    expect(captured.stdout[0]).not.toContain("\u2588");
+    expect(fetchImpl).not.toHaveBeenCalled();
     expect(JSON.parse(await readFile(vaultPath(home), "utf8"))).not.toHaveProperty("privateKey");
   });
 
-  it("returns the next steps in --json and prints them under the mark", async () => {
+  it("prints the setup next steps and address when init is used in text mode", async () => {
     const home = await mkdtemp(join(tmpdir(), "vapi-cli-next-steps-"));
     process.env.VAPI_HOME = home;
-    const jsonRun = captureIo();
-    expect(await runCli(["init", "--json"], jsonRun.io, { fetchImpl: zeroBalanceRpc() })).toBe(0);
-    const value = JSON.parse(jsonRun.stdout[0]!) as { address: string; nextSteps: string[] };
-
-    expect(value.nextSteps).toHaveLength(6);
-    expect(value.nextSteps[0]).toContain(value.address);
-    expect(value.nextSteps[0]).toContain("(copy this to fund it)");
-    expect(value.nextSteps[1]).toBe(
-      "Back up   vapi backup                                (write the 12 words down; vAPI cannot recover them)",
-    );
-
-    const humanHome = await mkdtemp(join(tmpdir(), "vapi-cli-next-steps-human-"));
-    process.env.VAPI_HOME = humanHome;
-    const humanRun = captureIo();
-    expect(await runCli(["init"], humanRun.io, { fetchImpl: zeroBalanceRpc() })).toBe(0);
-    const text = humanRun.stdout.join("\n");
-
-    expect(text).toContain("vAPI Network");
-    expect(text).toContain("\u2588");
-    expect(text).toMatch(/Fund {6}vapi fund\s+\(card via Coinbase, a wallet transfer/);
-    expect(text).toContain('vapi search "weather"');
-    expect(text).toContain(
-      'Agent     add {"command":"npx","args":["-y","vapi-network@latest","mcp"]}',
-    );
-    expect(text).not.toContain("\u001b[");
+    const captured = captureIo();
+    expect(
+      await runCli(["init", "--yes", "--no-link"], captured.io, { fetchImpl: zeroBalanceRpc() }),
+    ).toBe(0);
+    expect(captured.stdout.slice(-6)).toEqual([
+      `Wallet: main (${await accountAddress(home)})`,
+      "Not linked. Run vapi login to link it to your vAPI account.",
+      "Fund it: vapi fund",
+      'vapi search "weather"',
+      'vapi router chat --model <id> "hello"',
+      "vapi task search",
+    ]);
   });
 
   it("reports an empty configured balance without making a network request", async () => {
@@ -229,15 +216,38 @@ describe("CLI JSON output", () => {
     });
   });
 
+  it("persists retired registry URLs and an explicit Arc network when init is rerun", async () => {
+    const home = await initializedHome("vapi-cli-init-config-");
+    const path = join(home, "config.json");
+    const config = JSON.parse(await readFile(path, "utf8"));
+    config.discoveryUrl = "https://console.vapinetwork.ai/api/network/services";
+    await writeFile(path, JSON.stringify(config), "utf8");
+    const captured = captureIo();
+
+    expect(
+      await runCli(["init", "--networks", "base,arc", "--no-link", "--json"], captured.io, {
+        interactive: true,
+        prompts: refusingPrompts(),
+      }),
+    ).toBe(0);
+
+    expect(JSON.parse(captured.stdout[0]!)).toMatchObject({ vault: "existing", steps: ["config"] });
+    expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
+      discoveryUrl: "https://api.vapinetwork.ai/api/call/services",
+      networks: { [ARC_MAINNET_CAIP2]: { rpcUrl: "https://rpc.mainnet.arc.io" } },
+    });
+    expect(captured.stderr).toContain("Updated retired vAPI registry URLs in the local config.");
+  });
+
   it("rejects an unknown init network with the complete supported list", async () => {
     const home = await mkdtemp(join(tmpdir(), "vapi-cli-invalid-network-"));
     process.env.VAPI_HOME = home;
     const captured = captureIo();
 
     expect(await runCli(["init", "--networks", "base,foo"], captured.io)).toBe(2);
-    expect(captured.stderr[0]).toBe(
+    expect(captured.stderr).toEqual([
       "--networks supports base and arc; Solana vault setup is unavailable.",
-    );
+    ]);
   });
 
   it("rejects enabling Solana until the device vault supports it", async () => {
@@ -2063,38 +2073,34 @@ describe("the gateway daemon preview", () => {
 });
 
 describe("init safety", () => {
-  it("lists the wallets it found instead of asking for a second passphrase", async () => {
+  it("reuses an existing wallet without prompting or changing the vault", async () => {
     const home = await initializedHome("vapi-cli-init-twice-");
     const address = await accountAddress(home);
-    // No passphrase in the environment: reaching the prompt would fail differently.
-    delete process.env.VAPI_KEYSTORE_PASSWORD;
+    const originalVault = await readFile(vaultPath(home), "utf8");
     const captured = captureIo();
 
     expect(
-      await runCli(["init"], captured.io, {
+      await runCli(["init", "--no-link"], captured.io, {
+        ...HUMAN,
         fetchImpl: zeroBalanceRpc(),
-        secretStore: secretStoreStub(),
+        prompts: refusingPrompts(),
       }),
     ).toBe(0);
 
-    const text = captured.stdout.join("\n");
-    expect(text).toContain("This machine already has a wallet, so vapi init created nothing.");
-    expect(text).toContain(address);
-    expect(text).toContain("vapi accounts add <name>");
-    expect(captured.stderr).toEqual([]);
+    expect(captured.stdout).toContain(`Wallet: main (${address})`);
+    expect(captured.stderr).toEqual(["vapi init is now vapi setup."]);
 
     const asJson = captureIo();
     expect(
-      await runCli(["init", "--json"], asJson.io, {
-        fetchImpl: zeroBalanceRpc(),
-        secretStore: secretStoreStub(),
-      }),
+      await runCli(["init", "--json"], asJson.io, { ...HUMAN, prompts: refusingPrompts() }),
     ).toBe(0);
     expect(JSON.parse(asJson.stdout[0]!)).toMatchObject({
-      default: "main",
-      wallets: [{ name: "main", address, isDefault: true }],
-      message: "This machine already has a wallet, so vapi init created nothing.",
+      account: "main",
+      address,
+      vault: "existing",
+      steps: [],
     });
+    expect(await readFile(vaultPath(home), "utf8")).toBe(originalVault);
   });
 });
 
@@ -2196,10 +2202,12 @@ describe("export-key command", () => {
 });
 
 describe("custody at creation", () => {
-  it("prints the custody notice and shows the phrase once behind an Enter gate", async () => {
+  it("prints the custody notice and keeps the phrase available through explicit backup", async () => {
     const home = await mkdtemp(join(tmpdir(), "vapi-cli-init-phrase-"));
     process.env.VAPI_HOME = home;
-    const prompts = scriptedPrompts({ "Write these 12 words down, then press Enter. ": "" });
+    const prompts = scriptedPrompts({
+      "Create a new wallet, or restore one from a recovery phrase? [new/restore] ": "",
+    });
     const captured = captureIo();
 
     expect(
@@ -2217,12 +2225,12 @@ describe("custody at creation", () => {
     expect(text).toContain(
       "If you lose this machine and your recovery phrase, the funds are gone.",
     );
-    expect(text).toContain(`Vault: ${vaultPath(home)}`);
-    expect(prompts.prompted).toEqual(["Write these 12 words down, then press Enter. "]);
-    expect(captured.stderr).toEqual([]);
-
-    const words = numberedWords(text);
-    expect(words).toHaveLength(12);
+    expect(text).toContain("Recovery phrase: run vapi backup yourself in a terminal to see it.");
+    expect(prompts.prompted).toEqual([
+      "Create a new wallet, or restore one from a recovery phrase? [new/restore] ",
+    ]);
+    expect(captured.stderr).toEqual(["vapi init is now vapi setup."]);
+    expect(numberedWords(text)).toEqual([]);
     const backupPrompts = scriptedPrompts({
       "Type main to print its recovery phrase: ": "main",
     });
@@ -2232,8 +2240,11 @@ describe("custody at creation", () => {
     ).toBe(0);
     expect(JSON.parse(backup.stdout[0]!)).toEqual({
       wallet: "main",
-      recoveryPhrase: words.join(" "),
+      recoveryPhrase: expect.stringMatching(/^[a-z]+(?: [a-z]+){11}$/u),
     });
+    expect([...captured.stdout, ...captured.stderr].join("\n")).not.toContain(
+      JSON.parse(backup.stdout[0]!).recoveryPhrase,
+    );
   });
 
   it("hides the phrase in --json and names vapi backup without a terminal", async () => {
@@ -2250,12 +2261,11 @@ describe("custody at creation", () => {
     ).toBe(0);
 
     expect(jsonRun.stdout).toHaveLength(1);
-    expect(JSON.parse(jsonRun.stdout[0]!)).toMatchObject({
-      custody: "self",
-      recoveryPhrase: "hidden",
-      warning:
-        "This wallet is yours. vAPI has no copy of the key and cannot recover it.\nIf you lose this machine and your recovery phrase, the funds are gone.",
-    });
+    expect(JSON.parse(jsonRun.stdout[0]!)).not.toHaveProperty("recoveryPhrase");
+    expect(jsonRun.stderr).toContain(
+      "Recovery phrase: run vapi backup yourself in a terminal to see it.",
+    );
+    expect(numberedWords(jsonRun.stderr.join("\n"))).toEqual([]);
     expect(numberedWords(jsonRun.stdout[0]!)).toEqual([]);
 
     const pipedHome = await mkdtemp(join(tmpdir(), "vapi-cli-init-piped-phrase-"));

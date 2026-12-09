@@ -472,13 +472,17 @@ export async function createKeystoreFromPrivateKey(
   return await paymentAccountFromKeys(keys);
 }
 
-/** The shape every wallet import accepts: 0x and 32 bytes of hexadecimal. */
+const SECP256K1_ORDER = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 export function validatePrivateKey(value: string): Hex {
   const normalized = value.trim().toLowerCase();
   if (!/^0x[0-9a-f]{64}$/u.test(normalized)) {
     throw new KeystoreError(
       "A private key is 0x followed by 64 hexadecimal characters. Check for a missing character.",
     );
+  }
+  const scalar = BigInt(normalized);
+  if (scalar === 0n || scalar >= SECP256K1_ORDER) {
+    throw new KeystoreError("The imported private key is not valid.");
   }
   return normalized as Hex;
 }
