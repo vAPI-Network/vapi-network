@@ -15,6 +15,7 @@ sentence under it is the summary shown on the
 ### Fixed
 
 - `vapi task submit --duration <dur>` and the MCP `tasks.submit` `durationSeconds` field sign a duration for a task or bounty posted without one. Before, every submission to such a task failed with `not_available` (#143). When the task has a duration, that duration is signed and a different one is refused.
+- `vapi swarm create` and MCP swarm setup no longer fail with "Unable to decrypt the vault with this device key." when a link approval reloads the wallet store during account creation. Wallet operations keep their vault key until they finish using it, and evicted keys are wiped as soon as their last user finishes.
 
 ### Removed
 

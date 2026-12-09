@@ -3440,25 +3440,24 @@ function expectNoRunSecrets(text: string): void {
 async function linkedSwarm(prefix: string, roles?: string[]): Promise<string> {
   const home = await initializedHome(prefix);
   const captured = captureIo();
-  expect(
-    await run(
-      [
-        "swarm",
-        "create",
-        "team",
-        ...(roles === undefined ? [] : ["--roles", roles.join(",")]),
-        "--json",
-      ],
-      captured.io,
-      {
-        ...dependencies(),
-        agentLink: {
-          startDeviceLink: async () => START,
-          pollDeviceLink: async () => LINK_RESULT,
-        },
+  const code = await run(
+    [
+      "swarm",
+      "create",
+      "team",
+      ...(roles === undefined ? [] : ["--roles", roles.join(",")]),
+      "--json",
+    ],
+    captured.io,
+    {
+      ...dependencies(),
+      agentLink: {
+        startDeviceLink: async () => START,
+        pollDeviceLink: async () => LINK_RESULT,
       },
-    ),
-  ).toBe(0);
+    },
+  );
+  expect(code, [...captured.stdout, ...captured.stderr].join("\n")).toBe(0);
   return home;
 }
 

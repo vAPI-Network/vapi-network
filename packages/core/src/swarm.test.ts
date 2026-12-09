@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createAccount } from "./account-add.js";
-import type { DeviceLinkStart, LinkResult } from "./agent-link.js";
+import { saveAgentLink, type DeviceLinkStart, type LinkResult } from "./agent-link.js";
 import { readAgentProfile, writeAgentProfile } from "./agent-profile.js";
 import { DEFAULT_SPEND_CAPS } from "./config.js";
 import type { Movement } from "./movement.js";
@@ -28,8 +28,17 @@ import {
   type SetupSwarmOptions,
   type SwarmFile,
 } from "./swarm.js";
+import * as vaultModule from "./vault.js";
 import { WalletStore } from "./wallet-store.js";
 import { BASE_MAINNET_CAIP2 } from "./x402-networks.js";
+
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
 
 const NOW = new Date("2026-09-29T10:00:00.000Z");
 const OWNER = "0x1111111111111111111111111111111111111111" as const;
@@ -239,6 +248,52 @@ describe("swarm setup", () => {
     opts.startDeviceLink.mockClear();
     await setupSwarm({ ...opts, pollDeviceLink: async () => pending });
     expect(opts.startDeviceLink.mock.calls.map(([args]) => args.label)).toEqual(["team-helper-1"]);
+  });
+
+  it("links every member when an earlier approval is saved while setup is creating the next account", async () => {
+    const opts = await fixture();
+    opts.startDeviceLink.mockImplementation(async (args) => start(args.label, false));
+    const poll = opts.pollDeviceLink!;
+    const treasuryApproved = deferred();
+    const treasurySaved = deferred<Awaited<ReturnType<typeof saveAgentLink>>>();
+    const openVault = vaultModule.openVault;
+    using open = vi.spyOn(vaultModule, "openVault").mockImplementation(async (args) => {
+      const vault = await openVault(args);
+      const derive = vault.deriveAccount.bind(vault);
+      vi.spyOn(vault, "deriveAccount").mockImplementation(async (name) => {
+        if (name === "team-lead-1") {
+          treasuryApproved.resolve();
+          await treasurySaved.promise;
+        }
+        return await derive(name);
+      });
+      return vault;
+    });
+
+    const result = await setupSwarm({
+      ...opts,
+      pollDeviceLink: async (args) => {
+        if (args.start.clientId === "agent_team-treasury") {
+          await treasuryApproved.promise;
+        }
+        return await poll(args);
+      },
+      saveAgentLink: async (args) => {
+        const saving = saveAgentLink(args);
+        if (args.wallet === "team-treasury") treasurySaved.resolve(saving);
+        return await saving;
+      },
+    });
+
+    expect(open).toHaveBeenCalled();
+    const outcomes = await Promise.all(result.completions.values());
+    expect(outcomes.map((outcome) => outcome.linked)).toEqual([true, true, true]);
+    const status = await swarmStatus({ ...opts, balanceReader: async () => 0n });
+    expect([status.treasury.linked, ...status.members.map((member) => member.linked)]).toEqual([
+      true,
+      true,
+      true,
+    ]);
   });
 
   it("refuses a foreign account name without changing its caps or ceiling, then caps created accounts once on retry", async () => {

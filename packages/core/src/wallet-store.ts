@@ -264,6 +264,16 @@ const TRASHED_NAME_PATTERN = /^(.+)-(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z
 export const VAULT_LOCKED_MESSAGE =
   "The vault is locked. Run vapi vault unlock, or set VAPI_VAULT_PASSWORD.";
 
+interface VaultEntry {
+  readonly vault: Vault;
+  readonly key: Uint8Array;
+  users: number;
+  retired: boolean;
+}
+
+type VaultOpenOptions =
+  { create: true; phrase?: string } | { create: false; missingMessage: string };
+
 /**
  * The wallets on this machine: a vault of keys, a registry of settings, and the
  * rules for picking the wallet a command acts on.
@@ -285,8 +295,7 @@ export class WalletStore {
   private readonly environment: NodeJS.ProcessEnv;
   private readonly passphraseResolver: PassphraseResolver;
   private readonly audit: (record: AuditRecord) => Promise<unknown>;
-  private cachedVault: Vault | undefined;
-  private vaultKey: Uint8Array | undefined;
+  private cachedVault: VaultEntry | undefined;
   private balanceProbe: WalletBalanceReader | undefined;
 
   private constructor(
@@ -320,20 +329,21 @@ export class WalletStore {
 
     if ((await legacyKeystoreNames(home)).length > 0) {
       try {
-        const opened = await store.openVault({ create: true });
-        const migration = await migrateKeystores({
-          home,
-          vault: opened.vault,
-          resolvePassphrase: store.passphraseResolver,
-          audit: store.audit,
-          now: () => store.now(),
+        await store.withVault({ create: true }, async ({ vault }) => {
+          const migration = await migrateKeystores({
+            home,
+            vault,
+            resolvePassphrase: store.passphraseResolver,
+            audit: store.audit,
+            now: () => store.now(),
+          });
+          if (migration.imported.length > 0) {
+            const imported = new Set(migration.imported);
+            await store.registerMissingVaultAccounts(
+              vault.accounts().filter((account) => imported.has(account.name)),
+            );
+          }
         });
-        if (migration.imported.length > 0) {
-          const imported = new Set(migration.imported);
-          await store.registerMissingVaultAccounts(
-            opened.vault.accounts().filter((account) => imported.has(account.name)),
-          );
-        }
       } catch (error) {
         if (!isLockedVaultError(error)) throw error;
       }
@@ -404,17 +414,14 @@ export class WalletStore {
 
   /**
    * Re-reads `wallets.json` for a long-running process such as the MCP server.
-   * Unlike `reload`, it never zeroes the cached vault key, because a payment in
-   * flight may still be signing with it. When accounts were added elsewhere the
-   * cached vault is forgotten, so the next unlock reads the vault file again.
+   * When accounts were added elsewhere, the next unlock reads the vault file
+   * again. Constructing a signer holds a vault lease. In-flight payments can
+   * keep signing because each returned signer holds its own private key.
    */
   async refreshRegistry(): Promise<WalletRegistry> {
     const registry = await this.readRegistry();
     const known = new Set(this.names());
-    if (Object.keys(registry.wallets).some((name) => !known.has(name))) {
-      this.cachedVault = undefined;
-      this.vaultKey = undefined;
-    }
+    if (Object.keys(registry.wallets).some((name) => !known.has(name))) this.dropVaultCache();
     this.registry = registry;
     return this.snapshot();
   }
@@ -485,8 +492,7 @@ export class WalletStore {
     if ((await this.readVaultUnlocked()) !== undefined) {
       throw new KeystoreError("A vault already exists in this home.");
     }
-    await this.openVault({ create: true });
-    this.dropVaultCache();
+    await this.withVault({ create: true }, () => this.dropVaultCache());
   }
 
   /**
@@ -526,25 +532,28 @@ export class WalletStore {
       async () => {
         await this.reload();
         const path = await this.prepareNewWallet(nameToCreate);
-        const opened = await this.openVault({
-          create: true,
-          ...(options.phrase === undefined ? {} : { phrase: options.phrase }),
-        });
-        if (opened.created || options.phrase === undefined) {
-          await opened.vault.deriveAccount(nameToCreate);
-        } else {
-          const seed = phraseToSeed(options.phrase);
-          try {
-            await opened.vault.importAccount(
-              nameToCreate,
-              deriveEvmPrivateKey(seed, "m/44'/60'/0'/0/0"),
-            );
-          } finally {
-            seed.fill(0);
-          }
-        }
-        const account = await opened.vault.signer(nameToCreate);
-        const recoveryPhrase = await opened.vault.phrase();
+        const { account, recoveryPhrase } = await this.withVault(
+          { create: true, ...(options.phrase === undefined ? {} : { phrase: options.phrase }) },
+          async ({ vault, created }) => {
+            if (created || options.phrase === undefined) {
+              await vault.deriveAccount(nameToCreate);
+            } else {
+              const seed = phraseToSeed(options.phrase);
+              try {
+                await vault.importAccount(
+                  nameToCreate,
+                  deriveEvmPrivateKey(seed, "m/44'/60'/0'/0/0"),
+                );
+              } finally {
+                seed.fill(0);
+              }
+            }
+            return {
+              account: await vault.signer(nameToCreate),
+              recoveryPhrase: await vault.phrase(),
+            };
+          },
+        );
         const entry = await this.registerWallet(nameToCreate, options);
         return {
           name: nameToCreate,
@@ -573,16 +582,17 @@ export class WalletStore {
       async () => {
         await this.reload();
         const path = await this.prepareNewWallet(nameToImport);
-        const opened = await this.openVault({ create: true });
-        try {
-          await opened.vault.importAccount(nameToImport, privateKey as `0x${string}`);
-        } catch (error) {
-          if (error instanceof VaultError && error.code === "bad_key") {
-            throw new KeystoreError("The imported private key is not valid.", { cause: error });
+        const account = await this.withVault({ create: true }, async ({ vault }) => {
+          try {
+            await vault.importAccount(nameToImport, privateKey as `0x${string}`);
+          } catch (error) {
+            if (error instanceof VaultError && error.code === "bad_key") {
+              throw new KeystoreError("The imported private key is not valid.", { cause: error });
+            }
+            throw error;
           }
-          throw error;
-        }
-        const account = await opened.vault.signer(nameToImport);
+          return await vault.signer(nameToImport);
+        });
         const entry = await this.registerWallet(nameToImport, options);
         return { name: nameToImport, path, entry, account };
       },
@@ -617,34 +627,30 @@ export class WalletStore {
       (account) => account.name === wallet.name,
     );
     if (vaultHasAccount === true) {
-      const opened = await this.openVault({ create: false });
-      if (opened === undefined) {
-        throw new KeystoreError(`No key for wallet ${wallet.name} in the vault.`);
-      }
-      return await opened.vault.signer(wallet.name);
+      return await this.withVault(
+        { create: false, missingMessage: `No key for wallet ${wallet.name} in the vault.` },
+        async ({ vault }) => await vault.signer(wallet.name),
+      );
     }
 
     const legacyExists = await pathExists(wallet.path);
     if (legacyExists) {
-      const opened = await this.openVault({ create: true });
-      const migration = await migrateKeystores({
-        home: this.home,
-        vault: opened.vault,
-        resolvePassphrase: async () => passphrase,
-        audit: this.audit,
-        now: () => this.now(),
-        only: [wallet.name],
-      });
-      if (migration.imported.includes(wallet.name)) {
-        return await opened.vault.signer(wallet.name);
-      }
-      if (
-        migration.skipped.some(
+      const signer = await this.withVault({ create: true }, async ({ vault }) => {
+        const migration = await migrateKeystores({
+          home: this.home,
+          vault,
+          resolvePassphrase: async () => passphrase,
+          audit: this.audit,
+          now: () => this.now(),
+          only: [wallet.name],
+        });
+        if (migration.imported.includes(wallet.name)) return await vault.signer(wallet.name);
+        const needsPassphrase = migration.skipped.some(
           (candidate) => candidate.name === wallet.name && candidate.reason === "passphrase_needed",
-        )
-      ) {
-        return await unlockKeystore(passphrase, wallet.path);
-      }
+        );
+        return needsPassphrase ? await unlockKeystore(passphrase, wallet.path) : undefined;
+      });
+      if (signer !== undefined) return signer;
     }
     throw new KeystoreError(`No key for wallet ${wallet.name} in the vault.`);
   }
@@ -1046,11 +1052,10 @@ export class WalletStore {
       let registryRenamed = false;
       try {
         if (storedAccount !== undefined) {
-          const opened = await this.openVault({ create: false });
-          if (opened === undefined) {
-            throw new KeystoreError(`No key for wallet ${wallet.name} in the vault.`);
-          }
-          await opened.vault.rename(wallet.name, target);
+          await this.withVault(
+            { create: false, missingMessage: `No key for wallet ${wallet.name} in the vault.` },
+            async ({ vault }) => await vault.rename(wallet.name, target),
+          );
           vaultRenamed = true;
         }
         if (storedAccount === undefined || legacyExists) {
@@ -1069,11 +1074,10 @@ export class WalletStore {
         try {
           if (legacyRenamed) await rename(targetPath, wallet.path);
           if (vaultRenamed) {
-            const opened = await this.openVault({ create: false });
-            if (opened === undefined) {
-              throw new KeystoreError(`No key for wallet ${target} in the vault.`);
-            }
-            await opened.vault.rename(target, wallet.name);
+            await this.withVault(
+              { create: false, missingMessage: `No key for wallet ${target} in the vault.` },
+              async ({ vault }) => await vault.rename(target, wallet.name),
+            );
           }
           if (registryRenamed) {
             await this.update((registry) => {
@@ -1155,25 +1159,26 @@ export class WalletStore {
       (candidate) => candidate.name === wallet.name,
     );
     if (storedAccount !== undefined) {
-      const opened = await this.openVault({ create: false });
-      if (opened === undefined) {
-        throw new KeystoreError(`No key for wallet ${wallet.name} in the vault.`);
-      }
-      this.balanceProbe =
-        options.force === true || options.balanceReader === undefined
-          ? async () => 0n
-          : options.balanceReader;
-      try {
-        await writeJsonFile(trashedPath, storedAccount);
-        try {
-          await opened.vault.removeAccount(wallet.name);
-        } catch (error) {
-          await unlink(trashedPath).catch(() => undefined);
-          throw error;
-        }
-      } finally {
-        this.balanceProbe = undefined;
-      }
+      await this.withVault(
+        { create: false, missingMessage: `No key for wallet ${wallet.name} in the vault.` },
+        async ({ vault }) => {
+          this.balanceProbe =
+            options.force === true || options.balanceReader === undefined
+              ? async () => 0n
+              : options.balanceReader;
+          try {
+            await writeJsonFile(trashedPath, storedAccount);
+            try {
+              await vault.removeAccount(wallet.name);
+            } catch (error) {
+              await unlink(trashedPath).catch(() => undefined);
+              throw error;
+            }
+          } finally {
+            this.balanceProbe = undefined;
+          }
+        },
+      );
       if (await pathExists(wallet.path)) {
         const legacyTrashedPath = join(
           this.trashDirectory,
@@ -1222,15 +1227,11 @@ export class WalletStore {
     }
     const storedAccount = await readTrashedVaultAccount(trashed.path);
     if (storedAccount !== undefined) {
-      const opened = await this.openVault({ create: false });
-      if (opened === undefined || this.vaultKey === undefined) {
-        throw new KeystoreError(`No vault exists to restore wallet ${target}.`);
-      }
-      await reinstateVaultAccount({
-        path: this.vaultPath,
-        key: this.vaultKey,
-        account: storedAccount,
-      });
+      await this.withVault(
+        { create: false, missingMessage: `No vault exists to restore wallet ${target}.` },
+        async ({ key }) =>
+          await reinstateVaultAccount({ path: this.vaultPath, key, account: storedAccount }),
+      );
       await unlink(trashed.path);
       this.dropVaultCache();
       const legacyTrashedPath = trashed.path.replace(/\.json$/u, ".legacy.json");
@@ -1395,47 +1396,37 @@ export class WalletStore {
     });
   }
 
-  private async openVault(options: {
-    create: true;
-    phrase?: string;
-  }): Promise<{ vault: Vault; created: boolean }>;
-  private async openVault(options: {
-    create: false;
-    phrase?: string;
-  }): Promise<{ vault: Vault; created: boolean } | undefined>;
-  private async openVault(options: {
-    create: boolean;
-    phrase?: string;
-  }): Promise<{ vault: Vault; created: boolean } | undefined> {
+  private async withVault<T>(
+    options: VaultOpenOptions,
+    use: (opened: { vault: Vault; key: Uint8Array; created: boolean }) => T | Promise<T>,
+  ): Promise<T> {
     const stored = await this.readVaultUnlocked();
-    if (this.cachedVault !== undefined && stored?.protected === false) {
-      return { vault: this.cachedVault, created: false };
-    }
-    if (this.cachedVault !== undefined) this.dropVaultCache();
-    if (stored === undefined) {
-      if (!options.create) return undefined;
-      const key = await loadOrCreateDeviceKey({ secrets: this.secrets });
-      try {
-        const vault = await createVault({
-          path: this.vaultPath,
-          key,
-          now: () => this.now(),
-          balanceOf: async (address) =>
-            this.balanceProbe === undefined ? 0n : await this.balanceProbe(address),
-          ...(options.phrase === undefined ? {} : { phrase: options.phrase }),
-        });
-        this.cachedVault = vault;
-        this.vaultKey = key;
-        return { vault, created: true };
-      } catch (error) {
-        key.fill(0);
-        throw error;
-      }
-    }
+    const created = stored === undefined;
+    let entry = this.cachedVault;
+    if (entry === undefined || stored?.protected !== false) {
+      this.dropVaultCache();
+      if (created && !options.create) throw new KeystoreError(options.missingMessage);
 
+      entry = await this.openVaultEntry(stored, options.create ? options.phrase : undefined);
+      this.dropVaultCache();
+      this.cachedVault = entry;
+    }
+    entry.users += 1;
+    try {
+      return await use({ vault: entry.vault, key: entry.key, created });
+    } finally {
+      entry.users -= 1;
+      if (entry.retired && entry.users === 0) entry.key.fill(0);
+    }
+  }
+
+  private async openVaultEntry(
+    stored: StoredVaultFile | undefined,
+    phrase: string | undefined,
+  ): Promise<VaultEntry> {
     let key: Uint8Array;
     try {
-      key = stored.protected
+      key = stored?.protected
         ? await unlockProtectedVault({
             path: this.vaultPath,
             secrets: this.secrets,
@@ -1450,16 +1441,18 @@ export class WalletStore {
       throw error;
     }
     try {
-      const vault = await openDeviceVault({
+      const options = {
         path: this.vaultPath,
         key,
         now: () => this.now(),
-        balanceOf: async (address) =>
+        balanceOf: async (address: `0x${string}`) =>
           this.balanceProbe === undefined ? 0n : await this.balanceProbe(address),
-      });
-      this.cachedVault = vault;
-      this.vaultKey = key;
-      return { vault, created: false };
+      };
+      const vault =
+        stored === undefined
+          ? await createVault({ ...options, ...(phrase === undefined ? {} : { phrase }) })
+          : await openDeviceVault(options);
+      return { vault, key, users: 0, retired: false };
     } catch (error) {
       key.fill(0);
       throw error;
@@ -1467,9 +1460,11 @@ export class WalletStore {
   }
 
   private dropVaultCache(): void {
-    this.vaultKey?.fill(0);
-    this.vaultKey = undefined;
+    const entry = this.cachedVault;
     this.cachedVault = undefined;
+    if (entry === undefined) return;
+    entry.retired = true;
+    if (entry.users === 0) entry.key.fill(0);
   }
 
   private async update(mutate: (registry: WalletRegistry) => void): Promise<WalletRegistry> {

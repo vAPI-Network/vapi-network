@@ -43,7 +43,7 @@ import type { SecretStore } from "./secret-store.js";
 import { readSpendLedger, readSpendLedgerRows, reserveSpend } from "./spend-policy.js";
 import type { TransferArgs, TransferResult } from "./transfer.js";
 import { loadOrCreateDeviceKey, lockVault, protectVault, VAULT_KEY_ACCOUNT } from "./vault-key.js";
-import { createVault, readVaultFileUnlocked } from "./vault.js";
+import * as vaultModule from "./vault.js";
 import {
   assertWalletName,
   ceilingCapsJson,
@@ -57,12 +57,21 @@ import {
   type WalletStoreOptions,
 } from "./wallet-store.js";
 
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 const PASSPHRASE = "correct horse battery staple";
 const PRIVATE_KEY = "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" as Hex;
 const LEGACY_ADDRESS = privateKeyToAccount(PRIVATE_KEY).address;
 const TEST_PHRASE = "test test test test test test test test test test test junk";
 const SLOW = 60_000;
 const MOVEMENT_NONCE = `0x${"11".repeat(32)}`;
+const { createVault, readVaultFileUnlocked } = vaultModule;
 
 const temporaryDirectories: string[] = [];
 const secretStores = new Map<string, SecretStore>();
@@ -120,6 +129,20 @@ async function makeHome(): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), "vapi-wallet-store-"));
   temporaryDirectories.push(directory);
   return directory;
+}
+
+function pauseSigner() {
+  const started = deferred();
+  const resume = deferred();
+  return {
+    started: started.promise,
+    resume: resume.resolve,
+    wrap: (signer: vaultModule.Vault["signer"]) => async (name: string) => {
+      started.resolve();
+      await resume.promise;
+      return await signer(name);
+    },
+  };
 }
 
 it("treats an Object.prototype name as absent until a wallet with that name exists", async () => {
@@ -560,23 +583,108 @@ describe("wallet selection", () => {
 });
 
 describe("wallet store", () => {
-  it("refreshes the registry without zeroing a vault key a signer may still hold", async () => {
+  it("retires the cached key on registry refresh and clears it after both signer constructions finish", async () => {
     const home = await makeHome();
     const server = await openStore(home);
-    await server.create("main", "");
-    await server.unlock("main", "");
-    const heldKey = (server as unknown as { vaultKey?: Uint8Array }).vaultKey;
-    expect(heldKey?.some((byte) => byte !== 0)).toBe(true);
-
+    await server.create("main", "", { phrase: TEST_PHRASE });
+    await server.reload();
     const terminal = await openStore(home);
     await terminal.create("fresh", "");
-    await server.refreshRegistry();
 
+    const first = pauseSigner();
+    const second = pauseSigner();
+    const openVault = vaultModule.openVault;
+    using open = vi.spyOn(vaultModule, "openVault").mockImplementationOnce(async (args) => {
+      const vault = await openVault(args);
+      const signer = vault.signer.bind(vault);
+      vi.spyOn(vault, "signer")
+        .mockImplementationOnce(signer)
+        .mockImplementationOnce(first.wrap(signer))
+        .mockImplementationOnce(second.wrap(signer));
+      return vault;
+    });
+    const signer = await server.unlock("main", "");
+    const message = { message: "in-flight payment" };
+    const signature = await signer.signMessage(message);
+    const key = open.mock.calls[0]![0].key;
+    const firstUnlock = server.unlock("main", "");
+    await first.started;
+    const secondUnlock = server.unlock("main", "");
+    try {
+      await second.started;
+      await server.refreshRegistry();
+      expect(key.every((byte) => byte === 0)).toBe(false);
+      first.resume();
+      await expect(firstUnlock).resolves.toMatchObject({ address: signer.address });
+      expect(key.every((byte) => byte === 0)).toBe(false);
+      second.resume();
+      await expect(secondUnlock).resolves.toMatchObject({ address: signer.address });
+      expect(key.every((byte) => byte === 0)).toBe(true);
+    } finally {
+      first.resume();
+      second.resume();
+      await Promise.allSettled([firstUnlock, secondUnlock]);
+    }
     expect(server.has("fresh")).toBe(true);
-    expect(heldKey?.some((byte) => byte !== 0)).toBe(true);
-    const fresh = await server.unlock("fresh", "");
-    const main = await server.unlock("main", "");
-    expect(fresh.address).not.toBe(main.address);
+    await expect(signer.signMessage(message)).resolves.toBe(signature);
+    expect((await server.unlock("fresh", "")).address).not.toBe(signer.address);
+    const idleKey = open.mock.lastCall![0].key;
+    await server.reload();
+    expect(idleKey.every((byte) => byte === 0)).toBe(true);
+  });
+
+  it("retires an entry replaced by a concurrent cache miss and clears each key after its own last user", async () => {
+    const home = await makeHome();
+    const store = await openStore(home);
+    const { account } = await store.create("main", "", { phrase: TEST_PHRASE });
+    await store.reload();
+
+    const pauseOpen = () => ({
+      opened: deferred<Uint8Array>(),
+      publish: deferred(),
+      signer: pauseSigner(),
+    });
+    const first = pauseOpen();
+    const second = pauseOpen();
+    const openVault = vaultModule.openVault;
+    using open = vi.spyOn(vaultModule, "openVault");
+    for (const { opened, publish, signer } of [first, second]) {
+      open.mockImplementationOnce(async (args) => {
+        const vault = await openVault(args);
+        vi.spyOn(vault, "signer").mockImplementationOnce(signer.wrap(vault.signer.bind(vault)));
+        opened.resolve(args.key);
+        await publish.promise;
+        return vault;
+      });
+    }
+
+    const firstUnlock = store.unlock("main", "");
+    const firstKey = await first.opened.promise;
+    const secondUnlock = store.unlock("main", "");
+    try {
+      const secondKey = await second.opened.promise;
+      expect(firstKey === secondKey).toBe(false);
+      first.publish.resolve();
+      await first.signer.started;
+      second.publish.resolve();
+      await second.signer.started;
+      expect(firstKey.every((byte) => byte === 0)).toBe(false);
+      first.signer.resume();
+      await expect(firstUnlock).resolves.toMatchObject({ address: account.address });
+      expect(firstKey.every((byte) => byte === 0)).toBe(true);
+
+      await store.reload();
+      expect(secondKey.every((byte) => byte === 0)).toBe(false);
+      second.signer.resume();
+      await expect(secondUnlock).resolves.toMatchObject({ address: account.address });
+      expect(secondKey.every((byte) => byte === 0)).toBe(true);
+    } finally {
+      for (const { publish, signer } of [first, second]) {
+        publish.resolve();
+        signer.resume();
+      }
+      await Promise.allSettled([firstUnlock, secondUnlock]);
+    }
   });
 
   it("reports only accounts stored in the vault", async () => {
@@ -876,7 +984,7 @@ describe("wallet store", () => {
   );
 
   it(
-    "refuses to reuse a cached protected-vault signer after the session expires",
+    "retires the protected vault on re-open while an earlier signer construction is still using it",
     async () => {
       const home = await makeHome();
       let now = new Date("2026-09-28T12:00:00.000Z");
@@ -889,14 +997,31 @@ describe("wallet store", () => {
       });
       const env: NodeJS.ProcessEnv = { VAPI_VAULT_PASSWORD: "pw" };
       const store = await openStore(home, { env, now: () => now });
-      expect((await store.unlock("main", "x")).address).toBe(created.account.address);
-
-      delete env.VAPI_VAULT_PASSWORD;
-      now = new Date("2026-09-28T20:00:00.001Z");
-      await expect(store.unlock("main", "x")).rejects.toMatchObject({
-        name: "KeystoreError",
-        message: VAULT_LOCKED_MESSAGE,
+      const paused = pauseSigner();
+      const openVault = vaultModule.openVault;
+      using open = vi.spyOn(vaultModule, "openVault").mockImplementationOnce(async (args) => {
+        const vault = await openVault(args);
+        vi.spyOn(vault, "signer").mockImplementationOnce(paused.wrap(vault.signer.bind(vault)));
+        return vault;
       });
+      const unlocking = store.unlock("main", "x");
+      try {
+        await paused.started;
+        const key = open.mock.calls[0]![0].key;
+        delete env.VAPI_VAULT_PASSWORD;
+        now = new Date("2026-09-28T20:00:00.001Z");
+        await expect(store.unlock("main", "x")).rejects.toMatchObject({
+          name: "KeystoreError",
+          message: VAULT_LOCKED_MESSAGE,
+        });
+        expect(key.every((byte) => byte === 0)).toBe(false);
+        paused.resume();
+        await expect(unlocking).resolves.toMatchObject({ address: created.account.address });
+        expect(key.every((byte) => byte === 0)).toBe(true);
+      } finally {
+        paused.resume();
+        await Promise.allSettled([unlocking]);
+      }
     },
     SLOW,
   );
@@ -1444,6 +1569,73 @@ describe("wallet store", () => {
     },
     SLOW,
   );
+
+  it("keeps the vault key of an in-flight vault change when the same store reloads concurrently", async () => {
+    const home = await makeHome();
+    const store = await openStore(home);
+    await store.create("main", PASSPHRASE);
+    await store.create("agent", PASSPHRASE);
+
+    const removed = await store.remove("agent", {
+      balanceReader: async () => {
+        await store.reload();
+        return 0n;
+      },
+    });
+
+    expect(removed.name).toBe("agent");
+    expect(store.has("agent")).toBe(false);
+    expect((await store.unlock("main", PASSPHRASE)).address).toMatch(/^0x/u);
+  });
+
+  it("restores an account when the store reloads just after vault acquisition", async () => {
+    const home = await makeHome();
+    const store = await openStore(home);
+    await store.create("main", PASSPHRASE, { phrase: TEST_PHRASE });
+    await store.importKey("agent", PASSPHRASE, PRIVATE_KEY);
+    await store.remove("agent", { force: true });
+
+    const internals = store as unknown as {
+      withVault: <T>(
+        options: { create: false; missingMessage: string },
+        use: (opened: { key: Uint8Array }) => Promise<T>,
+      ) => Promise<T>;
+    };
+    const withVault = internals.withVault.bind(store);
+    using lease = vi.spyOn(internals, "withVault").mockImplementationOnce(
+      async (options, use) =>
+        await withVault(options, async (opened) => {
+          await store.reload();
+          return await use(opened);
+        }),
+    );
+
+    await expect(store.restore("agent")).resolves.toMatchObject({ name: "agent" });
+    expect(lease).toHaveBeenCalledOnce();
+    expect((await store.unlock("agent", PASSPHRASE)).address).toBe(LEGACY_ADDRESS);
+    expect(await store.listTrash()).toEqual([]);
+  });
+
+  it("keeps the restore key until reinstatement finishes after a reload", async () => {
+    const home = await makeHome();
+    const store = await openStore(home);
+    await store.create("main", PASSPHRASE);
+    const { account } = await store.create("agent", PASSPHRASE);
+    await store.remove("agent", { force: true });
+    await store.reload();
+
+    const reinstateVaultAccount = vaultModule.reinstateVaultAccount;
+    using reinstate = vi
+      .spyOn(vaultModule, "reinstateVaultAccount")
+      .mockImplementationOnce(async (args) => {
+        await store.reload();
+        return await reinstateVaultAccount(args);
+      });
+
+    await expect(store.restore("agent")).resolves.toMatchObject({ name: "agent" });
+    expect(reinstate.mock.calls[0]![0].key.every((byte) => byte === 0)).toBe(true);
+    expect((await store.unlock("agent", PASSPHRASE)).address).toBe(account.address);
+  });
 
   it(
     "refuses removal while a swarm or unfinished movement references the account",
