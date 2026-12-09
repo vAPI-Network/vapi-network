@@ -1,3 +1,7 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { getDefaultConfig } from "@vapi-network/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type Hex } from "viem";
@@ -5,6 +9,8 @@ import { privateKeyToAccount } from "viem/accounts";
 import { z } from "zod";
 
 import { experimentalActions, registeredActions } from "../tools/experimental/actions.js";
+import { swarmActions } from "../tools/experimental/swarm.js";
+import { swarmAgentActions } from "../tools/experimental/swarm-agent.js";
 import { loopToolsForProfile } from "../tools/experimental/agent/run.js";
 import { createVapiServer } from "../server.js";
 import { TOOL_PRESENTATION } from "../tool-presentation.js";
@@ -26,6 +32,39 @@ beforeEach(() => {
 });
 
 describe("action register", () => {
+  it("keeps the public action order of earlier releases", () => {
+    expect(registeredActions.map((action) => action.name)).toEqual([
+      "call.search",
+      "call.inspect",
+      "call.pay",
+      "accounts.send",
+      ...swarmActions.map((action) => action.name),
+      "call.read",
+      ...swarmAgentActions.map((action) => action.name),
+    ]);
+  });
+
+  it.each([
+    { env: { VAPI_EXPERIMENTAL: "1" }, listed: true },
+    { env: {}, listed: false },
+  ])("decides experimental tools in createVapiServer itself ($env)", async ({ env, listed }) => {
+    const home = await mkdtemp(join(tmpdir(), "vapi-mcp-experimental-"));
+    try {
+      const server = createVapiServer({
+        account: privateKeyToAccount(PRIVATE_KEY),
+        config: getDefaultConfig(),
+        env: { ...env, VAPI_HOME: home },
+        fetchImpl: () => Promise.reject(new Error("The register test makes no network call.")),
+      });
+      const names = (await server.listTools()).tools.map((tool) => tool.name);
+      expect(names.includes("accounts.send")).toBe(listed);
+      expect(names.includes("swarm.status")).toBe(listed);
+      await server.close();
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   it("publishes every action through MCP with presentation and object output schemas only", async () => {
     const server = createVapiServer({
       experimental: true,

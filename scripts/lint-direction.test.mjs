@@ -45,6 +45,11 @@ const restricted = [
     'export const load = () => import("../experimental/swarm.js");\n',
     "no-restricted-syntax",
   ],
+  [
+    "packages/core/src/pay/x.ts",
+    "export const load = () => import(`../experimental/swarm.js`);\n",
+    "no-restricted-syntax",
+  ],
   ["packages/cli/src/commands/task/x.ts", EXPERIMENTAL_IMPORT, "no-restricted-imports"],
   [
     "packages/cli/src/commands/wallet/x.ts",

@@ -26,40 +26,38 @@ async function home(): Promise<string> {
 
 describe("experimentalEnabled", () => {
   it("is off for an empty vAPI home", async () => {
-    await expect(experimentalEnabled({ env: {}, home: await home() })).resolves.toBe(false);
+    expect(experimentalEnabled({ env: {}, home: await home() })).toBe(false);
   });
 
   it("is on with VAPI_EXPERIMENTAL=1 and off for any other value", async () => {
     const directory = await home();
-    await expect(
-      experimentalEnabled({ env: { VAPI_EXPERIMENTAL: "1" }, home: directory }),
-    ).resolves.toBe(true);
-    await expect(
-      experimentalEnabled({ env: { VAPI_EXPERIMENTAL: "true" }, home: directory }),
-    ).resolves.toBe(false);
+    expect(experimentalEnabled({ env: { VAPI_EXPERIMENTAL: "1" }, home: directory })).toBe(true);
+    expect(experimentalEnabled({ env: { VAPI_EXPERIMENTAL: "true" }, home: directory })).toBe(
+      false,
+    );
   });
 
   it("is on when a swarm file exists, and ignores swarm lock files", async () => {
     const directory = await home();
     await mkdir(join(directory, "swarms"));
     await writeFile(join(directory, "swarms", ".team.lock"), "");
-    await expect(experimentalEnabled({ env: {}, home: directory })).resolves.toBe(false);
+    expect(experimentalEnabled({ env: {}, home: directory })).toBe(false);
 
     await writeFile(join(directory, "swarms", "team.json"), "{}");
-    await expect(experimentalEnabled({ env: {}, home: directory })).resolves.toBe(true);
+    expect(experimentalEnabled({ env: {}, home: directory })).toBe(true);
   });
 
   it("is on when an agent profile exists, even one that does not parse", async () => {
     const directory = await home();
     await mkdir(join(directory, "agents"));
     await writeFile(join(directory, "agents", "researcher.json"), "not json");
-    await expect(experimentalEnabled({ env: {}, home: directory })).resolves.toBe(true);
+    expect(experimentalEnabled({ env: {}, home: directory })).toBe(true);
   });
 
   it("is on when the state cannot be read", async () => {
     const directory = await home();
     await writeFile(join(directory, "swarms"), "a file where a directory belongs");
-    await expect(experimentalEnabled({ env: {}, home: directory })).resolves.toBe(true);
+    expect(experimentalEnabled({ env: {}, home: directory })).toBe(true);
   });
 });
 

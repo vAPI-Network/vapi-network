@@ -1061,6 +1061,7 @@ async function connectedServer(
     ...options,
     account: privateKeyToAccount(PRIVATE_KEY),
     config: getDefaultConfig(),
+    env: { ...process.env, VAPI_HOME: directory, VAPI_EXPERIMENTAL: undefined },
     fetchImpl,
     ledgerPath: join(directory, "ledger.json"),
     receiptsPath: join(directory, "receipts.jsonl"),

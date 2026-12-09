@@ -14,6 +14,11 @@ const EXPERIMENTAL_DYNAMIC_IMPORT_SYNTAX = [
     message: EXPERIMENTAL_IMPORT_MESSAGE,
   },
   {
+    selector:
+      "ImportExpression > TemplateLiteral.source[expressions.length=0] > TemplateElement[value.raw=/(^|\\/)experimental(\\/|$)/]",
+    message: EXPERIMENTAL_IMPORT_MESSAGE,
+  },
+  {
     selector: "TSImportType[source.value=/(^|\\/)experimental(\\/|$)/]",
     message: EXPERIMENTAL_IMPORT_MESSAGE,
   },

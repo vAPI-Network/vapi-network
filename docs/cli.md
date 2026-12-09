@@ -20,7 +20,7 @@ API hits can include health and cheaper or healthier alternatives; inspect can
 include response schemas and an example request. Search, inspect and pay JSON
 results include zero to four next-action hints.
 
-`vapi help` lists the main commands. `vapi help all` adds every other command, and `vapi help experimental` lists the [experimental](#experimental) ones. `--json` returns `{ command, topic, help }`, where `topic` is `main`, `all` or `experimental`.
+`vapi help` lists the main commands. `vapi help all` adds the other supported commands, and `vapi help experimental` lists the [experimental](#experimental) ones. `--json` returns `{ command, topic, help }`, where `topic` is `main`, `all` or `experimental`.
 
 Protected-vault access and legacy secret-store commands are documented in the [wallet guide](./wallets.md).
 

@@ -162,7 +162,7 @@ export type VapiServerOptions = {
   runtime?: Runtime | undefined;
   /** Stop-only adapter resolution; it never enables remote startup over MCP. */
   runtimeForStop?: (kind: Runtime["kind"]) => Runtime;
-  /** Registers `accounts.send` and the `swarm.*` tools. startStdioServer decides it when unset. */
+  /** Registers `accounts.send` and the `swarm.*` tools. Unset: on with VAPI_EXPERIMENTAL=1 or swarm/agent state in the home. */
   experimental?: boolean | undefined;
 };
 
@@ -1109,7 +1109,14 @@ export function createVapiServer(options: VapiServerOptions = {}) {
       ),
   );
 
-  if (options.experimental === true) {
+  const env = options.env ?? process.env;
+  const experimental =
+    options.experimental ??
+    experimentalEnabled({
+      env,
+      home: options.store?.home ?? getVapiPaths(env.VAPI_HOME?.trim() || undefined).directory,
+    });
+  if (experimental) {
     registerExperimentalTools(server, {
       options,
       context: actionContext,
@@ -1239,14 +1246,7 @@ function withDeprecation<T extends { content: Array<{ type: "text"; text: string
 }
 
 export async function startStdioServer(options: VapiServerOptions) {
-  const env = options.env ?? process.env;
-  const experimental =
-    options.experimental ??
-    (await experimentalEnabled({
-      env,
-      home: options.store?.home ?? getVapiPaths(env.VAPI_HOME?.trim() || undefined).directory,
-    }));
-  const server = createVapiServer({ ...options, experimental });
+  const server = createVapiServer(options);
   server.connectStdio();
   return server;
 }

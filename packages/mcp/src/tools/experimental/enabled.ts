@@ -1,4 +1,4 @@
-import { readdir } from "node:fs/promises";
+import { readdirSync } from "node:fs";
 
 import { getVapiPaths, isMissingFile, swarmsDirectory } from "@vapi-network/core";
 
@@ -12,14 +12,11 @@ export type ExperimentalEnabledOptions = {
  * names only, so it needs no passphrase; a read error counts as enabled
  * because hiding the tools from an existing swarm user would strand them.
  */
-export async function experimentalEnabled({
-  env,
-  home,
-}: ExperimentalEnabledOptions): Promise<boolean> {
+export function experimentalEnabled({ env, home }: ExperimentalEnabledOptions): boolean {
   if (env.VAPI_EXPERIMENTAL === "1") return true;
   try {
     for (const directory of [swarmsDirectory(home), getVapiPaths(home).agentsDir]) {
-      if ((await jsonFiles(directory)).length > 0) return true;
+      if (jsonFiles(directory).length > 0) return true;
     }
     return false;
   } catch {
@@ -27,9 +24,9 @@ export async function experimentalEnabled({
   }
 }
 
-async function jsonFiles(directory: string): Promise<string[]> {
+function jsonFiles(directory: string): string[] {
   try {
-    return (await readdir(directory)).filter((name) => name.endsWith(".json"));
+    return readdirSync(directory).filter((name) => name.endsWith(".json"));
   } catch (error) {
     if (isMissingFile(error)) return [];
     throw error;
