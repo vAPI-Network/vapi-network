@@ -76,7 +76,7 @@ const ACCOUNTS_USAGE =
 const ADD_USAGE = "Usage: vapi accounts add <name> [--label <text>] [--no-link] [--json]";
 const IMPORT_USAGE =
   "Usage: vapi accounts import <name> [--keystore <path> | --key-file <path>] [--label <text>] [--json]";
-const PRIVATE_KEY_ARGV_REFUSAL =
+export const PRIVATE_KEY_ARGV_REFUSAL =
   "Private keys never go in argv. Use the private-key prompt, --key-file, or --keystore.";
 const LEGACY_NOTICE = "vapi accounts --enable is a legacy form and will move in a later release.";
 const SOLANA_VAULT_UNAVAILABLE = "Solana keys are not part of the device vault yet.";
@@ -358,9 +358,7 @@ export async function accountsImportCommand(
   io: CliIo,
   dependencies: CliDependencies,
 ): Promise<void> {
-  if (argv.some((argument) => argument === "--key" || argument.startsWith("--key="))) {
-    throw new UsageError(PRIVATE_KEY_ARGV_REFUSAL);
-  }
+  assertNoPrivateKeyFlag(argv);
   const parsed = parseArguments(argv, {
     valueOptions: new Set(["--keystore", "--key-file", "--label"]),
     maximumPositionals: 2,
@@ -397,6 +395,12 @@ export async function accountsImportCommand(
     { account: imported.name, address, imported: true, warning },
     [`Account ${imported.name} imported: ${address}`, warning].join("\n"),
   );
+}
+
+export function assertNoPrivateKeyFlag(argv: readonly string[]): void {
+  if (argv.some((argument) => argument === "--key" || argument.startsWith("--key="))) {
+    throw new UsageError(PRIVATE_KEY_ARGV_REFUSAL);
+  }
 }
 
 export async function accountsRenameCommand(
@@ -1014,7 +1018,7 @@ async function networkAccountsCommand(
   outputForWallet(io, json, target, { accounts }, formatNetworkAccounts(accounts));
 }
 
-function secretPrompt(dependencies: CliDependencies): (prompt: string) => Promise<string> {
+export function secretPrompt(dependencies: CliDependencies): (prompt: string) => Promise<string> {
   return dependencies.prompts?.secret ?? ((prompt) => promptForSecret(prompt));
 }
 

@@ -12,7 +12,7 @@ import { HELP, runCli, type CliIo } from "./cli.js";
 
 /** Commands `runCli` answers before its switch, so they have no `case` label. */
 const PRE_SWITCH_COMMANDS = ["version", "help"] as const;
-const HIDDEN_ALIASES = ["wallet"] as const;
+const HIDDEN_ALIASES = ["init", "wallet"] as const;
 
 /** An option no command defines, used to prove a command name is routed at all. */
 const UNKNOWN_OPTION = "--vapi-alignment-probe";
@@ -63,7 +63,9 @@ describe("the help text and runCli list the same commands", () => {
   });
 
   it("advertises only supported vault networks and explains Solana discovery", () => {
-    const setupLines = HELP.split("\n").filter((line) => /^ {2}vapi (?:init|import)\b/u.test(line));
+    const setupLines = HELP.split("\n").filter((line) =>
+      /^ {2}vapi (?:setup|import)\b/u.test(line),
+    );
     expect(setupLines).toHaveLength(2);
     for (const line of setupLines) {
       expect(line).toContain("--networks <base,arc>");

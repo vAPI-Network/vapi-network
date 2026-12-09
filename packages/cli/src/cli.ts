@@ -16,7 +16,6 @@ import { RouterClientError } from "@vapi-network/core/router-client";
 import { formatEther } from "viem";
 
 import {
-  DEFAULT_WALLET_NAME,
   DocsError,
   KeystoreError,
   MARKETPLACE_EXECUTION_METHODS,
@@ -26,8 +25,6 @@ import {
   SwarmError,
   SweepGasError,
   TransferError,
-  VAULT_KEY_ACCOUNT,
-  WalletStore,
   aggregateStats,
   assertWalletName,
   checkReceiptSettlement,
@@ -37,7 +34,6 @@ import {
   enableDefaultNetwork,
   explorerTransactionUrl,
   filterReceiptsByRange,
-  formatLegacyRegistryRewrites,
   formatListingFee,
   formatUsdc,
   fundingPageUrl,
@@ -46,11 +42,8 @@ import {
   getVapiPaths,
   isMirroredHit,
   isNetworkConfigured,
-  listAccounts,
   listUnfinishedMovements,
   loadConfig,
-  migrateLegacyRegistryConfig,
-  migrateLegacyVapiHome,
   readReceipts,
   readSearchEvents,
   receiptWallet,
@@ -66,7 +59,6 @@ import {
   withAccountMovementLock,
   writeDefaultConfig,
   writeJsonAtomic,
-  type AccountInfo,
   type ListingConformance,
   type ListingHealth,
   type ListingLiveness,
@@ -74,7 +66,6 @@ import {
   type MarketplaceDiscoveryPage,
   type SpendCaps,
   type VapiConfig,
-  type WalletInfo,
   type WalletName,
 } from "@vapi-network/core";
 // The registry key lives behind its own entry point, like the secrets above:
@@ -105,12 +96,11 @@ import {
 } from "@vapi-network/mcp";
 import { accountsAddCommand, accountsCapsCommand, accountsCommand } from "./accounts.js";
 import { agentCommand } from "./agent.js";
-import { detectColorLevel, renderBanner } from "./brand.js";
 import { checkX402, formatCheckReport } from "./check.js";
 import { autoUploadBackup } from "./cloud-backup.js";
 import { claudeCommand, codexCommand } from "./code-launch.js";
 import { codeCommand } from "./code.js";
-import { dashboardCommand, offerDashboardLink } from "./dashboard.js";
+import { dashboardCommand } from "./dashboard.js";
 import { docsCommand } from "./docs.js";
 import { formatIdentityLines } from "./identity.js";
 import { loginCommand, logoutCommand, whoamiCommand } from "./login.js";
@@ -209,8 +199,7 @@ const HELP_HEADING = "vAPI Network";
 export const HELP = `${HELP_HEADING}
 
 Usage:
-  vapi init [--networks <base,arc>] [--no-link] [--json]
-  vapi setup [--no-cloud-backup] [--accounts <n>] [--json]
+  vapi setup [--yes] [--no-link] [--import] [--networks <base,arc>] [--accounts <n>] [--no-cloud-backup] [--json]
   vapi accounts [--all] [--json]
   vapi accounts add <name> [--label <text>] [--no-link] [--json]
   vapi accounts import <name> [--keystore <path> | --key-file <path>] [--label <text>] [--json]
@@ -345,7 +334,7 @@ Usage:
   vapi version [--json]
   vapi help [--json]
 
-\`vapi init\`, \`vapi wallet create\` and \`vapi mcp install\` offer to link the wallet to your vAPI dashboard. Use \`--no-link\` to skip the prompt.
+\`vapi setup\` offers to link your wallet to your vAPI account. Use \`--no-link\` for a local wallet. With \`--json\` or without a terminal, setup prompts for nothing. It links only with \`--yes\` and without \`--no-link\`.
 
 Every command that touches a wallet takes \`--account <name>\`, falls back to \`VAPI_WALLET\`, then to the default account set by \`vapi accounts use\`, and names the wallet it used on its first line.
 
@@ -448,10 +437,8 @@ export async function runCli(
         exitCode = 0;
         break;
       case "init":
-        await initCommand(args.slice(1), json, io, dependencies);
-        exitCode = 0;
-        break;
       case "setup":
+        if (command === "init") io.stderr("vapi init is now vapi setup.");
         await setupCommand(args.slice(1), json, io, dependencies);
         exitCode = 0;
         break;
@@ -742,9 +729,7 @@ export function shouldAutoUploadBackup(args: readonly string[]): boolean {
   if (command === "router") {
     return subcommand === "buy" && args.includes("--auto");
   }
-  return (
-    command === "setup" || command === "import" || command === "login" || command === "restore"
-  );
+  return ["setup", "init", "import", "login", "restore"].includes(command ?? "");
 }
 
 export function shouldAutoUploadAfterFailure(args: readonly string[]): boolean {
@@ -753,136 +738,6 @@ export function shouldAutoUploadAfterFailure(args: readonly string[]): boolean {
   }
   if (args[0] === "accounts") return args[1] === "add" || args[1] === "distribute";
   return args[0] === "wallet" && args[1] === "add";
-}
-
-/**
- * Creates the first wallet of a machine, `main`, together with the config. A
- * home that already has wallets is not an error: init says so and lists them,
- * without ever costing a passphrase prompt or touching an existing key.
- */
-async function initCommand(
-  argv: string[],
-  json: boolean,
-  io: CliIo,
-  dependencies: CliDependencies,
-): Promise<void> {
-  const parsed = parseArguments(argv, {
-    valueOptions: new Set(["--networks"]),
-    booleanOptions: new Set(["--no-link"]),
-    maximumPositionals: 0,
-  });
-  const networks = parseInitNetworks(parsed.one("--networks") ?? "base");
-  if (networks.includes("solana")) throw new UsageError(SOLANA_VAULT_UNAVAILABLE);
-  const enableArc = networks.includes("arc");
-  if (!json) showBanner(io);
-  const paths = getVapiPaths();
-  if (!process.env.VAPI_HOME?.trim()) {
-    await migrateLegacyVapiHome({ targetDirectory: paths.directory, notice: io.stderr });
-  }
-  // WalletStore.open moves a 0.2.x keystore.json into wallets/main.json, so an
-  // upgraded home is never mistaken for an empty one.
-  const store = await openWalletStore(dependencies);
-  if (store.names().length > 0) {
-    await reportExistingWallets(store, json, io, dependencies);
-    return;
-  }
-
-  if (!json) io.stdout(CUSTODY_NOTICE);
-  const created = await store.create(DEFAULT_WALLET_NAME, "");
-  await recordAudit(dependencies, "wallet.create", { wallet: created.name });
-  const account = created.account;
-  // Before any network call: the phrase must survive a registry outage.
-  if (!json) await showRecoveryPhrase(created.recoveryPhrase, io, dependencies);
-  if (!(await fileExists(paths.config))) {
-    await writeDefaultConfig(paths.config, process.env, { networks });
-  } else {
-    if (enableArc) await enableDefaultNetwork("arc", paths.config);
-  }
-  const configRewrites = await migrateLegacyRegistryConfig(paths.config);
-
-  const config = await readConfig(paths.config, io);
-  const accounts = await listAccounts({
-    address: account.address,
-    ...(account.solana ? { solanaAddress: account.solana.address } : {}),
-    config,
-    ...(dependencies.fetchImpl ? { fetchImpl: dependencies.fetchImpl } : {}),
-  });
-  const result = {
-    wallet: created.name,
-    address: account.address,
-    accounts,
-    config: paths.config,
-    vault: join(paths.directory, "vault.json"),
-    ...(configRewrites.length > 0 ? { configRewrites } : {}),
-    custody: "self",
-    warning: CUSTODY_NOTICE,
-    recoveryPhrase: "hidden",
-    message: "vAPI wallet created. Its encrypted key stays on this machine.",
-    nextSteps: buildNextSteps(account.address),
-  };
-  if (json) {
-    const link = await offerDashboardLink({
-      name: created.name,
-      json,
-      noLink: parsed.has("--no-link"),
-      io,
-      dependencies,
-    });
-    io.stdout(JSON.stringify({ ...result, ...link }));
-    return;
-  }
-
-  if (configRewrites.length > 0) io.stdout(formatLegacyRegistryRewrites(configRewrites));
-  io.stdout(walletHeader({ name: created.name, address: account.address }));
-  io.stdout(result.message);
-  io.stdout(`Address: ${result.address}`);
-  io.stdout(
-    "Fund the EVM address with USDC and a little ETH for gas on Base mainnet (eip155:8453).",
-  );
-  if (account.solana) {
-    io.stdout(`Solana address: ${account.solana.address}`);
-    io.stdout(
-      "Fund it with Solana USDC; x402 fees are facilitator-sponsored, while sweeps need a little SOL.",
-    );
-  }
-  io.stdout(`Config: ${paths.config}`);
-  io.stdout(`Vault: ${result.vault}`);
-  io.stdout(formatAccounts(accounts));
-  io.stdout("");
-  io.stdout(result.nextSteps.join("\n"));
-  await offerDashboardLink({
-    name: created.name,
-    json,
-    noLink: parsed.has("--no-link"),
-    io,
-    dependencies,
-  });
-}
-
-const INIT_ALREADY_DONE = "This machine already has a wallet, so vapi init created nothing.";
-
-/** What `vapi init` says on a home that is already set up. */
-async function reportExistingWallets(
-  store: WalletStore,
-  json: boolean,
-  io: CliIo,
-  dependencies: CliDependencies,
-): Promise<void> {
-  const wallets = await store.list();
-  const unlocked = await unlockedWallets(store, wallets, dependencies);
-  if (json) {
-    io.stdout(
-      JSON.stringify({
-        ...walletListResult(store, wallets, unlocked),
-        message: INIT_ALREADY_DONE,
-      }),
-    );
-    return;
-  }
-  io.stdout(INIT_ALREADY_DONE);
-  io.stdout(formatWalletList(wallets, unlocked));
-  io.stdout("");
-  io.stdout("Add another account with vapi accounts add <name>.");
 }
 
 const WALLET_ALIAS_NOTICE = "vapi wallet is now vapi accounts.";
@@ -916,40 +771,6 @@ async function walletCommand(
   await accountsCommand([mapped, ...rest], json, io, dependencies);
 }
 
-/**
- * Which wallets an agent can already pay from without a prompt: the ones whose
- * passphrase is in the OS secret store. Asking never reads the passphrase
- * itself, and a platform or a keyring that cannot answer simply reports none.
- */
-async function unlockedWallets(
-  walletsStore: WalletStore,
-  wallets: readonly { name: string }[],
-  dependencies: CliDependencies,
-): Promise<Set<string>> {
-  const secrets = getSecretStore(dependencies);
-  const unlocked = new Set<string>();
-  if (!secrets.available) return unlocked;
-  try {
-    const vaultKeyAvailable = await secrets.has(VAULT_KEY_ACCOUNT);
-    for (const wallet of wallets) {
-      if (await walletsStore.hasVaultAccount(wallet.name)) {
-        if (vaultKeyAvailable) unlocked.add(wallet.name);
-      } else if (await secrets.has(wallet.name)) {
-        unlocked.add(wallet.name);
-      }
-    }
-  } catch {
-    // An unreachable keyring is reported as "not unlocked", never as a
-    // failure of the listing itself.
-  }
-  return unlocked;
-}
-
-/**
- * Creates another wallet on this machine, with the same custody notice and
- * the same one-time phrase as `vapi init`.
- * No network call: a fresh wallet has nothing to look up.
- */
 export async function walletCreateCommand(
   argv: string[],
   json: boolean,
@@ -1042,53 +863,6 @@ function capsInUsd(caps: SpendCaps): { perCallUsd: string; perDayUsd: string } {
 function formatCaps(caps: SpendCaps): string {
   const usd = capsInUsd(caps);
   return `${usd.perCallUsd} USD per call, ${usd.perDayUsd} USD per day`;
-}
-
-function walletListResult(
-  store: WalletStore,
-  wallets: readonly WalletInfo[],
-  unlocked: ReadonlySet<string>,
-): { default: string | null; vault: string; wallets: unknown[] } {
-  return {
-    default: store.defaultName ?? null,
-    vault: join(store.home, "vault.json"),
-    wallets: wallets.map((wallet) => ({
-      name: wallet.name,
-      ...(wallet.address === undefined ? {} : { address: wallet.address }),
-      ...(wallet.solanaAddress === undefined ? {} : { solanaAddress: wallet.solanaAddress }),
-      isDefault: wallet.isDefault,
-      unlocked: unlocked.has(wallet.name),
-      ...(wallet.label === undefined ? {} : { label: wallet.label }),
-      createdAt: wallet.createdAt,
-      spendCaps: wallet.spendCaps,
-      ...capsInUsd(wallet.spendCaps),
-    })),
-  };
-}
-
-/**
- * One row per wallet: the default marked, the caps in dollars, whether an
- * agent can already unlock it, and the label last.
- */
-function formatWalletList(wallets: readonly WalletInfo[], unlocked: ReadonlySet<string>): string {
-  if (wallets.length === 0) return "No wallets yet. Run vapi init.";
-  return [
-    "  NAME\tADDRESS\tPER-CALL USD\tPER-DAY USD\tUNLOCKED\tLABEL",
-    ...wallets.map((wallet) => {
-      const usd = capsInUsd(wallet.spendCaps);
-      return [
-        `${wallet.isDefault ? "*" : " "} ${wallet.name}`,
-        wallet.address ?? "unreadable",
-        usd.perCallUsd,
-        usd.perDayUsd,
-        unlocked.has(wallet.name) ? "yes" : "no",
-        wallet.label ?? "",
-      ].join("\t");
-    }),
-    "",
-    "* is the default wallet. Change it with vapi accounts use <name>.",
-    "UNLOCKED says whether an agent can pay from it without a prompt; see vapi unlock.",
-  ].join("\n");
 }
 
 /**
@@ -2152,59 +1926,6 @@ function formatFund(address: string, url: string, opened: boolean): string {
     "The page takes a card via Coinbase (needs a Coinbase account; US guest checkout), a transfer from MetaMask/Coinbase Wallet/WalletConnect, or a bridge from another chain. vAPI never holds your funds.",
     ONRAMP_FALLBACK_INSTRUCTIONS,
   ].join("\n");
-}
-
-function buildNextSteps(address: string): string[] {
-  return [
-    formatNextStep("Address", address, "(copy this to fund it)"),
-    formatNextStep("Back up", "vapi backup", "(write the 12 words down; vAPI cannot recover them)"),
-    formatNextStep("Fund", "vapi fund", "(card via Coinbase, a wallet transfer, or a bridge)"),
-    formatNextStep("Search", 'vapi search "weather"'),
-    formatNextStep("Pay", "vapi pay <ref> --max 0.02"),
-    formatNextStep(
-      "Agent",
-      'add {"command":"npx","args":["-y","vapi-network@latest","mcp"]} to your MCP config',
-    ),
-  ];
-}
-
-function formatNextStep(label: string, value: string, note?: string): string {
-  const step = `${label.padEnd(10)}${value}`;
-  return note === undefined ? step : `${step.padEnd(52)} ${note}`;
-}
-
-/** Print the welcome banner once; it adapts to the terminal's width and colour support. */
-function showBanner(io: CliIo): void {
-  io.stdout(
-    renderBanner({
-      version: CLI_VERSION,
-      colorLevel: detectColorLevel(),
-      columns: process.stdout.columns,
-    }),
-  );
-}
-
-function formatAccounts(accounts: readonly AccountInfo[]): string {
-  if (accounts.length === 0) return "No configured network accounts.";
-  return accounts
-    .map((account) => {
-      const lines = [`${account.name} (${account.caip2})`, `  Address: ${account.address}`];
-      lines.push(
-        account.usdcBalance
-          ? `  USDC: ${account.usdcBalance.formatted} (${account.usdcBalance.atomic} atomic)`
-          : "  USDC: unavailable",
-      );
-      if (account.gasTokenBalance) {
-        lines.push(
-          `  ${account.gasTokenBalance.symbol}: ${account.gasTokenBalance.formatted} (${account.gasTokenBalance.atomic} atomic)`,
-        );
-      }
-      if (account.depositUrl) lines.push(`  Deposit: ${account.depositUrl}`);
-      if (account.depositInstructions) lines.push(`  ${account.depositInstructions}`);
-      if (account.error) lines.push(`  Balance error: ${account.error}`);
-      return lines.join("\n");
-    })
-    .join("\n");
 }
 
 function formatSupportReport(result: Awaited<ReturnType<typeof createSupportReport>>): string {

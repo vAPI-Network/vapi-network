@@ -2,38 +2,58 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
+  ARC_MAINNET_CAIP2,
   DEFAULT_WALLET_NAME,
   MAX_RESTORE_ACCOUNTS,
   chooseSecretBackend,
+  enableDefaultNetwork,
   getVapiPaths,
+  isNetworkConfigured,
+  loadConfig,
   loadOrCreateDeviceKey,
+  migrateLegacyRegistryConfig,
+  migrateLegacyVapiHome,
   osSecretStore,
-  promptForSecret,
   restoreVault,
   validateRecoveryPhrase,
   writeDefaultConfig,
   type VapiConfig,
 } from "@vapi-network/core";
+import { AgentLinkError } from "@vapi-network/core/agent-link";
 
-import { UsageError, parseArguments } from "./args.js";
+import {
+  PRIVATE_KEY_ARGV_REFUSAL,
+  accountsImportCommand,
+  assertNoPrivateKeyFlag,
+  secretPrompt,
+} from "./accounts.js";
+import { UsageError, parseArguments, parseInitNetworks } from "./args.js";
 import { baseUsdcBalanceReader } from "./balance-reader.js";
 import {
   getEnvironment,
+  getLinePrompt,
   isInteractive,
-  promptForLine,
+  isStdinInteractive,
   readConfig,
   type CliDependencies,
   type CliIo,
 } from "./cli-context.js";
-import { cloudBackupSetupChoice } from "./cloud-backup.js";
-import { runLoginFlow } from "./login.js";
+import { cloudBackupStatus } from "./cloud-backup.js";
+import { lookupWalletIdentity, runLoginFlow, shortAddress } from "./login.js";
 import { fileExists } from "./platform.js";
-import { CUSTODY_NOTICE, showRecoveryPhrase } from "./recovery-phrase.js";
-import { collectStatus, renderStatusScreen } from "./status.js";
-import { getSecretStore, openWalletStore, recordAudit } from "./wallet-session.js";
+import { CUSTODY_NOTICE } from "./recovery-phrase.js";
+import {
+  SOLANA_VAULT_UNAVAILABLE,
+  getSecretStore,
+  openWalletStore,
+  recordAudit,
+  walletHeader,
+} from "./wallet-session.js";
 
-const SETUP_ARGUMENT_ERROR = `vapi setup accepts only --no-cloud-backup and --accounts <n> (1-${MAX_RESTORE_ACCOUNTS}); a recovery phrase is typed at the prompt, never passed on the command line.`;
-const VAULT_CHOICE = "Create a new vault, or restore one from a recovery phrase? [new/restore] ";
+const SETUP_ARGUMENT_ERROR = `vapi setup accepts --yes, --no-link, --import, --networks <base,arc>, --no-cloud-backup and --accounts <n> (1-${MAX_RESTORE_ACCOUNTS}). Type a recovery phrase at the hidden prompt.`;
+const WALLET_CHOICE = "Create a new wallet, or restore one from a recovery phrase? [new/restore] ";
+const LINK_CHOICE = "Link this wallet to your vAPI account? [Y/n] ";
+const LOGIN_HINT = "Not linked. Run vapi login to link it to your vAPI account.";
 
 type SetupResult = {
   vault: "created" | "restored" | "existing";
@@ -41,7 +61,7 @@ type SetupResult = {
   address: string;
   linked: boolean;
   steps: string[];
-  cloudBackup: "on" | "off" | "skipped";
+  cloudBackup: "on" | "off";
   scannedAddresses?: number;
 };
 
@@ -51,31 +71,60 @@ export async function setupCommand(
   io: CliIo,
   dependencies: CliDependencies,
 ): Promise<void> {
+  assertNoPrivateKeyFlag(argv);
+  const importing = argv.includes("--import");
   let parsed;
   try {
     parsed = parseArguments(argv, {
-      valueOptions: new Set(["--accounts"]),
-      booleanOptions: new Set(["--no-cloud-backup"]),
-      maximumPositionals: 0,
+      valueOptions: new Set(["--accounts", "--networks"]),
+      booleanOptions: new Set(["--yes", "--no-link", "--import", "--no-cloud-backup"]),
+      maximumPositionals: importing ? argv.length : 0,
     });
   } catch (error) {
     if (error instanceof UsageError) throw new UsageError(SETUP_ARGUMENT_ERROR);
     throw error;
   }
-
-  const paths = getVapiPaths();
-  const steps: string[] = [];
-  const humanIo = json ? stderrIo(io) : io;
+  if (parsed.positionals.length > 0) throw new UsageError(PRIVATE_KEY_ARGV_REFUSAL);
+  const interactive = !json && isInteractive(dependencies);
+  if (importing && !(interactive && isStdinInteractive(dependencies))) {
+    throw new Error(
+      "Importing a private key needs an interactive terminal. Run vapi setup --import.",
+    );
+  }
+  const acceptDefaults = parsed.has("--yes");
+  const networks = parseInitNetworks(parsed.one("--networks") ?? "base");
+  if (networks.includes("solana")) throw new UsageError(SOLANA_VAULT_UNAVAILABLE);
   const accountCount = parseAccountCount(parsed.one("--accounts"));
 
-  if (!(await fileExists(paths.config))) {
-    await writeDefaultConfig(paths.config, process.env, { networks: ["base"] });
-    steps.push("config");
+  const paths = getVapiPaths();
+  const vaultPath = join(paths.directory, "vault.json");
+  const steps: string[] = [];
+  const humanIo = json ? { stdout: io.stderr, stderr: io.stderr } : io;
+
+  if (!process.env.VAPI_HOME?.trim()) {
+    await migrateLegacyVapiHome({ targetDirectory: paths.directory, notice: io.stderr });
   }
+  let configChanged = false;
+  if (!(await fileExists(paths.config))) {
+    await writeDefaultConfig(paths.config, process.env, { networks });
+    configChanged = true;
+  }
+  if ((await migrateLegacyRegistryConfig(paths.config)).length > 0) {
+    humanIo.stdout("Updated retired vAPI registry URLs in the local config.");
+    configChanged = true;
+  }
+  if (
+    networks.includes("arc") &&
+    !isNetworkConfigured((await loadConfig(paths.config, {})).networks, ARC_MAINNET_CAIP2)
+  ) {
+    await enableDefaultNetwork("arc", paths.config);
+    configChanged = true;
+  }
+  if (configChanged) steps.push("config");
   const config = await readConfig(paths.config, humanIo);
   // Check vault setup requirements before asking for a recovery phrase.
   // Device-key creation also uses this core chooser for any home without a pin.
-  if (!(await fileExists(join(paths.directory, "vault.json")))) {
+  if (!(await fileExists(vaultPath))) {
     const env = getEnvironment(dependencies);
     const os =
       dependencies.secretBackendProbe ??
@@ -86,20 +135,25 @@ export async function setupCommand(
   }
   let store = await openWalletStore(dependencies);
   let vault: SetupResult["vault"] = "existing";
-  let changedVault = false;
-  let changedAccount = false;
-  let changedLink = false;
   let scannedAddresses: number | undefined;
 
-  if (!(await fileExists(join(paths.directory, "vault.json")))) {
-    const choice = await vaultChoice(dependencies);
-    if (choice === "restore") {
-      if (!isInteractive(dependencies)) {
+  if (importing) {
+    if ((await fileExists(vaultPath)) || store.names().length > 0) {
+      throw new UsageError(
+        "A vault already exists. Use vapi accounts import <name> to import another wallet.",
+      );
+    }
+    await accountsImportCommand([DEFAULT_WALLET_NAME], false, humanIo, dependencies);
+    await store.reload();
+    vault = "created";
+    steps.push("vault");
+  } else if (!(await fileExists(vaultPath))) {
+    if (interactive && !acceptDefaults && (await walletChoice(dependencies)) === "restore") {
+      if (!isStdinInteractive(dependencies)) {
         throw new Error("Restoring needs a terminal to type the phrase.");
       }
-      const readSecret = dependencies.prompts?.secret ?? promptForSecret;
       const restored = await restoreVaultFromPhrase(
-        await readSecret("Recovery phrase: "),
+        await secretPrompt(dependencies)("Recovery phrase: "),
         config,
         humanIo,
         dependencies,
@@ -111,11 +165,10 @@ export async function setupCommand(
     } else {
       humanIo.stdout(CUSTODY_NOTICE);
       const created = await store.create(DEFAULT_WALLET_NAME, "");
-      await showRecoveryPhrase(created.recoveryPhrase, humanIo, dependencies);
+      humanIo.stdout("Recovery phrase: run vapi backup yourself in a terminal to see it.");
       await recordAudit(dependencies, "wallet.create", { wallet: created.name });
       vault = "created";
     }
-    changedVault = true;
     steps.push("vault");
   }
 
@@ -123,7 +176,6 @@ export async function setupCommand(
     const created = await store.create(DEFAULT_WALLET_NAME, "");
     await recordAudit(dependencies, "wallet.create", { wallet: created.name });
     humanIo.stdout(`Account ${created.name} derived: ${created.account.address}`);
-    changedAccount = true;
     steps.push("account");
   }
 
@@ -132,34 +184,31 @@ export async function setupCommand(
   const address = await store.readAddress(account);
   if (address === undefined) throw new Error(`Setup could not read the address for ${account}.`);
 
-  if (store.entry(account)?.link === undefined) {
-    await runLoginFlow(
-      ["--account", account, "--label", account],
-      json,
-      json ? { stdout: () => undefined, stderr: io.stderr } : io,
-      dependencies,
-    );
+  if (
+    store.entry(account)?.link === undefined &&
+    !parsed.has("--no-link") &&
+    (acceptDefaults || (interactive && (await confirmLink(dependencies))))
+  ) {
+    try {
+      await runLoginFlow(
+        ["--account", account, "--label", account],
+        json,
+        json ? { stdout: () => undefined, stderr: io.stderr } : io,
+        interactive ? dependencies : { ...dependencies, interactive: false },
+      );
+      steps.push("link");
+    } catch (error) {
+      if (!(error instanceof AgentLinkError) || error.code !== "http") throw error;
+    }
     await store.reload();
-    changedLink = true;
-    steps.push("link");
   }
 
-  const linked = store.entry(account)?.link !== undefined;
-  const cloudBackupChoice = parsed.has("--no-cloud-backup")
-    ? { status: "skipped" as const, changed: false }
-    : await cloudBackupSetupChoice(json, io, dependencies);
-  const cloudBackup = cloudBackupChoice.status;
-  const changedCloudBackup = cloudBackupChoice.changed;
-  if (!changedVault && !changedAccount && !changedLink && !changedCloudBackup) {
-    humanIo.stdout("Nothing to do.");
-    for (const line of renderStatusScreen(await collectStatus(dependencies))) humanIo.stdout(line);
-  } else {
-    humanIo.stdout(
-      `Fund ${account}: send USDC on Base to ${address} (or run vapi fund --account ${account}).`,
-    );
-  }
-
+  const link = store.entry(account)?.link;
+  const linked = link !== undefined;
+  const cloudBackup = await cloudBackupStatus(config, dependencies);
+  humanIo.stdout("Encrypted cloud backup: run vapi backup --cloud.");
   if (json) {
+    if (!linked) io.stderr(LOGIN_HINT);
     io.stdout(
       JSON.stringify({
         vault,
@@ -171,7 +220,21 @@ export async function setupCommand(
         ...(scannedAddresses === undefined ? {} : { scannedAddresses }),
       } satisfies SetupResult),
     );
+    return;
   }
+
+  io.stdout(walletHeader({ name: account, address }));
+  if (link === undefined) {
+    io.stdout(LOGIN_HINT);
+  } else {
+    const identity = await lookupWalletIdentity(link.owner, dependencies, io);
+    const name = identity?.ok ? identity.identity?.name : undefined;
+    io.stdout(`Linked to ${shortAddress(link.owner)}${name === undefined ? "" : ` (${name})`}`);
+  }
+  io.stdout("Fund it: vapi fund");
+  io.stdout('vapi search "weather"');
+  io.stdout('vapi router chat --model <id> "hello"');
+  io.stdout("vapi task search");
 }
 
 export async function restoreVaultFromPhrase(
@@ -230,19 +293,15 @@ function parseAccountCount(value: string | undefined): number | undefined {
   return count;
 }
 
-async function vaultChoice(dependencies: CliDependencies): Promise<"new" | "restore"> {
-  const answer =
-    dependencies.prompts?.line === undefined
-      ? isInteractive(dependencies)
-        ? await promptForLine(VAULT_CHOICE)
-        : ""
-      : await dependencies.prompts.line(VAULT_CHOICE);
+async function walletChoice(dependencies: CliDependencies): Promise<"new" | "restore"> {
+  const answer = await getLinePrompt(dependencies)(WALLET_CHOICE);
   const normalized = answer.trim().toLowerCase();
   if (normalized === "" || normalized === "new") return "new";
   if (normalized === "restore") return "restore";
   throw new UsageError("Choose new or restore.");
 }
 
-function stderrIo(io: CliIo): CliIo {
-  return { stdout: io.stderr, stderr: io.stderr };
+async function confirmLink(dependencies: CliDependencies): Promise<boolean> {
+  const answer = await getLinePrompt(dependencies)(LINK_CHOICE);
+  return ["", "y", "yes"].includes(answer.trim().toLowerCase());
 }

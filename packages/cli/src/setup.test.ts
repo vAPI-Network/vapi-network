@@ -13,17 +13,17 @@ import {
   VAULT_KEY_ACCOUNT,
   WalletStore,
 } from "@vapi-network/core";
-import type {
-  DeviceLinkStart,
-  LinkResult,
-  pollDeviceLink,
-  startDeviceLink,
+import {
+  AgentLinkError,
+  type DeviceLinkStart,
+  type LinkResult,
+  type pollDeviceLink,
+  type startDeviceLink,
 } from "@vapi-network/core/agent-link";
-import type { AgentRouterUsage } from "@vapi-network/core/router-client";
+import { backupKeyAccount } from "@vapi-network/core/cloud-backup";
 
 import { runCli as runCliWithDependencies, type CliDependencies, type CliIo } from "./cli.js";
 import { type CliPrompts } from "./cli-context.js";
-import { CLI_VERSION } from "./version.js";
 
 vi.mock("@vapi-network/core", async (importOriginal) => {
   const core = await importOriginal<typeof import("@vapi-network/core")>();
@@ -70,11 +70,12 @@ const CUSTODY_NOTICE = [
   "This wallet is yours. vAPI has no copy of the key and cannot recover it.",
   "If you lose this machine and your recovery phrase, the funds are gone.",
 ].join("\n");
-const SETUP_CHOICE = "Create a new vault, or restore one from a recovery phrase? [new/restore] ";
-const PHRASE_GATE = "Write these 12 words down, then press Enter. ";
-const CLOUD_BACKUP_OFFER =
-  "vAPI can keep an encrypted copy of this vault. Only your owner wallet can unlock it; vAPI cannot.";
-const CLOUD_BACKUP_CHOICE = "Turn on cloud backup? [Y/n] ";
+const SETUP_CHOICE = "Create a new wallet, or restore one from a recovery phrase? [new/restore] ";
+const LINK_CHOICE = "Link this wallet to your vAPI account? [Y/n] ";
+const CLOUD_BACKUP_HINT = "Encrypted cloud backup: run vapi backup --cloud.";
+const LOGIN_HINT = "Not linked. Run vapi login to link it to your vAPI account.";
+const PRIVATE_KEY = `0x${"1".padStart(64, "0")}`;
+const IMPORTED_ADDRESS = "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf";
 
 const originalHome = process.env.VAPI_HOME;
 const originalVaultPassword = process.env.VAPI_VAULT_PASSWORD;
@@ -162,7 +163,7 @@ describe("vapi setup", () => {
       const env = { VAPI_VAULT_PASSWORD: "correct horse battery", CLAUDECODE: "1" };
       process.env.VAPI_VAULT_PASSWORD = env.VAPI_VAULT_PASSWORD;
       const captured = captureIo();
-      const prompts = scriptedPrompts({ [SETUP_CHOICE]: "new" });
+      const prompts = scriptedPrompts({ [SETUP_CHOICE]: "new", [LINK_CHOICE]: "n" });
 
       expect(
         await runCliWithDependencies(["setup", "--no-cloud-backup"], captured.io, {
@@ -180,7 +181,7 @@ describe("vapi setup", () => {
         "Recovery phrase: run vapi backup yourself in a terminal to see it.",
       );
       expect(captured.stdout.join("\n")).not.toContain("These 12 words restore this wallet");
-      expect(prompts.prompted).toEqual([SETUP_CHOICE]);
+      expect(prompts.prompted).toEqual(interactive ? [SETUP_CHOICE, LINK_CHOICE] : []);
       expectNoSecretLeak(captured);
     },
     15_000,
@@ -254,16 +255,18 @@ describe("vapi setup", () => {
     });
   }, 15_000);
 
-  it("creates a fresh vault, links main, and prints the complete next step", async () => {
+  it("creates a wallet, offers linking, and shows the linked owner and next commands", async () => {
     const home = await temporaryHome("vapi-setup-new-");
     const link = linkMocks();
-    const prompts = scriptedPrompts({
-      [SETUP_CHOICE]: "new",
-      [PHRASE_GATE]: "",
-      [CLOUD_BACKUP_CHOICE]: "n",
-    });
+    const prompts = scriptedPrompts({ [SETUP_CHOICE]: "", [LINK_CHOICE]: "" });
     const openUrl = vi.fn(() => true);
-    const fetchImpl = zeroBalanceRpc();
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({
+        wallet: OWNER,
+        chain: "eip155:8453",
+        identity: { erc8004Id: "42", agentCount: 1, registry: "0xregistry", name: "Weather Desk" },
+      }),
+    );
     const captured = captureIo();
 
     expect(
@@ -278,129 +281,136 @@ describe("vapi setup", () => {
 
     const store = await WalletStore.open(home, { secrets: testSecretStore(home) });
     const address = await requiredAddress(store, "main");
-    const recoveryWords = captured.stdout[3];
-    expect(recoveryWords?.split("\n")).toHaveLength(12);
-    expect(captured.stdout).toEqual([
-      CUSTODY_NOTICE,
-      "",
-      "Recovery phrase. These 12 words restore this wallet, and nothing else does:",
-      recoveryWords,
-      "",
-      loginInstructions("main", address),
-      "Linked main to 0x1111…1111. Router key stored in the macOS Keychain.",
-      CLOUD_BACKUP_OFFER,
-      `Fund main: send USDC on Base to ${address} (or run vapi fund --account main).`,
+    expect(captured.stdout).toContain(CUSTODY_NOTICE);
+    expect(captured.stdout).toContain(
+      "Recovery phrase: run vapi backup yourself in a terminal to see it.",
+    );
+    expect(captured.stdout).toContain(loginInstructions("main", address));
+    expect(captured.stdout.slice(-6)).toEqual([
+      `Wallet: main (${address})`,
+      "Linked to 0x1111…1111 (Weather Desk)",
+      "Fund it: vapi fund",
+      'vapi search "weather"',
+      'vapi router chat --model <id> "hello"',
+      "vapi task search",
     ]);
     expect(captured.stderr).toEqual([]);
-    expect(prompts.prompted).toEqual([SETUP_CHOICE, PHRASE_GATE, CLOUD_BACKUP_CHOICE]);
-    expect(
-      vi
-        .mocked(fetchImpl)
-        .mock.calls.some(([input]) => String(input).includes("/api/agents/backup-relays")),
-    ).toBe(false);
-    expect(
-      vi
-        .mocked(fetchImpl)
-        .mock.calls.some(([input]) => String(input).includes("/api/agents/self/backup")),
-    ).toBe(false);
+    expect(prompts.prompted).toEqual([SETUP_CHOICE, LINK_CHOICE]);
     expect(openUrl).toHaveBeenCalledWith(START.verificationUriComplete);
     expect(link.start).toHaveBeenCalledOnce();
     expect(await fileExists(join(home, "vault.json"))).toBe(true);
-    expect(JSON.parse(await readFile(join(home, "wallets.json"), "utf8"))).toMatchObject({
-      default: "main",
-      wallets: { main: expect.any(Object) },
-    });
     expect(store.defaultName).toBe("main");
-    expect(store.entry("main")?.link).toBeDefined();
+    expect(store.entry("main")?.link?.owner).toBe(OWNER);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const [identityUrl, identityRequest] = fetchImpl.mock.calls[0]!;
+    expect(new URL(String(identityUrl)).pathname).toBe(`/api/call/identity/${OWNER}`);
+    expect(identityRequest?.method).toBe("GET");
+    expectNoSecretLeak(captured);
   });
 
-  it("skips cloud backup without consent in a non-interactive setup", async () => {
-    await temporaryHome("vapi-setup-no-cloud-noninteractive-");
-    const fetchImpl = zeroBalanceRpc();
-    const captured = captureIo();
+  it.each([[], ["--no-cloud-backup"]])(
+    "setup does not prompt for cloud backup and accepts the compatibility flag (%j)",
+    async (...flags: string[]) => {
+      await temporaryHome("vapi-setup-no-cloud-prompt-");
+      const link = linkMocks();
+      const prompts = scriptedPrompts({ [SETUP_CHOICE]: "new", [LINK_CHOICE]: "yes" });
+      const fetchImpl = vi.fn<typeof fetch>().mockRejectedValue(new Error("Identity unavailable"));
+      const captured = captureIo();
 
-    expect(
-      await runCli(["setup", "--json"], captured.io, {
-        ...baseDependencies(fetchImpl),
-        agentLink: linkMocks().operations,
-      }),
-    ).toBe(0);
+      expect(
+        await runCli(["setup", ...flags], captured.io, {
+          ...baseDependencies(fetchImpl),
+          interactive: true,
+          prompts: prompts.prompts,
+          agentLink: link.operations,
+          openUrl: vi.fn(() => true),
+        }),
+      ).toBe(0);
 
-    expect(JSON.parse(captured.stdout[0]!)).toMatchObject({ cloudBackup: "skipped" });
-    expect(
-      vi
-        .mocked(fetchImpl)
-        .mock.calls.some(([input]) => String(input).includes("/api/agents/backup-relays")),
-    ).toBe(false);
-    expect(
-      vi
-        .mocked(fetchImpl)
-        .mock.calls.some(([input]) => String(input).includes("/api/agents/self/backup")),
-    ).toBe(false);
-  });
+      expect(prompts.prompted).toEqual([SETUP_CHOICE, LINK_CHOICE]);
+      expect(captured.stdout.filter((line) => line === CLOUD_BACKUP_HINT)).toHaveLength(1);
+      expect(captured.stdout).toContain("Linked to 0x1111…1111");
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      expectNoSecretLeak(captured);
+    },
+  );
 
-  it("does nothing on a second run and prints the status screen", async () => {
-    const home = await temporaryHome("vapi-setup-again-");
+  it("only offers to link an existing unlinked main account", async () => {
+    await temporaryHome("vapi-setup-link-");
+    expect(await runCli(["init", "--json"], captureIo().io, baseDependencies())).toBe(0);
     const link = linkMocks();
-    expect(
-      await runCli(["setup"], captureIo().io, {
-        ...baseDependencies(),
-        agentLink: link.operations,
-      }),
-    ).toBe(0);
-    link.start.mockClear();
+    const prompts = scriptedPrompts({ [LINK_CHOICE]: "y" });
     const captured = captureIo();
 
     expect(
       await runCli(["setup"], captured.io, {
         ...baseDependencies(),
+        interactive: true,
+        prompts: prompts.prompts,
         agentLink: link.operations,
-      }),
-    ).toBe(0);
-
-    const address = await requiredAddress(
-      await WalletStore.open(home, { secrets: testSecretStore(home) }),
-      "main",
-    );
-    expect(captured.stdout).toEqual([
-      "Nothing to do.",
-      `vAPI ${CLI_VERSION}        home ${home}        registry api.vapinetwork.ai`,
-      "",
-      "Owner      0x1111…1111   linked      console: https://api.vapinetwork.ai/agents",
-      "Vault      unlocked on this device (macOS Keychain)   backup: vapi backup",
-      "Cloud backup: off",
-      "",
-      "Accounts",
-      `  main *  ${shortAddress(address)}   0.00 USDC    Router today $0.00 of $1.00   caps $0.10 / $1.00 per day   ceiling 5 USDC   active`,
-      "",
-      "Next",
-      `  ${"vapi pay <ref> --max 0.02".padEnd(34)}pay an API from main`,
-      `  ${'vapi router chat "hello"'.padEnd(34)}talk to a model on main's allowance`,
-      `  ${"vapi accounts add <name>".padEnd(34)}add an account`,
-    ]);
-    expect(link.start).not.toHaveBeenCalled();
-  });
-
-  it("only links an existing unlinked main account", async () => {
-    await temporaryHome("vapi-setup-link-");
-    expect(
-      await runCli(["init", "--json"], captureIo().io, {
-        ...baseDependencies(),
-      }),
-    ).toBe(0);
-    const link = linkMocks();
-    const captured = captureIo();
-
-    expect(
-      await runCli(["setup", "--no-cloud-backup"], captured.io, {
-        ...baseDependencies(),
-        agentLink: link.operations,
+        openUrl: vi.fn(() => true),
       }),
     ).toBe(0);
 
     expect(link.start).toHaveBeenCalledOnce();
-    expect(captured.stdout.join("\n")).not.toContain(CUSTODY_NOTICE);
-    expect(captured.stdout[0]).toContain("Link this agent to your vAPI account");
+    expect(prompts.prompted).toEqual([LINK_CHOICE]);
+    expect(captured.stdout).toContain("Linked to 0x1111…1111");
+    expect(captured.stdout).not.toContain(CUSTODY_NOTICE);
+  });
+
+  it("keeps a declined link local and prints the login hint", async () => {
+    const home = await temporaryHome("vapi-setup-local-");
+    const prompts = scriptedPrompts({ [SETUP_CHOICE]: "new", [LINK_CHOICE]: "n" });
+    const link = linkMocks();
+    const captured = captureIo();
+    const dependencies = { ...baseDependencies(), agentLink: link.operations };
+
+    expect(
+      await runCli(["setup"], captured.io, {
+        ...dependencies,
+        interactive: true,
+        prompts: prompts.prompts,
+      }),
+    ).toBe(0);
+    expect(prompts.prompted).toEqual([SETUP_CHOICE, LINK_CHOICE]);
+    expect(link.start).not.toHaveBeenCalled();
+    expect(captured.stdout).toContain(LOGIN_HINT);
+    const store = await WalletStore.open(home, { secrets: testSecretStore(home) });
+    expect(store.entry("main")?.link).toBeUndefined();
+    expectNoSecretLeak(captured);
+
+    const json = captureIo();
+    expect(await runCli(["setup", "--json"], json.io, dependencies)).toBe(0);
+    expect(JSON.parse(json.stdout[0]!)).toMatchObject({
+      vault: "existing",
+      linked: false,
+      steps: [],
+    });
+  });
+
+  it("does not prompt or link again when the wallet is already linked", async () => {
+    const home = await temporaryHome("vapi-setup-again-");
+    const link = linkMocks();
+    const dependencies = { ...baseDependencies(), agentLink: link.operations };
+    expect(await runCli(["setup", "--yes"], captureIo().io, dependencies)).toBe(0);
+    const originalVault = await readFile(join(home, "vault.json"), "utf8");
+    link.start.mockClear();
+    const prompts = scriptedPrompts({});
+    const captured = captureIo();
+
+    expect(
+      await runCli(["setup"], captured.io, {
+        ...dependencies,
+        interactive: true,
+        prompts: prompts.prompts,
+      }),
+    ).toBe(0);
+
+    expect(prompts.prompted).toEqual([]);
+    expect(captured.stdout).toContain("Linked to 0x1111…1111");
+    expect(link.start).not.toHaveBeenCalled();
+    expect(await readFile(join(home, "vault.json"), "utf8")).toBe(originalVault);
+    expectNoSecretLeak(captured);
   });
 
   it("restores funded accounts from a prompted phrase and links the default", async () => {
@@ -409,6 +419,7 @@ describe("vapi setup", () => {
     const prompts = scriptedPrompts({
       [SETUP_CHOICE]: "restore",
       "Recovery phrase: ": RECOVERY_PHRASE,
+      [LINK_CHOICE]: "y",
     });
     const captured = captureIo();
 
@@ -431,10 +442,8 @@ describe("vapi setup", () => {
       "Vault restored with 1 account(s): account-1. 6 address(es) scanned.",
     );
     expect(captured.stdout.join("\n")).toContain("Code          BCDF-GHJK");
-    expect(captured.stdout.at(-1)).toBe(
-      `Fund account-1: send USDC on Base to ${VECTOR_ADDRESS} (or run vapi fund --account account-1).`,
-    );
-    expect(prompts.prompted).toEqual([SETUP_CHOICE, "Recovery phrase: "]);
+    expect(captured.stdout).toContain(`Wallet: account-1 (${VECTOR_ADDRESS})`);
+    expect(prompts.prompted).toEqual([SETUP_CHOICE, "Recovery phrase: ", LINK_CHOICE]);
     expectNoSecretLeak(captured);
   });
 
@@ -443,6 +452,7 @@ describe("vapi setup", () => {
     const prompts = scriptedPrompts({
       [SETUP_CHOICE]: "restore",
       "Recovery phrase: ": RECOVERY_PHRASE,
+      [LINK_CHOICE]: "y",
     });
     const captured = captureIo();
 
@@ -469,7 +479,7 @@ describe("vapi setup", () => {
     expect(await runCli(["setup", "some", "words"], captured.io, baseDependencies())).toBe(2);
     expect(captured.stdout).toEqual([]);
     expect(captured.stderr).toEqual([
-      "vapi setup accepts only --no-cloud-backup and --accounts <n> (1-10000); a recovery phrase is typed at the prompt, never passed on the command line.",
+      "vapi setup accepts --yes, --no-link, --import, --networks <base,arc>, --no-cloud-backup and --accounts <n> (1-10000). Type a recovery phrase at the hidden prompt.",
     ]);
   });
 
@@ -481,7 +491,7 @@ describe("vapi setup", () => {
     const captured = captureIo();
 
     expect(
-      await runCli(["setup", "--accounts", "3", "--no-cloud-backup", "--json"], captured.io, {
+      await runCli(["setup", "--accounts", "3", "--no-link"], captured.io, {
         ...baseDependencies(fetchImpl),
         interactive: true,
         prompts: scriptedPrompts({
@@ -495,12 +505,11 @@ describe("vapi setup", () => {
 
     const store = await WalletStore.open(home, { secrets: testSecretStore(home) });
     expect(store.names()).toEqual(["account-1", "account-2", "account-3"]);
-    expect(JSON.parse(captured.stdout[0]!)).toMatchObject({
-      vault: "restored",
-      scannedAddresses: 0,
-    });
     expect(fetchImpl).not.toHaveBeenCalled();
-    expect(captured.stderr.join("\n")).toContain("0 address(es) scanned");
+    expect(captured.stdout).toContain(
+      "Vault restored with 3 account(s): account-1, account-2, account-3. 0 address(es) scanned.",
+    );
+    expectNoSecretLeak(captured);
   });
 
   it("rejects invalid fixed account counts before prompting", async () => {
@@ -513,123 +522,267 @@ describe("vapi setup", () => {
     ]);
   });
 
-  it("refuses a restore choice without a terminal", async () => {
-    await temporaryHome("vapi-setup-headless-restore-");
+  it("imports main using the hidden private-key prompt", async () => {
+    const home = await temporaryHome("vapi-setup-import-");
+    const secret = vi.fn(async () => PRIVATE_KEY);
+    const line = vi.fn(async () => "n");
     const captured = captureIo();
 
     expect(
-      await runCli(["setup", "--no-cloud-backup"], captured.io, {
+      await runCli(["setup", "--import"], captured.io, {
         ...baseDependencies(),
-        prompts: scriptedPrompts({ [SETUP_CHOICE]: "restore" }).prompts,
-      }),
-    ).toBe(1);
-    expect(captured.stdout).toEqual([]);
-    expect(captured.stderr).toEqual(["Restoring needs a terminal to type the phrase."]);
-  });
-
-  it("never echoes a restore phrase or private-key-shaped value", async () => {
-    await temporaryHome("vapi-setup-no-leak-");
-    const captured = captureIo();
-
-    expect(
-      await runCli(["setup", "--no-cloud-backup"], captured.io, {
-        ...baseDependencies(fundedVectorRpc()),
         interactive: true,
-        prompts: scriptedPrompts({
-          [SETUP_CHOICE]: "restore",
-          "Recovery phrase: ": RECOVERY_PHRASE,
-        }).prompts,
-        agentLink: linkMocks().operations,
-        openUrl: vi.fn(() => true),
+        prompts: { secret, line },
       }),
     ).toBe(0);
+    expect(secret).toHaveBeenCalledExactlyOnceWith("Private key: ");
+    expect(line).toHaveBeenCalledExactlyOnceWith(LINK_CHOICE);
+    const store = await WalletStore.open(home, { secrets: testSecretStore(home) });
+    expect(store.defaultName).toBe("main");
+    expect(store.names()).toEqual(["main"]);
+    expect(await store.readAddress("main")).toBe(IMPORTED_ADDRESS);
     expectNoSecretLeak(captured);
   });
 
-  it("returns one setup result object with --json", async () => {
-    const home = await temporaryHome("vapi-setup-json-");
+  it.each([
+    { form: "flag", args: ["--key", PRIVATE_KEY] },
+    { form: "assignment", args: [`--key=${PRIVATE_KEY}`] },
+    { form: "positional", args: [PRIVATE_KEY] },
+  ])("refuses an argv private key with the accounts import error ($form)", async ({ args }) => {
+    const home = await temporaryHome("vapi-setup-argv-key-");
+    const prompts = scriptedPrompts({});
+    const dependencies = { ...baseDependencies(), interactive: true, prompts: prompts.prompts };
+    const expected = captureIo();
     const captured = captureIo();
 
     expect(
-      await runCli(["setup", "--json"], captured.io, {
-        ...baseDependencies(),
-        agentLink: linkMocks().operations,
-      }),
-    ).toBe(0);
-
-    const store = await WalletStore.open(home, { secrets: testSecretStore(home) });
-    const address = await requiredAddress(store, "main");
+      await runCli(["accounts", "import", "main", ...args, "--json"], expected.io, dependencies),
+    ).toBe(2);
+    expect(await runCli(["setup", "--import", ...args, "--json"], captured.io, dependencies)).toBe(
+      2,
+    );
     expect(captured.stdout).toHaveLength(1);
     expect(JSON.parse(captured.stdout[0]!)).toEqual({
-      vault: "created",
-      account: "main",
-      address,
-      linked: true,
-      steps: ["config", "vault", "link"],
-      cloudBackup: "skipped",
+      error:
+        "Private keys never go in argv. Use the private-key prompt, --key-file, or --keystore.",
+      exitCode: 2,
     });
-    expect(captured.stderr.join("\n")).toContain("Code          BCDF-GHJK");
+    expect(captured.stdout).toEqual(expected.stdout);
+    expect(prompts.prompted).toEqual([]);
+    expect(await fileExists(join(home, "vault.json"))).toBe(false);
+    expectNoSecretLeak(captured);
   });
 
-  it("keeps interactive cloud enrollment in setup JSON to one stdout object", async () => {
-    await temporaryHome("vapi-setup-cloud-json-");
-    const link = linkMocks();
+  it.each([
+    { interactive: false, flags: [] },
+    { interactive: true, flags: ["--json"] },
+  ])(
+    "refuses a private-key import in non-interactive mode (%j)",
+    async ({ interactive, flags }) => {
+      const home = await temporaryHome("vapi-setup-no-terminal-key-");
+      const prompts = scriptedPrompts({});
+      const captured = captureIo();
+
+      expect(
+        await runCli(["setup", "--import", ...flags], captured.io, {
+          ...baseDependencies(),
+          interactive,
+          prompts: prompts.prompts,
+        }),
+      ).toBe(1);
+      expect([...captured.stdout, ...captured.stderr].join("\n")).toContain(
+        "Importing a private key needs an interactive terminal. Run vapi setup --import.",
+      );
+      expect(prompts.prompted).toEqual([]);
+      expect(await fileExists(join(home, "vault.json"))).toBe(false);
+      expectNoSecretLeak(captured);
+    },
+  );
+
+  it("rejects --import for an existing vault before asking for the key", async () => {
+    const home = await temporaryHome("vapi-setup-no-replace-");
+    expect(await runCli(["setup", "--json"], captureIo().io, baseDependencies())).toBe(0);
+    const before = await readFile(join(home, "vault.json"), "utf8");
+    const prompts = scriptedPrompts({});
+    const captured = captureIo();
     expect(
-      await runCli(["setup", "--json"], captureIo().io, {
+      await runCli(["setup", "--import"], captured.io, {
         ...baseDependencies(),
-        agentLink: link.operations,
+        interactive: true,
+        prompts: prompts.prompts,
       }),
-    ).toBe(0);
+    ).toBe(2);
+    expect(captured.stderr).toEqual([
+      "A vault already exists. Use vapi accounts import <name> to import another wallet.",
+    ]);
+    expect(prompts.prompted).toEqual([]);
+    expect(await readFile(join(home, "vault.json"), "utf8")).toBe(before);
+    expectNoSecretLeak(captured);
+  });
+
+  it.each([
+    { interactive: true, flags: ["--yes", "--no-link", "--json"] },
+    { interactive: true, flags: ["--json"] },
+    { interactive: false, flags: [] },
+  ])(
+    "never prompts or links without consent in non-interactive setup (%j)",
+    async ({ flags, interactive }) => {
+      const home = await temporaryHome("vapi-setup-json-");
+      const captured = captureIo();
+      const prompts = scriptedPrompts({
+        [SETUP_CHOICE]: "restore",
+        "Recovery phrase: ": RECOVERY_PHRASE,
+      });
+      const link = linkMocks();
+
+      expect(
+        await runCli(["setup", ...flags], captured.io, {
+          ...baseDependencies(),
+          interactive,
+          prompts: prompts.prompts,
+          agentLink: link.operations,
+        }),
+      ).toBe(0);
+
+      expect(prompts.prompted).toEqual([]);
+      expect(link.start).not.toHaveBeenCalled();
+      const store = await WalletStore.open(home, { secrets: testSecretStore(home) });
+      const address = await requiredAddress(store, "main");
+      if (flags.includes("--json")) {
+        expect(captured.stdout).toHaveLength(1);
+        expect(JSON.parse(captured.stdout[0]!)).toEqual({
+          vault: "created",
+          account: "main",
+          address,
+          linked: false,
+          steps: ["config", "vault"],
+          cloudBackup: "off",
+        });
+        expect(captured.stderr).toContain(LOGIN_HINT);
+        expect(captured.stderr.filter((line) => line === CLOUD_BACKUP_HINT)).toHaveLength(1);
+      } else {
+        expect(captured.stdout).toContain(LOGIN_HINT);
+      }
+      expectNoSecretLeak(captured);
+    },
+  );
+
+  it("links with --yes --json without asking or opening a browser", async () => {
+    await temporaryHome("vapi-setup-yes-json-");
+    const prompts = scriptedPrompts({});
+    const link = linkMocks();
+    const openUrl = vi.fn();
+    const fetchImpl = vi.fn<typeof fetch>();
     const captured = captureIo();
 
     expect(
-      await runCli(["setup", "--json"], captured.io, {
-        ...baseDependencies(),
+      await runCli(["setup", "--yes", "--json"], captured.io, {
+        ...baseDependencies(fetchImpl),
         interactive: true,
-        prompts: scriptedPrompts({ [CLOUD_BACKUP_CHOICE]: "yes" }).prompts,
+        prompts: prompts.prompts,
         agentLink: link.operations,
-        openUrl: vi.fn(() => true),
-        cloudBackup: {
-          fetchSiblings: async ({ account }) => ({
-            owner: OWNER,
-            source: { account },
-            siblings: [],
-          }),
-          startRelay: async () => ({
-            code: "0123-4567-89AB",
-            expiresAt: "2026-09-29T10:21:12.345Z",
-            keyPair: { publicKey: new Uint8Array(32), privateKey: new Uint8Array(32) },
-          }),
-          awaitRelay: async () => ({
-            format: "vapi-vault-relay-payload",
-            v: 1,
-            purpose: "enroll",
-            owner: OWNER,
-            device: "test-device",
-            kdf: { name: "hkdf-sha256", salt: Buffer.alloc(32, 7).toString("base64url") },
-            key: Uint8Array.from({ length: 32 }, (_, index) => index + 1),
-          }),
-          uploadBackup: async () => ({
-            status: "uploaded",
-            account: "main",
-            bytes: 512,
-            uploadedAt: "2026-09-29T10:11:12.345Z",
-          }),
-          sleep: async () => undefined,
-        },
-        env: { VAPI_DEVICE: "test-device" },
+        openUrl,
       }),
     ).toBe(0);
 
     expect(captured.stdout).toHaveLength(1);
     expect(JSON.parse(captured.stdout[0]!)).toMatchObject({
-      vault: "existing",
-      account: "main",
-      cloudBackup: "on",
+      linked: true,
+      cloudBackup: "off",
+      steps: ["config", "vault", "link"],
     });
-    expect(captured.stderr.join("\n")).toContain(
-      "Open https://api.vapinetwork.ai/agents and enter code 0123-4567-89AB.",
+    expect(captured.stderr.join("\n")).toContain("Code          BCDF-GHJK");
+    expect(link.start).toHaveBeenCalledOnce();
+    expect(prompts.prompted).toEqual([]);
+    expect(openUrl).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expectNoSecretLeak(captured);
+  });
+
+  it.each(["start", "poll"] as const)(
+    "keeps setup local on a link HTTP error from %s",
+    async (phase) => {
+      const home = await temporaryHome("vapi-setup-link-offline-");
+      const link = linkMocks();
+      link[phase].mockRejectedValueOnce(new AgentLinkError("http", "Platform unreachable"));
+      const captured = captureIo();
+
+      expect(
+        await runCli(["setup", "--yes", "--json"], captured.io, {
+          ...baseDependencies(),
+          agentLink: link.operations,
+        }),
+      ).toBe(0);
+
+      expect(captured.stdout).toHaveLength(1);
+      expect(JSON.parse(captured.stdout[0]!)).toMatchObject({
+        vault: "created",
+        linked: false,
+        steps: ["config", "vault"],
+      });
+      expect(captured.stderr).toContain(LOGIN_HINT);
+      const store = await WalletStore.open(home, { secrets: testSecretStore(home) });
+      expect(store.entry("main")?.link).toBeUndefined();
+      expectNoSecretLeak(captured);
+    },
+  );
+
+  it.each(["access_denied", "expired_token"] as const)(
+    "preserves the failure for a %s link error",
+    async (code) => {
+      await temporaryHome("vapi-setup-link-rejected-");
+      const link = linkMocks();
+      link.poll.mockRejectedValueOnce(new AgentLinkError(code, "Link was not approved"));
+      const captured = captureIo();
+
+      expect(
+        await runCli(["setup", "--yes", "--json"], captured.io, {
+          ...baseDependencies(),
+          agentLink: link.operations,
+        }),
+      ).toBe(1);
+
+      expect(captured.stdout).toHaveLength(1);
+      expect(JSON.parse(captured.stdout[0]!)).toEqual({
+        error: "Link was not approved",
+        exitCode: 1,
+      });
+      expectNoSecretLeak(captured);
+    },
+  );
+
+  it("reports and updates an enabled backup after explicit linking with --no-cloud-backup", async () => {
+    const home = await temporaryHome("vapi-setup-cloud-json-");
+    await testSecretStore(home).set(backupKeyAccount("test-device"), "stored-backup-key");
+    const prompts = scriptedPrompts({});
+    const uploadBackup = vi.fn(
+      async () =>
+        ({
+          status: "uploaded",
+          account: "main",
+          bytes: 512,
+          uploadedAt: "2026-09-29T10:11:12.345Z",
+        }) as const,
     );
+    const captured = captureIo();
+
+    expect(
+      await runCli(["setup", "--yes", "--json", "--no-cloud-backup"], captured.io, {
+        ...baseDependencies(),
+        interactive: true,
+        prompts: prompts.prompts,
+        cloudBackup: { uploadBackup },
+        agentLink: linkMocks().operations,
+        env: { VAPI_DEVICE: "test-device" },
+      }),
+    ).toBe(0);
+
+    expect(captured.stdout).toHaveLength(1);
+    expect(JSON.parse(captured.stdout[0]!)).toMatchObject({ cloudBackup: "on", linked: true });
+    expect(captured.stderr.filter((line) => line === CLOUD_BACKUP_HINT)).toHaveLength(1);
+    expect(prompts.prompted).toEqual([]);
+    expect(uploadBackup).toHaveBeenCalledOnce();
+    expectNoSecretLeak(captured);
   });
 });
 
@@ -654,8 +807,6 @@ function baseDependencies(fetchImpl: typeof fetch = zeroBalanceRpc()): CliDepend
     interactive: false,
     env: {},
     fetchImpl,
-    status: { timeoutMs: 2_000 },
-    router: { routerUsage: async () => usage() },
   };
 }
 
@@ -769,20 +920,6 @@ function quantity(value: bigint): string {
   return `0x${value.toString(16).padStart(64, "0")}`;
 }
 
-function usage(): AgentRouterUsage {
-  return {
-    compute: {
-      allowanceUsd: 1,
-      spentTodayUsd: 0,
-      remainingTodayUsd: 1,
-      resetsAt: "2026-09-29T00:00:00.000Z",
-      ownerLimitUsd: 5,
-      ownerSpentUsd: 0,
-    },
-    balance: null,
-  };
-}
-
 async function requiredAddress(store: WalletStore, name: string): Promise<string> {
   const address = await store.readAddress(name);
   if (address === undefined) throw new Error(`No address for ${name}.`);
@@ -808,6 +945,7 @@ function shortAddress(address: string): string {
 function expectNoSecretLeak(captured: { stdout: string[]; stderr: string[] }): void {
   const output = [...captured.stdout, ...captured.stderr].join("\n");
   expect(output).not.toContain(RECOVERY_PHRASE);
+  expect(output).not.toMatch(/^\s*12\. [a-z]+$/mu);
   expect(output).not.toMatch(/0x[0-9a-fA-F]{64}/u);
 }
 

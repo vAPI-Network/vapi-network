@@ -255,7 +255,7 @@ export async function whoamiCommand(
   printIdentity(identity, io);
 }
 
-async function lookupWalletIdentity(
+export async function lookupWalletIdentity(
   address: string | undefined,
   dependencies: CliDependencies,
   io: CliIo,
@@ -403,6 +403,6 @@ function walletHeading(name: string, address: string | undefined): string {
   return address === undefined ? `Wallet: ${name}` : `Wallet: ${name} (${address})`;
 }
 
-function shortAddress(address: string): string {
+export function shortAddress(address: string): string {
   return address.length <= 12 ? address : `${address.slice(0, 6)}…${address.slice(-4)}`;
 }

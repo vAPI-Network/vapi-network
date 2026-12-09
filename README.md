@@ -29,7 +29,7 @@ The client needs Node.js 22 or newer.
 
 ```bash
 npm i -g vapi-network
-vapi setup                       # creates or restores the vault, derives main, links it to your owner wallet; safe to rerun
+vapi setup                       # creates or restores a wallet and offers to link your vAPI account
 vapi fund                        # opens the hosted funding page for your address
 vapi search "weather"            # every catalogue, merged, with provenance
 vapi pay <listing-ref> --max 0.02
@@ -40,9 +40,15 @@ No install? Prefix any command with `npx vapi-network`, for example
 `npx vapi-network setup`. (`npx vapi` cannot work: the bare `vapi` name on npm
 belongs to an unrelated package.)
 
-To skip cloud backup during setup, run `vapi setup --no-cloud-backup`.
-Back up the recovery phrase only in a terminal; vAPI cannot recover it.
-Turn on encrypted cloud backup with `vapi backup --cloud`; only the owner can approve a restore.
+Link your wallet during setup or choose a local wallet and link later with `vapi login`.
+Back up the recovery phrase in your terminal before funding. vAPI cannot recover it.
+Only the owner can approve a restore from encrypted cloud backup.
+
+```bash
+vapi backup
+vapi backup --cloud
+```
+
 On a server, a container or GitHub Codespaces, read
 [Linux without a keyring](./docs/wallets.md#linux-without-a-keyring) before `vapi setup`.
 
@@ -78,15 +84,15 @@ how a payment is built and signed before you make one.
 
 The client also talks to hosted vAPI services. Their source is not in this repository.
 
-| Hosted service | The client uses it to                                                                    |
-| -------------- | ---------------------------------------------------------------------------------------- |
-| vAPI Call      | search the vAPI registry, and publish or claim a listing                                 |
-| Owner link     | connect this device's accounts to your owner wallet during `vapi setup` and `vapi login` |
-| vAPI Router    | buy and use model access, and read your balance and stake status                         |
-| Transfer relay | submit a transfer you signed between your own accounts, and pay its gas                  |
-| Cloud backup   | keep an encrypted vault copy that only the owner can restore                             |
-| Funding page   | take a card, wallet or bridge deposit and deliver USDC on Base                           |
-| Tasks          | audited task posting and USDC escrow on Base mainnet                                     |
+| Hosted service | The client uses it to                                                         |
+| -------------- | ----------------------------------------------------------------------------- |
+| vAPI Call      | search the vAPI registry, and publish or claim a listing                      |
+| Owner link     | link your local wallet to your vAPI account with `vapi setup` or `vapi login` |
+| vAPI Router    | buy and use model access, and read your balance and stake status              |
+| Transfer relay | submit a transfer you signed between your own accounts, and pay its gas       |
+| Cloud backup   | keep an encrypted vault copy that only the owner can restore                  |
+| Funding page   | take a card, wallet or bridge deposit and deliver USDC on Base                |
+| Tasks          | audited task posting and USDC escrow on Base mainnet                          |
 
 A payment to an x402 API does not pass through these services. The client signs it
 and sends it to the API's own endpoint. Search also reads Coinbase Bazaar, x402scan
@@ -99,7 +105,7 @@ Payments are in USDC. Base is on by default; you enable the other networks per m
 | Network                             | Pay x402 APIs   | Send between accounts | Sweep                | How to enable                                                     |
 | ----------------------------------- | --------------- | --------------------- | -------------------- | ----------------------------------------------------------------- |
 | Base mainnet                        | yes             | yes                   | USDC and ETH         | on by default                                                     |
-| Arc mainnet                         | yes             | yes                   | USDC                 | `vapi init --networks base,arc` or `vapi accounts --enable arc`   |
+| Arc mainnet                         | yes             | yes                   | USDC                 | `vapi setup --networks base,arc` or `vapi accounts --enable arc`  |
 | Arc testnet                         | yes             | no                    | USDC                 | set `ARC_TESTNET_RPC_URL`                                         |
 | Base Sepolia and other EVM networks | when configured | no                    | USDC when configured | add the RPC URL and USDC address to `config.json`                 |
 | Solana mainnet                      | not yet         | no                    | no                   | listings are searchable; paying one returns `unsupported_network` |
@@ -120,9 +126,13 @@ weather API":
 vapi mcp install <claude-code|claude-desktop|cursor|codex>
 ```
 
-Call the same client from TypeScript (needs a local wallet first: run
-`vapi setup`, or `vapi init` for a non-interactive setup; with no
-`account`, the client uses your default account):
+Set up a local wallet before calling the client from TypeScript. Run setup in your
+terminal, or use the flags below for a local wallet without prompts. The client
+uses your default account unless you pass `account`.
+
+```bash
+vapi setup --yes --no-link --json
+```
 
 ```ts
 import { createVapiClient } from "vapi-network";
