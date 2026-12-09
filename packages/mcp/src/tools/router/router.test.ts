@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { routerBuyTool, routerChatTool } from "./router.js";
 import { createVapiServer, type VapiServerOptions } from "../../server.js";
-import { purchaseTransport } from "../../../../../test-fixtures/router-purchase.js";
+import { purchaseTransport } from "../../../../core/src/router/router-purchase.fixture.js";
 import { agentSecretAccounts } from "@vapi-network/core/agent-link";
 
 const API_BASE = "https://console.example.test/";

@@ -2,6 +2,8 @@
 
 `vapi send` moves USDC from one linked account to the owner or another active account. The sending account signs on this machine. vAPI relays the transfer and pays the gas, so sending is free.
 
+This page is experimental. `vapi help experimental` lists `vapi send`, `vapi sweep` and `vapi accounts distribute`. Sending to your owner wallet from a single wallet is described in [Wallet](../wallet.md#move-usdc-to-your-owner-wallet).
+
 ## Send from the terminal
 
 Name the amount, sending account, and recipient. Base is the default network. Use `--network arc` to send on Arc.
@@ -97,3 +99,65 @@ vapi send 2 --from research --to writer --resume 0x0123456789abcdef0123456789abc
 ## Send from MCP
 
 The `accounts.send` tool accepts `from`, `to`, `amountUsd`, and an optional `network` of `base` or `arc`. It always applies per-call and per-day caps. An unknown result tells the user to continue with `vapi send --resume` in a terminal.
+
+## Movements and account changes
+
+Without `--to`, distribute selects every other linked, active account on this device. It splits whole cents in account order and puts remainder cents in the first account. The sender's balance, largest-leg per-call cap, and remaining per-day cap are checked before the first signature. Each leg is signed and relayed in order.
+
+A movement file records every leg, nonce, sender address and recipient address before signing. If the process stops, the next distribution refuses to start and prints the exact `vapi accounts distribute --resume <movement-id>` command. Resume reuses each recorded authorization and skips legs already sent. A failed leg remains open when it is retryable or its transfer journal proves that an authorization was signed. Every restored leg remains open until it is `sent` or `cancelled`, including a non-retryable failure without a receipt. Resume refuses when either saved account name now resolves to another address.
+
+Remove refuses every account named by an unfinished movement, including a sender whose own leg is sent. Rename applies the same check to the old and new names. Retryable failures, signed failed legs, and every restored nonterminal leg count as open. A local unsigned non-retryable failure and a cancelled leg are terminal. Dissolve the named swarm, resume the movement, or cancel its terminal legs before reusing an account name.
+
+A local movement from 0.7.0 may lack saved addresses. Resume takes immutable addresses from a matching signed transfer journal. Without that evidence, it prints the current address for each name and signs nothing. After checking both addresses, use `--bind-legacy-addresses` in a terminal to record them and continue. The result reports the addresses that the terminal accepted. MCP cannot set this flag.
+
+A restored transfer that is not proven sent, expired or never signed at backup time, is not signed automatically because the source device may have paid it with a later nonce. The error tells you how to check. After confirming it was not paid, `--replace-expired-restored` permits a deliberate terminal-only replacement; MCP cannot set this flag.
+
+Use `vapi accounts distribute --cancel <movement-id>` when a movement cannot resume and you want to abandon its unsent legs. Cancel signs nothing. It reconciles journaled or on-chain sent legs, cancels unsigned local legs, and cancels signed local legs only after on-chain expiry. An unknown or still-valid authorization refuses the whole command.
+
+A restored leg requires extra review. Check its sender balance and explorer history, then add `--replace-expired-restored` to the cancel command. The override cancels an unjournaled restored leg or a signed restored leg whose nonce is proven expired. A pending nonce or failed chain check refuses the whole cancellation without changing the movement or spend ledger. The result prints the sender balance commands to run before another movement. MCP cannot cancel a movement or set the override.
+
+## Open movements after restore
+
+A restored `planned` leg with a matching transfer receipt becomes `unknown`. If the leg was signed, resume replays that authorization with the same nonce and never signs it again.
+
+A restored `planned` leg without a signed receipt remains `planned`. Resume stops for review before deriving current address bindings or signing.
+
+Every restored leg stays open until it becomes `sent` or `cancelled`. This includes a non-retryable failed leg whose receipt missed the backup snapshot. The open movement blocks another distribution, account rename, account removal, and automatic sweep for its sender.
+
+If a restored authorization expires, or a restored transfer was not yet signed when the backup was taken, resume stops without signing. The error names the sending address and explorer so you can check whether the original device paid the transfer with a later nonce. If it did not, replace the expired authorization deliberately from a terminal:
+
+```sh
+vapi accounts distribute --resume <id> --replace-expired-restored
+```
+
+The replacement flag is unavailable through MCP. After review, the terminal command derives both current addresses and records them before it signs.
+
+The separate `--bind-legacy-addresses` flag applies only to local pre-0.8 movement files that lack address evidence. It does not replace restored-leg review, and MCP cannot set it.
+
+The CLI prints this line for each restored open movement:
+
+```text
+Unfinished movement <id> from <account>: vapi accounts distribute --resume <id>
+```
+
+Run the command from that line:
+
+```sh
+vapi accounts distribute --resume <id>
+```
+
+If the movement cannot resume, inspect every sending account's balance and explorer history before using terminal-only cancellation:
+
+```sh
+vapi accounts distribute --cancel <id>
+```
+
+Cancel signs nothing. Without an override, it marks a restored leg `sent` only when the journal contains a sent receipt or an on-chain check proves its saved nonce settled. Any other restored leg makes the whole cancellation fail without changing the movement or spend ledger.
+
+After reviewing every sending account's balance and explorer history, you can abandon unproven restored legs from a terminal:
+
+```sh
+vapi accounts distribute --cancel <id> --replace-expired-restored
+```
+
+The override cancels restored legs without signed journal evidence. A signed restored leg still needs an on-chain check. A settled nonce becomes `sent`, an expired nonce becomes `cancelled`, and a pending nonce or failed check refuses the whole cancellation. Non-restored legs retain their normal checks. A cancelled leg stays terminal through later version 2 backup and restore operations. MCP cannot cancel a movement or set the override.

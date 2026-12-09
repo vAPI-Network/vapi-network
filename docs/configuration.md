@@ -22,7 +22,7 @@ update-check.json     cached npm update check
 reports/              what vapi report writes
 ```
 
-`keystore.json` is retired by the device-vault migration. See the [wallet guide](wallets.md#migration-from-05) for legacy files.
+`keystore.json` is retired by the device-vault migration. See the [wallet guide](wallet.md#migration-from-05) for legacy files.
 
 | Variable                     | What it does                                                                                                                     |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -116,7 +116,7 @@ explorer is `https://explorer.arc.io`.
 The legacy `vapi accounts --account <name>` and `vapi accounts --enable <network>` forms list one deposit account per configured network: its CAIP-2 ID,
 network name, address, atomic and formatted USDC balance, gas-token balance, and
 deposit guidance. Account lookup dispatches by CAIP namespace, so the EVM and
-Solana adapters stay independent of one another. The current `vapi accounts` command lists vault accounts; see the [wallet guide](wallets.md#accounts). For Arc testnet, add the faucet
+Solana adapters stay independent of one another. The current `vapi accounts` command lists vault accounts; see the [wallet guide](wallet.md#accounts). For Arc testnet, add the faucet
 to that network's `config.json` entry:
 
 ```json

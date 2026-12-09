@@ -2,7 +2,7 @@ name: GitHub release
 
 # Pushing a tag such as v0.14.0 publishes a GitHub release whose notes are that
 # version's section of CHANGELOG.md. npm publishing stays manual; see
-# docs/releasing.md.
+# docs/contributing/releasing.md.
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+*"]

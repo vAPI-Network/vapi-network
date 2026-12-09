@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import process from "node:process";
 
 const repositoryRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-const stylePath = join(repositoryRoot, "docs", "STYLE.md");
+const stylePath = join(repositoryRoot, "docs", "contributing", "STYLE.md");
 
 try {
   const style = await readFile(stylePath, "utf8");
@@ -13,7 +13,7 @@ try {
     .find((paragraph) => paragraph.trimStart().startsWith("Banned words:"));
 
   if (!bannedParagraph) {
-    throw new Error("docs/STYLE.md is missing the Banned words: paragraph.");
+    throw new Error("docs/contributing/STYLE.md is missing the Banned words: paragraph.");
   }
 
   const joinedParagraph = bannedParagraph
@@ -25,7 +25,9 @@ try {
   const periodIndex = paragraphText.indexOf(".");
 
   if (periodIndex === -1) {
-    throw new Error("docs/STYLE.md has no terminating period for the Banned words: paragraph.");
+    throw new Error(
+      "docs/contributing/STYLE.md has no terminating period for the Banned words: paragraph.",
+    );
   }
 
   const bannedWords = paragraphText
@@ -101,10 +103,13 @@ async function collectFiles() {
   await addFile(join(repositoryRoot, "README.md"), files);
   await addFile(join(repositoryRoot, "packages", "vapi-network", "SKILL.md"), files);
   await addDirectMarkdown(join(repositoryRoot, "docs"), files);
+  await addDirectMarkdown(join(repositoryRoot, "docs", "experimental"), files);
+  await addDirectMarkdown(join(repositoryRoot, "docs", "contributing"), files);
   await addPackageReadmes(files);
   await addDirectMarkdown(join(repositoryRoot, "examples"), files);
+  await addDirectMarkdown(join(repositoryRoot, "examples", "experimental"), files);
   return files
-    .filter((file) => relative(repositoryRoot, file) !== "docs/STYLE.md")
+    .filter((file) => relative(repositoryRoot, file) !== "docs/contributing/STYLE.md")
     .sort((left, right) =>
       relative(repositoryRoot, left).localeCompare(relative(repositoryRoot, right)),
     );

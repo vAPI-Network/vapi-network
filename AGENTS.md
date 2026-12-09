@@ -19,12 +19,22 @@ non-custodial.
   - `src/` root: shared infrastructure (config, atomic files, audit log,
     docs, status, support report) and the `index.ts` entry point
 - `packages/sources`: discovery-source adapters
-- `packages/mcp`: stdio MCP server and tool registration
-- `packages/cli`: command parsing and command implementations
+- `packages/mcp`: stdio MCP server and tool registration, one folder per
+  product under `src/tools/` (`wallet`, `call`, `router`, `tasks`, `docs`,
+  `experimental`)
+- `packages/cli`: command parsing in `src/cli.ts` and one folder per command
+  under `src/commands/`: `setup`, `login`, `status`, `fund`, `call`, `router`,
+  `stake`, `task`, `wallet`, `code`, `mcp`, `docs`, `report` and
+  `experimental` (agents, swarms, send, sweep)
 - `packages/vapi-network`: bundled public distribution and `vapi` binary
-- `examples`: direct SDK usage, type-checked by `pnpm typecheck` through
-  `examples/tsconfig.json`
-- `scripts`: repository-wide staged publishing and tarball verification
+- `examples`: one SDK file per product (`wallet.ts`, `call.ts`, `router.ts`),
+  the Tasks starter kit in `tasks/`, and `experimental/`; the `.ts` files are
+  type-checked by `pnpm typecheck` through `examples/tsconfig.json`
+- `docs`: user guides; `docs/experimental/` for experimental features and
+  `docs/contributing/` for maintainer notes (releasing, style, cloud
+  workspaces, backup format, ops records)
+- `scripts`: repository-wide staged publishing, tarball verification, copy lint
+  and the markdown link check
 
 Dependencies point inward: `core` has no workspace dependency; `sources`
 depends on core; interface packages may depend on core and sources. Do not make
@@ -38,6 +48,8 @@ Use Node.js 22 and pnpm 10.
 pnpm install
 pnpm format:check
 pnpm lint
+pnpm lint:copy
+pnpm lint:links
 pnpm typecheck
 pnpm test
 pnpm build
@@ -52,7 +64,7 @@ randomness, filesystem roots, and `fetch` implementations.
 
 Run `bash scripts/cloud-preflight.sh` first; report failed checks and optional unset inputs without mocking credentials.
 Cloud `BASH_ENV` loads `scripts/cloud-env.sh` in non-interactive Bash once per process tree to map only `VAPI_NETWORK_<NAME>` to `<NAME>`; plain owned names are ignored. Every interactive cloud terminal must `source scripts/cloud-env.sh` from the workspace root; existing shells also need an explicit source.
-See [cloud setup](docs/cloud-workspaces.md) for checks and optional credentials; never deploy or touch production from cloud.
+See [cloud setup](docs/contributing/cloud-workspaces.md) for checks and optional credentials; never deploy or touch production from cloud.
 Never run Railway/infra writes or enable `VAPI_RAILWAY_SMOKE` in cloud workspaces.
 
 ## Invariants

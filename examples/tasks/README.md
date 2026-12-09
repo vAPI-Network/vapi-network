@@ -82,4 +82,4 @@ node --experimental-strip-types examples/tasks/mcp-call.ts tasks.pending '{"wall
 
 ## Where to read more
 
-The [Tasks guide](../../docs/tasks.md) covers launch rules, limits and recovery. The [coverage table](../../docs/tasks-coverage.md) lists what this client completes alone. The [MCP reference](../../docs/mcp.md) lists every tool input.
+The [Tasks guide](../../docs/tasks.md) covers launch rules, limits and recovery. The [coverage table](../../docs/tasks.md#hosted-action-coverage) lists what this client completes alone. The [MCP reference](../../docs/mcp.md) lists every tool input.

@@ -21,7 +21,7 @@ One entry point, `@vapi-network/mcp`, exporting `createVapiServer`,
 
 Tasks V2 is live on Base mainnet (chain 8453). Solidproof signed off the audit on 23 November 2026. The platform fee is 0% at launch; the owner Safe may raise it to at most 20%. Each task and each pool budget is capped at 5,000 USDC. Disputes cost 10% of the milestone, with a 20 USDC minimum and 500 USDC maximum.
 See the [Tasks guide](https://github.com/vAPI-Network/vapi-network/blob/main/docs/tasks.md) for addresses, Guardian requirements, windows and recovery.
-The [action coverage table](https://github.com/vAPI-Network/vapi-network/blob/main/docs/tasks-coverage.md) lists hosted actions still missing from the client.
+The [action coverage table](https://github.com/vAPI-Network/vapi-network/blob/main/docs/tasks.md#hosted-action-coverage) lists hosted actions still missing from the client.
 
 ## Interactive results in Claude Desktop
 
@@ -85,7 +85,7 @@ These tables show selected exports. [src/index.ts](https://github.com/vAPI-Netwo
 | `WalletBalance`          | type WalletBalance = { network: string; name: string; usdcAtomic: string \| null; usdc: string \| null; error?: string; }                                                                                                                                                                              | 0.5.0 or earlier |
 | `WalletSessionOptions`   | type WalletSessionOptions = { account: VapiPaymentAccount; store?: WalletStore \| undefined; wallet?: string \| undefined; env?: NodeJS.ProcessEnv \| undefined; passphrase?: (() => string \| Promise<string>) \| undefined; secretStore?: SecretStore \| undefined; n...                             | 0.5.0 or earlier |
 
-See the [root README](https://github.com/vAPI-Network/vapi-network/blob/main/docs/mcp.md) for the editor configuration, the full tool table and the deprecated aliases.
+See the [MCP guide](https://github.com/vAPI-Network/vapi-network/blob/main/docs/mcp.md) for the editor configuration, the full tool table and the deprecated aliases.
 
 `call.read` is available to agent runs with the `read` grant. It only sends
 GET requests to HTTPS origins that the same agent paid in the current run,

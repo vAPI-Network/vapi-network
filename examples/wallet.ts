@@ -2,7 +2,7 @@
  * The wallet manager through the SDK: list what this machine holds, create a
  * capped wallet for an agent, and re-cap an existing one.
  *
- * Run it with `pnpm example:wallets -- agent-demo`. Nothing here prints a
+ * Run it with `pnpm example:wallet -- agent-demo`. Nothing here prints a
  * secret: `create` returns a recovery phrase, and this example deliberately
  * shows the user where to read it instead of writing it to a terminal an agent
  * may be watching.
@@ -43,7 +43,7 @@ if (store.has(name)) {
   console.log(`\nCreating wallet ${name}. Choose a passphrase for it:`);
   const { passphrase } = await resolvePassphrase(name, { confirm: true });
   const created = await store.create(name, passphrase, {
-    label: "created by examples/wallets.ts",
+    label: "created by examples/wallet.ts",
     spendCaps: { perCallAtomic: String(usdToAtomic(0.05)), perDayAtomic: String(usdToAtomic(1)) },
   });
   console.log(`Created ${created.name} at ${created.account.address}.`);

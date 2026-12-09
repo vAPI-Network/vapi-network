@@ -177,4 +177,4 @@ Evidence and commit windows are 48 hours each; reveal lasts 24 hours.
 Pools are verified by the poster at launch; the automatic checker is off.
 Base mainnet needs no deployment override. Sepolia needs an explicit complete V2 override.
 The client supports close-rejected through milestone and nonce revocation through sign, alongside their dedicated verbs.
-See the [coverage table](https://github.com/vAPI-Network/vapi-network/blob/main/docs/tasks-coverage.md) before using hosted-only actions.
+See the [coverage table](https://github.com/vAPI-Network/vapi-network/blob/main/docs/tasks.md#hosted-action-coverage) before using hosted-only actions.

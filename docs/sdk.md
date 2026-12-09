@@ -17,7 +17,7 @@ The wallet-backed methods below need a local wallet: run `vapi setup`
 first. For a local wallet without prompts, run `vapi setup --yes --no-link --json`.
 With no `account`, the client uses your default account. Pass `{ account: "researcher" }`
 only for an agent account you created, as in the
-[agents guide](./agents.md). The `docs` namespace further down needs
+[agents guide](./experimental/agents.md). The `docs` namespace further down needs
 no wallet.
 
 ```ts
@@ -189,9 +189,10 @@ await store.setSpendCaps("agent", {
 `setSpendCaps`, `remove`, `restore` and `listTrash`. It manages accounts in the device vault and their registry metadata.
 Names, labels and caps do not change an account's key.
 
-Two runnable examples live in [`examples/`](../examples):
-[`pay-with-sdk.ts`](../examples/pay-with-sdk.ts) (`pnpm example:pay -- weather`)
-and [`wallets.ts`](../examples/wallets.ts) (`pnpm example:wallets -- agent-demo`).
+Runnable examples live in [`examples/`](../examples):
+[`wallet.ts`](../examples/wallet.ts) (`pnpm example:wallet -- agent-demo`),
+[`call.ts`](../examples/call.ts) (`pnpm example:call -- weather`) and
+[`router.ts`](../examples/router.ts) (`pnpm example:router -- "hello"`).
 
 ## Tasks V2 SDK
 
@@ -218,4 +219,4 @@ The bundled distribution exports them through its `tasks` namespace; `createVapi
 Chain 8453 resolves through `getTrustedTasksV2Deployment` without operator overrides.
 Base Sepolia still requires a complete explicit override and emits an untrusted-override notice.
 See [Tasks](./tasks.md) for contract addresses, launch windows and Guardian requirements.
-The [coverage table](./tasks-coverage.md) records missing hosted actions, including bounty commitments and reviewer administration.
+The [coverage table](./tasks.md#hosted-action-coverage) records missing hosted actions, including bounty commitments and reviewer administration.

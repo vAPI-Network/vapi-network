@@ -1,6 +1,6 @@
 # Agents
 
-Agents is live on production. Link accounts and set each agent's daily Router allowance on [My agents](https://api.vapinetwork.ai/agents); agent spend also shows on Usage. The commands below run agents locally; agent hosting is coming. See [README.md](../README.md).
+Agents is live on production. Link accounts and set each agent's daily Router allowance on [My agents](https://api.vapinetwork.ai/agents); agent spend also shows on Usage. The commands below run agents locally; agent hosting is coming. See [README.md](../../README.md).
 
 | Command                          | Options                                                                                                                                                                                                                                            | What it does                                                                                                     |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -18,11 +18,17 @@ Agents is live on production. Link accounts and set each agent's daily Router al
 ## Task policy
 
 `maxPerTaskUsd` (default $100), set with `--max-per-task`, caps the running total of escrow funding and dispute fees reserved for one task. Tasks V2 is live on Base mainnet. Escrow funding also counts against the wallet's per-day cap
-(`--call-budget`) and asks for approval above `--approve-above`. For an account that already exists, `vapi agent create` clears a task limit that `vapi accounts caps` had set above the default, keeps one set below it in the profile and on the account, and says so; the profile holds the limits from then on, and `vapi accounts caps <name>` changes them there. From an agent session or without a terminal it refuses to raise `--max-per-task`, `--approve-above` or `--call-budget` above what that account has; see [wallets.md](./wallets.md).
+(`--call-budget`) and asks for approval above `--approve-above`. For an account that already exists, `vapi agent create` clears a task limit that `vapi accounts caps` had set above the default, keeps one set below it in the profile and on the account, and says so; the profile holds the limits from then on, and `vapi accounts caps <name>` changes them there. From an agent session or without a terminal it refuses to raise `--max-per-task`, `--approve-above` or `--call-budget` above what that account has; see [Spend caps](../wallet.md#spend-caps).
 
 `autoReleaseBelowUsd` (default $25), set with `--auto-release-below`, lets
 `vapi task watch --auto-release` automatically release a delivered task below
 that amount. At or above it, the command asks first.
+
+## Task limits on an agent account
+
+An account with an agent profile keeps `--max-per-task` and `--approve-above` in that profile. Any other account keeps them on its entry in `wallets.json`; they are not part of a backup. `vapi agent create` says what it does with the values stored on the account, because the profile holds the limits from then on. A stored value above the default is cleared. A stored value below the default stays on the account, and the profile takes it unless an option names another value. Removing the profile later, for example with `vapi agent revoke`, therefore returns each limit to the default of 100 USD or 0.50 USD, or to the stricter value the owner had set. It never returns to an older, higher value, and it never leaves the account laxer than its owner set it. `vapi swarm` setup does the same for a member account it profiles.
+
+`vapi agent create <name>` for an account that already exists follows the [raise rule](../wallet.md#spend-caps). When `--max-per-task`, `--approve-above` or `--call-budget` is above what the account has now, the command is refused, even with `--yes`, from an agent session or when standard input is not a terminal. It names the options and the current values, and nothing changes. A person at a terminal can raise them. An account the command creates has nothing to raise. Like every check in a local tool, this stops an agent that uses the documented command; it does not stop a process of the same user that hides the agent session, wraps the command in a terminal or edits the files in `VAPI_HOME`. Local MCP cannot grant approval, so the approval threshold is the most an agent funds through MCP in one step.
 
 ## Run a swarm
 

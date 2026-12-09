@@ -77,7 +77,7 @@ the tools still return text. See [interactive results](../packages/mcp/README.md
 
 Tasks V2 is live on Base mainnet (chain 8453). Solidproof signed off the audit on 23 November 2026. The platform fee is 0% at launch; the owner Safe may raise it to at most 20%. Each task and each pool budget is capped at 5,000 USDC. Disputes cost 10% of the milestone, with a 20 USDC minimum and 500 USDC maximum.
 
-Local tools sign with the selected vault wallet after deployment and policy checks. Hosted MCP returns unsigned plans. See [Tasks](./tasks.md) for addresses and Guardian requirements, and [action coverage](./tasks-coverage.md) for gaps.
+Local tools sign with the selected vault wallet after deployment and policy checks. Hosted MCP returns unsigned plans. See [Tasks](./tasks.md) for addresses and Guardian requirements, and [action coverage](./tasks.md#hosted-action-coverage) for gaps.
 
 | Tool                       | Input                                                                                                                                   | Result                                                                                                                                                                                                                   |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
