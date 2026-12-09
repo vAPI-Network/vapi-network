@@ -1516,6 +1516,60 @@ describe("vapi task", () => {
     expect(result.value!.proposal).toMatchObject({ id: PROPOSAL_ID });
   });
 
+  it("signs the caller's --duration when the task has none (#143)", async () => {
+    const { client, dependencies } = await fixture(
+      true,
+      fakeClient({ publicTask: vi.fn(async () => ({ ...card(), durationSeconds: null })) }),
+    );
+    const result = await invoke(
+      ["submit", ID, "--proof", "https://example.com/proof", "--duration", "7d"],
+      dependencies,
+    );
+    expect(result.code).toBe(0);
+    const [, input] = vi.mocked(client.submit).mock.calls[0]!;
+    if (!("signedPayload" in input)) throw new Error("Expected signed submission");
+    expect(input.signedPayload.milestones[0]!.workDurationSeconds).toBe(604800);
+  });
+
+  it("refuses a --duration that differs from the task's own before signing", async () => {
+    const { client, dependencies } = await fixture();
+    const argv = ["submit", ID, "--proof", "https://example.com/proof", "--duration", "7d"];
+    const message =
+      "--duration is only accepted when the task has no duration; this task's duration is 2d.";
+    const result = await invoke(argv, dependencies);
+    expect(result.code).not.toBe(0);
+    expect(result.value).toMatchObject({ ok: false, error: { code: "usage_error", message } });
+    const text = await invoke(argv, dependencies, false);
+    expect(text.code).not.toBe(0);
+    expect(text.stderr.join("\n")).toContain(message);
+    expect(client.deployment).not.toHaveBeenCalled();
+    expect(client.submit).not.toHaveBeenCalled();
+  });
+
+  it("signs a --duration equal to the task's own", async () => {
+    const { client, dependencies } = await fixture();
+    const result = await invoke(
+      ["submit", ID, "--proof", "https://example.com/proof", "--duration", "48h"],
+      dependencies,
+    );
+    expect(result.code).toBe(0);
+    const [, input] = vi.mocked(client.submit).mock.calls[0]!;
+    if (!("signedPayload" in input)) throw new Error("Expected signed submission");
+    expect(input.signedPayload.milestones[0]!.workDurationSeconds).toBe(172800);
+  });
+
+  it("refuses --duration with --withdraw and out-of-range durations", async () => {
+    const { dependencies } = await fixture();
+    expect(
+      (await invoke(["submit", ID, "--withdraw", "--duration", "7d"], dependencies)).code,
+    ).not.toBe(0);
+    const short = await invoke(
+      ["submit", ID, "--proof", "https://example.com/proof", "--duration", "5m"],
+      dependencies,
+    );
+    expect(short.code, short.stdout.join(" ") + short.stderr.join(" ")).not.toBe(0);
+  });
+
   it.each([401, 403])("explains sign-in for participant HTTP %s", async (status) => {
     const { dependencies } = await fixture(
       true,

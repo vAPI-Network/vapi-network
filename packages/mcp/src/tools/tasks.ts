@@ -308,10 +308,11 @@ export const tasksProposeTool = descriptor(
   },
 );
 export const tasksSubmitTool = descriptor(
-  "Does not move money. Sign task submission terms locally with HTTPS proof and optional local files, or withdraw an existing bounty submission without a signature.",
+  "Does not move money. Sign task submission terms locally with HTTPS proof and optional local files, or withdraw an existing bounty submission without a signature. Pass durationSeconds only when the task has no duration of its own.",
   {
     ...participant,
     proofUrls: z.array(httpsUrl).min(1).optional(),
+    durationSeconds: z.number().int().optional(),
     withdraw: z.boolean().optional(),
     proposalId: id.optional(),
     files: z.array(localPath).optional(),
@@ -1084,11 +1085,16 @@ export function createTasksTools(options: TasksToolsOptions) {
         throw new TaskInputError("submit needs proofUrls or withdraw:true.");
       if (!input.withdraw && input.proposalId)
         throw new TaskInputError("proposalId requires withdraw:true.");
+      if (input.withdraw && input.durationSeconds !== undefined)
+        throw new TaskInputError("durationSeconds cannot be combined with withdraw:true.");
       const files = await Promise.all((input.files ?? []).map(readTaskFile));
       const ctx = await acting(input.wallet);
       return taskResult(
         await submitTask(ctx, {
           id: input.id,
+          ...(input.durationSeconds === undefined
+            ? {}
+            : { durationSeconds: input.durationSeconds }),
           ...(input.withdraw
             ? {
                 withdraw: true,

@@ -58,6 +58,7 @@ import { redactTaskV2Ballots, taskReadWithoutBallots } from "./v2-public.js";
 import { parseFeeBp, taskMoney, type TaskMoney } from "./money.js";
 import {
   TASK_LIMITS,
+  TaskDurationConflictError,
   TaskInputError,
   TaskOperationError,
   cachedMoneyClient,
@@ -292,8 +293,11 @@ export async function submitTask(
     withdraw?: boolean;
     proposalId?: string;
     address?: string;
+    durationSeconds?: number;
   },
 ): Promise<SubmitResponse> {
+  if (input.withdraw && input.durationSeconds !== undefined)
+    throw new TaskInputError("durationSeconds cannot be combined with withdraw.");
   if (input.withdraw) {
     let proposalId = input.proposalId;
     if (!proposalId) {
@@ -340,16 +344,30 @@ export async function submitTask(
   if (!task) throw new TaskOperationError("not_found", `Task ${input.id} was not found.`);
   if (task.id !== input.id)
     throw new TaskOperationError("invalid_response", "The response belongs to a different task.");
-  const durationSeconds = task.durationSeconds;
+  const minSeconds = TASK_LIMITS.proposalDurationMinMs / TASK_LIMITS.proposalDurationUnitMs;
+  const maxSeconds = TASK_LIMITS.proposalDurationMaxMs / TASK_LIMITS.proposalDurationUnitMs;
+  const usable = (value: number | null | undefined): value is number =>
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= minSeconds &&
+    value <= maxSeconds;
+  if (input.durationSeconds !== undefined && !usable(input.durationSeconds))
+    throw new TaskInputError(
+      "durationSeconds must be whole seconds between 10 minutes and 90 days.",
+    );
   if (
-    durationSeconds === null ||
-    !Number.isInteger(durationSeconds) ||
-    durationSeconds < TASK_LIMITS.proposalDurationMinMs / TASK_LIMITS.proposalDurationUnitMs ||
-    durationSeconds > TASK_LIMITS.proposalDurationMaxMs / TASK_LIMITS.proposalDurationUnitMs
+    usable(task.durationSeconds) &&
+    input.durationSeconds !== undefined &&
+    input.durationSeconds !== task.durationSeconds
   )
+    throw new TaskDurationConflictError(task.durationSeconds);
+  const durationSeconds = usable(task.durationSeconds)
+    ? task.durationSeconds
+    : input.durationSeconds;
+  if (!usable(durationSeconds))
     throw new TaskOperationError(
       "not_available",
-      "The task needs a duration between 10 minutes and 90 days for signed submission terms.",
+      "The task has no duration between 10 minutes and 90 days; supply one for the signed submission terms.",
     );
   const deployment = await taskRequest(
     "submit",

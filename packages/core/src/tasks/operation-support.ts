@@ -49,6 +49,28 @@ export class TaskInputError extends TaskOperationError {
   }
 }
 
+export class TaskDurationConflictError extends TaskInputError {
+  readonly taskDuration: string;
+  constructor(taskDurationSeconds: number) {
+    const taskDuration = durationText(taskDurationSeconds);
+    super(
+      `durationSeconds is only accepted when the task has no duration; this task's duration is ${taskDuration}.`,
+    );
+    this.name = "TaskDurationConflictError";
+    this.taskDuration = taskDuration;
+  }
+}
+
+function durationText(seconds: number): string {
+  for (const [unit, size] of [
+    ["d", 86400],
+    ["h", 3600],
+    ["m", 60],
+  ] as const)
+    if (seconds % size === 0) return `${seconds / size}${unit}`;
+  return `${seconds}s`;
+}
+
 export type TaskRoute = keyof TasksClient;
 export const PENDING_SERVER_ROUTES: ReadonlySet<TaskRoute> = new Set([
   "board",

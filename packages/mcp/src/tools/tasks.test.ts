@@ -2456,6 +2456,70 @@ describe("Tasks v2 local MCP parity", () => {
       ).isError,
     ).toBe(true);
   });
+  it("signs durationSeconds only when the task has no duration of its own", async () => {
+    let taskDuration: number | null = 172800;
+    const client = {
+      publicTask: vi.fn(async () => ({
+        id: ID,
+        title: "Build a page",
+        briefFull: "Build a working page with tests.",
+        durationSeconds: taskDuration,
+        amount: { gross: "1000000" },
+      })),
+      getOrder: vi.fn(),
+      deployment: vi.fn(async () => ({
+        configured: true,
+        feeBp: 250,
+        network: "eip155:8453",
+        usdc: "0x1111111111111111111111111111111111111111",
+        escrowContract: "0x2222222222222222222222222222222222222222",
+      })),
+      submit: vi.fn(async () => ({ submission: { id: ESCROW } })),
+    } as unknown as TasksClient;
+    const signer = privateKeyToAccount(PRIVATE_KEY);
+    const payment = vi
+      .spyOn(WalletSession.prototype, "payment")
+      .mockResolvedValue({ wallet: { name: "main" }, account: signer });
+    const { server } = await watchServer({
+      client,
+      now: () => new Date(NOW),
+      randomUUID: () => ID,
+    });
+    const withdrawn = await server.callTool({
+      name: "tasks.submit",
+      arguments: { id: ID, withdraw: true, proposalId: ESCROW, durationSeconds: 604800 },
+    });
+    expect(withdrawn.isError).toBe(true);
+    expect(JSON.parse((withdrawn.content as { text: string }[])[0]!.text)).toMatchObject({
+      code: "invalid_input",
+      message: "durationSeconds cannot be combined with withdraw:true.",
+    });
+    const differing = await server.callTool({
+      name: "tasks.submit",
+      arguments: { id: ID, proofUrls: ["https://example.com/proof"], durationSeconds: 604800 },
+    });
+    expect(differing.isError).toBe(true);
+    expect(JSON.parse((differing.content as { text: string }[])[0]!.text)).toMatchObject({
+      code: "invalid_input",
+      message:
+        "durationSeconds is only accepted when the task has no duration; this task's duration is 2d.",
+    });
+    expect(client.publicTask).toHaveBeenCalledTimes(1);
+    expect(client.getOrder).not.toHaveBeenCalled();
+    expect(client.deployment).not.toHaveBeenCalled();
+    expect(payment).not.toHaveBeenCalled();
+    expect(client.submit).not.toHaveBeenCalled();
+    taskDuration = null;
+    const signed = await server.callTool({
+      name: "tasks.submit",
+      arguments: { id: ID, proofUrls: ["https://example.com/proof"], durationSeconds: 3600 },
+    });
+    expect(signed.isError, JSON.stringify(signed)).not.toBe(true);
+    expect(client.submit).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(client.submit).mock.calls[0]![1]).toMatchObject({
+      signedPayload: { milestones: [{ workDurationSeconds: 3600 }] },
+    });
+  });
   it("preserves the canonical hosted lifecycle and all recorded deck watch payloads", async () => {
     const { v2Events, v2Lifecycle, v2NextAction } =
       await import("../../../core/src/tasks/fixtures/tasks-v2.js");
