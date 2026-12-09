@@ -29,12 +29,27 @@ const vapi = await createVapiClient();
 
 // Works without a link. Search also returns service offers and open requests.
 const hits = (await vapi.call.search("Base DEX volume")) as core.MarketplaceHit[];
-const api = hits.find((hit) => hit.kind === "api");
-if (!api) throw new Error("No API found.");
-const contract = await vapi.call.inspect(api.ref);
+let picked: { ref: string; contract: Awaited<ReturnType<typeof vapi.call.inspect>> } | undefined;
+for (const hit of hits) {
+  if (hit.kind !== "api") continue;
+  try {
+    picked = { ref: hit.ref, contract: await vapi.call.inspect(hit.ref) };
+    break;
+  } catch {
+    // For example unsupported_network, or ambiguous_default for a service with several endpoints.
+  }
+}
+if (!picked) throw new Error("No API to inspect.");
+const { ref, contract } = picked;
 console.log(contract.method, contract.url, contract.price, contract.requestSchema);
 // Replace {} with the body the schema asks for; a missing key stops with invalid_request.
-const result = await vapi.call.pay({ id: api.ref, body: {}, maxPriceUsd: 0.05 });
+// An indexed API can report no method; pass the one its documentation names.
+const result = await vapi.call.pay({
+  id: ref,
+  method: contract.method ?? "POST",
+  body: {},
+  maxPriceUsd: 0.05,
+});
 console.log(result.body);
 
 // The Router needs a linked wallet: run `vapi login` first.

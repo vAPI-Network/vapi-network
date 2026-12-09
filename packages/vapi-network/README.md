@@ -64,17 +64,13 @@ const wallet = await vapi.wallet.status();
 console.log(wallet.address, wallet.linked ? `linked to ${wallet.owner}` : "not linked");
 
 const hits = (await vapi.call.search("weather")) as core.MarketplaceHit[];
-const api = hits.find((hit) => hit.kind === "api"); // skip offers and open requests
-if (!api) throw new Error("No API found.");
-const contract = await vapi.call.inspect(api.ref);
-console.log(contract.method, contract.url, contract.price, contract.requestSchema);
+console.log(hits.map((hit) => `${hit.kind} ${hit.ref}`));
 ```
 
-The client uses the wallet `vapi setup` created; search and inspect need no link.
-`vapi.call.pay({ id: api.ref, body, maxPriceUsd: 0.05 })` pays it with a `body`
-that matches the request schema. `vapi.router` covers chat,
-usage, Router balance and an OpenAI-compatible key; [docs/sdk.md](https://github.com/vAPI-Network/vapi-network/blob/main/docs/sdk.md)
-lists every method and [examples/](https://github.com/vAPI-Network/vapi-network/tree/main/examples) has one runnable file per product.
+The client uses the wallet `vapi setup` created; search needs no link.
+`vapi.call.inspect` and `vapi.call.pay` read and pay an API, and `vapi.router`
+covers chat and Router balance: [docs/sdk.md](https://github.com/vAPI-Network/vapi-network/blob/main/docs/sdk.md) walks through them and
+[examples/](https://github.com/vAPI-Network/vapi-network/tree/main/examples) has one runnable file per product.
 
 ## Use it from the terminal
 
