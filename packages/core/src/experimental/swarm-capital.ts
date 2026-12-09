@@ -5,13 +5,9 @@ import { join } from "node:path";
 import { getAddress, isAddress } from "viem";
 import { z } from "zod";
 
-import {
-  formatUsdCents,
-  parseUsdCents,
-  planAllocation,
-  type AllocationPlan,
-} from "./allocation.js";
+import { planAllocation, type AllocationPlan } from "./allocation.js";
 import { writeJsonAtomic } from "../atomic-file.js";
+import { formatUsdCents, parseUsdCents } from "../pay/movement-amounts.js";
 import { sweepAboveCeiling, type CeilingSweepResult } from "../pay/ceiling.js";
 import { getVapiPaths, isMissingFile, loadConfig, type VapiConfig } from "../config.js";
 import {
@@ -28,7 +24,7 @@ import {
 } from "../pay/movement.js";
 import { configuredNetworkFor } from "../pay/networks.js";
 import { PAYMENT_WARNING_CODES } from "../pay/payment-warning.js";
-import { RunBudgetError, type RunBudget } from "./run-budget.js";
+import { RunBudgetError, type RunBudget } from "../pay/run-budget.js";
 import { readSpendLedger } from "../pay/spend-policy.js";
 import {
   deleteSwarmFile,
@@ -42,7 +38,7 @@ import {
   type SwarmFile,
   type SwarmMember,
 } from "./swarm.js";
-import { readUsdcBalance } from "./sweep.js";
+import { readUsdcBalance } from "../wallet/usdc-balance.js";
 import { assertSwarmWorkersStopped } from "./swarm-workers.js";
 import {
   transferBetweenAccounts,

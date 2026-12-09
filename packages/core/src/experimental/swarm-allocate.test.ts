@@ -6,9 +6,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getAddress, type Hex } from "viem";
 
 import type { DeviceLinkStart } from "../account/agent-link.js";
-import { AllocationError, parseUsdCents } from "./allocation.js";
+import { AllocationError, parseUsdCents } from "../pay/movement-amounts.js";
 import { readMovement } from "../pay/movement.js";
-import { createRunBudget } from "./run-budget.js";
+import { createRunBudget } from "../pay/run-budget.js";
 import type { SecretStore } from "../wallet/secret-store.js";
 import {
   allocateFromTreasury,

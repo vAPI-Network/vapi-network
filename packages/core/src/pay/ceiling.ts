@@ -11,8 +11,8 @@ import { configuredNetworkFor } from "./networks.js";
 import { reconcileUnresolvedMovementsForAccountLocked } from "./movement.js";
 import { readReceipts, type Receipt } from "./receipts.js";
 import type { SecretStore } from "../wallet/secret-store.js";
-import { fetchSiblings, SiblingsError, type SiblingsResult } from "../experimental/siblings.js";
-import { readUsdcBalance } from "../experimental/sweep.js";
+import { fetchSiblings, SiblingsError, type SiblingsResult } from "../account/siblings.js";
+import { readUsdcBalance } from "../wallet/usdc-balance.js";
 import {
   transferBetweenAccounts,
   TransferError,

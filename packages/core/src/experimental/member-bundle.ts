@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { agentSecretAccounts } from "../account/agent-link.js";
 import { agentProfileSchema, type AgentGrant, type AgentProfile } from "./agent-profile.js";
-import { RUN_ID_PATTERN } from "./agent-run.js";
+import { RUN_ID_PATTERN } from "../pay/run-ref.js";
 import { configSchema, DEFAULT_SPEND_CAPS, spendCapsSchema, type VapiConfig } from "../config.js";
 import { NETWORKS } from "../pay/networks.js";
 import type { SecretStore } from "../wallet/secret-store.js";

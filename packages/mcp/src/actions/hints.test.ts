@@ -8,7 +8,7 @@ import {
 } from "@vapi-network/core";
 import { describe, expect, it } from "vitest";
 
-import type { InspectToolResult } from "../tools/inspect.js";
+import type { InspectToolResult } from "../tools/call/inspect.js";
 import { callPayInputSchema } from "./call.js";
 import { inspectHints, payHints, searchHints, type HintSurface } from "./hints.js";
 

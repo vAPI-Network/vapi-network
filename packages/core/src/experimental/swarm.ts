@@ -1,8 +1,6 @@
 import { readdir, readFile, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
-import { z } from "zod";
-
 import {
   createAccount,
   startAccountLink,
@@ -25,169 +23,49 @@ import {
   type SpendCaps,
   type VapiConfig,
 } from "../config.js";
-import { DEVICE_NAME_PATTERN, ensureDeviceName } from "../wallet/device.js";
+import { ensureDeviceName } from "../wallet/device.js";
 import { listUnfinishedMovements, readMovement, type MovementSummary } from "../pay/movement.js";
 import { configuredNetworkFor, formatUsdc } from "../pay/networks.js";
 import type { SecretStore } from "../wallet/secret-store.js";
-import { readUsdcBalance } from "./sweep.js";
+import {
+  assertSwarmName,
+  listSwarms,
+  parseSwarm,
+  readSwarm,
+  SWARM_ROLE_PATTERN,
+  SwarmError,
+  swarmFilePath,
+  swarmMemberSchema,
+  swarmsDirectory,
+  type SwarmFile,
+  type SwarmMember,
+} from "../wallet/swarm-file.js";
+import { readUsdcBalance } from "../wallet/usdc-balance.js";
 import type { TransferNetwork } from "../pay/transfer.js";
 import { walletNameSchema, type WalletName } from "../wallet/wallet-name.js";
 import type { WalletStore } from "../wallet/wallet-store.js";
-import {
-  ARC_MAINNET_CAIP2,
-  BASE_MAINNET_CAIP2,
-  type CanonicalX402UsdcNetwork,
-} from "../pay/x402-networks.js";
+import { BASE_MAINNET_CAIP2, type CanonicalX402UsdcNetwork } from "../pay/x402-networks.js";
 import { usdToAtomic } from "../pay/x402.js";
 
-export const SWARM_NAME_PATTERN = /^[a-z][a-z0-9-]{0,15}$/;
-export const SWARM_ROLE_PATTERN = /^[a-z][a-z0-9]{0,7}$/;
+export {
+  listSwarms,
+  readSwarm,
+  SWARM_NAME_PATTERN,
+  SWARM_ROLE_PATTERN,
+  SwarmError,
+  swarmFilePath,
+  swarmFileSchema,
+  swarmParentResolver,
+  swarmsDirectory,
+  type SwarmErrorCode,
+  type SwarmFile,
+  type SwarmMember,
+} from "../wallet/swarm-file.js";
+
 export const DEFAULT_SWARM_MODEL = "venice/claude-sonnet-5";
 export type SwarmStrategy = "targets" | "even" | "weights";
 export const SWARM_TREASURY_CAPS = { perCallAtomic: "5000000", perDayAtomic: "20000000" } as const;
 
-const atomicSchema = z.string().regex(/^\d+$/);
-const addressSchema = z.string().regex(/^0x[0-9a-fA-F]{40}$/);
-const capsSchema = z.strictObject({ perCallAtomic: atomicSchema, perDayAtomic: atomicSchema });
-const movementIdSchema = z.string().regex(/^mv_[A-Za-z0-9_-]{8,128}$/u);
-const amountUsdSchema = z.string().regex(/^\d+\.\d{2}$/u);
-const setupFundingStatusSchema = z.enum(["planned", "sent", "incomplete"]);
-const blockedFundingLegSchema = z.strictObject({
-  to: z.string().trim().min(1),
-  amountUsd: amountUsdSchema,
-  reason: z.string().trim().min(1),
-});
-const setupFundingSchema = z.strictObject({
-  amountUsd: amountUsdSchema,
-  from: walletNameSchema,
-  movementId: movementIdSchema.optional(),
-  status: setupFundingStatusSchema,
-  policy: z
-    .strictObject({
-      strategy: z.enum(["targets", "even", "weights"]),
-      movementId: movementIdSchema.optional(),
-      status: setupFundingStatusSchema,
-      blocked: z.array(blockedFundingLegSchema).optional(),
-    })
-    .optional(),
-});
-const accountSteps = {
-  creating: z.boolean().default(false),
-  created: z.boolean(),
-  capped: z.boolean(),
-  linked: z.boolean(),
-};
-const treasurySchema = z
-  .strictObject({
-    account: walletNameSchema,
-    // A planned account has no address until its vault derivation succeeds.
-    address: addressSchema.optional(),
-    steps: z.strictObject(accountSteps),
-  })
-  .refine(
-    (value) => !value.steps.created || value.address !== undefined,
-    "Created accounts require an address.",
-  );
-const memberSchema = z
-  .strictObject({
-    account: walletNameSchema,
-    address: addressSchema.optional(),
-    role: z.string().regex(SWARM_ROLE_PATTERN),
-    weight: z.number().int().positive(),
-    targetAtomic: atomicSchema,
-    ceilingAtomic: atomicSchema.nullable(),
-    steps: z.strictObject({ ...accountSteps, profiled: z.boolean() }),
-  })
-  .refine(
-    (value) => !value.steps.created || value.address !== undefined,
-    "Created accounts require an address.",
-  );
-export const swarmFileSchema = z
-  .strictObject({
-    v: z.literal(1),
-    name: z.string().regex(SWARM_NAME_PATTERN),
-    device: z.string().regex(DEVICE_NAME_PATTERN),
-    network: z.enum([BASE_MAINNET_CAIP2, ARC_MAINNET_CAIP2]),
-    createdAt: z.iso.datetime(),
-    treasury: treasurySchema,
-    members: z.array(memberSchema),
-    setupFunding: setupFundingSchema.optional(),
-    policy: z.strictObject({
-      strategy: z.enum(["targets", "even", "weights"]),
-      treasuryCaps: capsSchema,
-    }),
-  })
-  .refine(
-    (value) =>
-      new Set([value.treasury.account, ...value.members.map((member) => member.account)]).size ===
-      value.members.length + 1,
-    "Swarm accounts must be unique.",
-  );
-
-export type SwarmFile = z.infer<typeof swarmFileSchema>;
-export type SwarmMember = SwarmFile["members"][number];
-export type SwarmErrorCode =
-  | "invalid_swarm"
-  | "swarm_not_found"
-  | "swarm_exists_different_shape"
-  | "account_in_other_swarm"
-  | "account_name_taken"
-  | "name_too_long"
-  | "treasury_refused"
-  | "member_not_found"
-  | "member_not_linked"
-  | "draw_exceeded"
-  | "request_conflict"
-  | "movement_unfinished"
-  | "ceiling_sweep_pending"
-  | "account_address_mismatch"
-  | "swarm_locked"
-  | "swarm_workers_active";
-export class SwarmError extends Error {
-  constructor(
-    readonly code: SwarmErrorCode,
-    message: string,
-  ) {
-    super(message);
-    this.name = "SwarmError";
-  }
-}
-
-export function swarmsDirectory(home: string): string {
-  return join(home, "swarms");
-}
-export function swarmFilePath(home: string, name: string): string {
-  assertName(name);
-  return join(swarmsDirectory(home), `${name}.json`);
-}
-export async function readSwarm(home: string, name: string): Promise<SwarmFile> {
-  const path = swarmFilePath(home, name);
-  try {
-    const swarm = parseSwarm(JSON.parse(await readFile(path, "utf8")));
-    if (swarm.name !== name)
-      throw new SwarmError("invalid_swarm", "Swarm name does not match its file.");
-    return swarm;
-  } catch (error) {
-    if (isMissingFile(error)) throw new SwarmError("swarm_not_found", `No swarm named ${name}.`);
-    if (error instanceof SwarmError) throw error;
-    throw new SwarmError("invalid_swarm", `Invalid swarm file for ${name}.`);
-  }
-}
-export async function listSwarms(home: string): Promise<SwarmFile[]> {
-  let files: string[];
-  try {
-    files = await readdir(swarmsDirectory(home));
-  } catch (error) {
-    if (isMissingFile(error)) return [];
-    throw error;
-  }
-  return await Promise.all(
-    files
-      .filter((file) => file.endsWith(".json"))
-      .sort()
-      .map((file) => readSwarm(home, file.slice(0, -5))),
-  );
-}
 export async function writeSwarm(home: string, value: SwarmFile): Promise<void> {
   const swarm = parseSwarm(value);
   const path = swarmFilePath(home, swarm.name);
@@ -211,7 +89,7 @@ export async function withSwarmLock<T>(
   name: string,
   fn: () => Promise<T>,
 ): Promise<T> {
-  assertName(name);
+  assertSwarmName(name);
   const path = join(swarmsDirectory(home), `.${name}.lock`);
   try {
     return await withFileLock(path, fn, { lockedMessage: `Swarm ${name} is locked.` });
@@ -224,11 +102,11 @@ export function swarmAccountNames(swarm: SwarmFile): WalletName[] {
   return [swarm.treasury.account, ...swarm.members.map((member) => member.account)];
 }
 export function swarmTreasuryName(name: string): WalletName {
-  assertName(name);
+  assertSwarmName(name);
   return derivedName(`${name}-treasury`);
 }
 export function swarmMemberName(name: string, role: string, n: number): WalletName {
-  assertName(name);
+  assertSwarmName(name);
   assertRole(role);
   if (!Number.isSafeInteger(n) || n < 1)
     throw new SwarmError("invalid_swarm", "Member index must be a positive integer.");
@@ -247,26 +125,6 @@ export function roleDefaults(role: string): {
 export function roleGrants(role: string): AgentGrant[] {
   assertRole(role);
   return role === "lead" ? ["read", "delegate", "allocate"] : ["read"];
-}
-export function swarmParentResolver(
-  home: string,
-): (account: WalletName) => Promise<{ account: WalletName; address: `0x${string}` } | undefined> {
-  return async (account) => {
-    const swarms = await listSwarms(home);
-    const matches = swarms.filter((swarm) =>
-      swarm.members.some((member) => member.account === account),
-    );
-    if (matches.length > 1)
-      throw new SwarmError(
-        "account_in_other_swarm",
-        `Account ${account} belongs to multiple swarms.`,
-      );
-    const treasury = matches[0]?.treasury;
-    if (treasury === undefined) return undefined;
-    if (treasury.address === undefined)
-      throw new SwarmError("invalid_swarm", "The swarm treasury is not created yet.");
-    return { account: treasury.account, address: treasury.address as `0x${string}` };
-  };
 }
 
 type LinkOptions = Pick<
@@ -776,18 +634,6 @@ function fixedUsd(amount: bigint): string {
   const absolute = amount < 0n ? -amount : amount;
   return `${amount < 0n ? "-" : ""}${absolute / 1_000_000n}.${((absolute % 1_000_000n) / 10_000n).toString().padStart(2, "0")}`;
 }
-function parseSwarm(value: unknown): SwarmFile {
-  const result = swarmFileSchema.safeParse(value);
-  if (!result.success) throw new SwarmError("invalid_swarm", "Invalid swarm state.");
-  return result.data;
-}
-function assertName(name: string): void {
-  if (!SWARM_NAME_PATTERN.test(name))
-    throw new SwarmError(
-      "invalid_swarm",
-      "A swarm name must be 1 to 16 lowercase letters, digits or dashes, starting with a letter.",
-    );
-}
 function assertRole(role: string): void {
   if (!SWARM_ROLE_PATTERN.test(role))
     throw new SwarmError(
@@ -834,7 +680,7 @@ function plannedMember(
   overrides: { targetUsd?: string | number; weight?: number; ceilingUsd?: string | number | null },
 ): SwarmMember {
   const defaults = roleDefaults(role);
-  return memberSchema.parse({
+  return swarmMemberSchema.parse({
     account: swarmMemberName(name, role, n),
     role,
     weight: overrides.weight ?? defaults.weight,

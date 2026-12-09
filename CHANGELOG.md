@@ -31,6 +31,8 @@ sentence under it is the summary shown on the
 ### Changed
 
 - The core package's source is organised into wallet, account, pay, call, router, tasks and experimental folders; public imports are unchanged.
+- `vapi help` lists the main commands only. `vapi help all` lists every command except the experimental ones, and `vapi help experimental` lists `agent`, `swarm`, `send`, `sweep` and `accounts distribute`, which keep working. `vapi help --json` adds a `topic` field.
+- The MCP server lists `accounts.send` and the `swarm.*` tools only when `VAPI_EXPERIMENTAL=1` is set or the vAPI home already holds a swarm or an agent profile. The tools behave as before once listed.
 - `vapi setup` makes account linking optional and keeps the wallet local when the link service is unreachable. Setup in JSON or without a terminal prompts for nothing. Run `vapi backup` in a terminal to see the recovery phrase and `vapi backup --cloud` to enable encrypted cloud backup.
 - `vapi init` is a hidden alias of `vapi setup`. Both spellings accept `--networks`.
 - CLI Router, Stake and Tasks and MCP Tasks use the same sign-in hint for an unlinked wallet.

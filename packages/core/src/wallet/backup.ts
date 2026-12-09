@@ -40,7 +40,7 @@ import {
   agentProfileSchema,
   listAgentProfiles,
   type AgentProfileParser,
-} from "../experimental/agent-profile.js";
+} from "./agent-profiles.js";
 import { writeJsonAtomic } from "../atomic-file.js";
 import {
   DEFAULT_CEILING_ATOMIC,
@@ -68,7 +68,7 @@ import {
   withReceiptJournalLock,
   type Receipt,
 } from "../pay/receipts.js";
-import { listSwarms, swarmFileSchema, type SwarmFile } from "../experimental/swarm.js";
+import { listSwarms, swarmFileSchema, type SwarmFile } from "./swarm-file.js";
 import {
   walletRegistrySchema,
   type RouterRefill,

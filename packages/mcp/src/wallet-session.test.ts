@@ -794,6 +794,7 @@ async function secretSurfaceFixture(trusted: boolean) {
     throw new Error(`Unexpected secret-surface request ${url}`);
   });
   const server = createVapiServer({
+    experimental: true,
     account: await store.unlock("main", ""),
     config: getDefaultConfig({}),
     store,
@@ -875,6 +876,7 @@ async function secretSurfaceSwarmFixture() {
     keyUsed: "stake",
   });
   const server = createVapiServer({
+    experimental: true,
     account: await store.unlock("main", ""),
     config: getDefaultConfig({}),
     store,
@@ -933,6 +935,7 @@ async function servedHome(
   const account = options.account ?? (await store.unlock("main", ""));
   const config: VapiConfig = getDefaultConfig();
   const server = createVapiServer({
+    experimental: true,
     account,
     config,
     store,

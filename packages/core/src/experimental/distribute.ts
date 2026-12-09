@@ -1,13 +1,8 @@
 import type { Hex } from "viem";
 
-import {
-  AllocationError,
-  formatUsdCents,
-  parseUsdCents,
-  planAllocation,
-  type AllocationBlockReason,
-} from "./allocation.js";
+import { planAllocation, type AllocationBlockReason } from "./allocation.js";
 import { getVapiPaths, loadConfig } from "../config.js";
+import { AllocationError, formatUsdCents, parseUsdCents } from "../pay/movement-amounts.js";
 import {
   executeMovement,
   listUnfinishedMovements,
@@ -19,9 +14,9 @@ import {
 import type { LookupFn } from "../pay/net-guard.js";
 import { configuredNetworkFor } from "../pay/networks.js";
 import type { SecretStore } from "../wallet/secret-store.js";
-import { fetchSiblings } from "./siblings.js";
+import { fetchSiblings } from "../account/siblings.js";
 import { readSpendLedger } from "../pay/spend-policy.js";
-import { readUsdcBalance } from "./sweep.js";
+import { readUsdcBalance } from "../wallet/usdc-balance.js";
 import type { TransferArgs, TransferNetwork } from "../pay/transfer.js";
 import { ARC_MAINNET_CAIP2, BASE_MAINNET_CAIP2 } from "../pay/x402-networks.js";
 import {

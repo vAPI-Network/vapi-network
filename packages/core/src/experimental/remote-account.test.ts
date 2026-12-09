@@ -62,5 +62,8 @@ describe("remotePaymentAccount", () => {
     await expect(
       remote.signTransaction({ chainId: 8453, to: local.address, value: 0n, type: "eip1559" }),
     ).rejects.toBeInstanceOf(RemoteAccountError);
+    await expect(remote.sign({ hash: `0x${"11".repeat(32)}` })).rejects.toThrow(
+      "Hash signing is not permitted through a remote signer.",
+    );
   });
 });

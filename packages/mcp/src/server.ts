@@ -1,95 +1,46 @@
 import { createInterface, type Interface } from "node:readline";
 import {
-  ARC_MAINNET_CAIP2,
-  BASE_MAINNET_CAIP2,
-  DocsError,
-  MovementError,
   ONRAMP_NETWORK,
   STATS_RANGES,
-  SpendCapExceededError,
-  SWARM_NAME_PATTERN,
-  RUN_ID_PATTERN,
-  SwarmError,
-  TransferError,
   VAPI_CLIENT_VERSION,
-  addSwarmMember,
   aggregateStats,
   createPublicFetch,
   createSupportReport,
-  dissolveSwarm,
   formatUsdc,
-  fundSwarm,
   fundingPageUrl,
   getVapiPaths,
-  leaveSwarm,
   loadConfig,
   listAccounts,
-  readSwarm,
   readReceipts,
   readSearchEvents,
-  rebalanceSwarm,
   registryUrlFromDiscovery,
   resolveRegistryUrl,
   secretStore,
-  setupSwarm,
-  spendCapsForWallet,
   sweepAboveCeiling,
   swarmParentResolver,
-  swarmStatus,
   walletNameSchema,
   type SecretStore,
   type SpendCaps,
   type SwarmCapitalDeps,
-  type SwarmFundResult,
-  type SwarmSetupResult,
   type StatsRange,
   type VapiPaymentAccount,
   type VapiConfig,
   type WalletStore,
 } from "@vapi-network/core";
-import { routerChat as coreRouterChat, RouterClientError } from "@vapi-network/core/router-client";
 import { z } from "zod";
 
-import { accountsSend } from "./actions/accounts.js";
 import { createCallPort, walletArgument } from "./actions/call.js";
-import type { ActionContext, SwarmPort } from "./actions/context.js";
+import type { ActionContext } from "./actions/context.js";
 import type { Action } from "./actions/define.js";
 import { actions, runAction } from "./actions/register.js";
-import { swarmAgentActions, detachedRunSummarySchema } from "./actions/swarm-agent.js";
-import { swarmActions, type SwarmSetupOutput } from "./actions/swarm.js";
-import { createAgentRunDeps } from "./agent/deps.js";
+import { asRecord, asStructuredToolResult, toolError } from "./tool-result.js";
+import { callService, type CallToolInput, type CallToolResult } from "./tools/call/index.js";
+import { createDocsTools, docsReadTool, docsSearchTool } from "./tools/docs/index.js";
 import {
-  listRunRecords,
-  refreshRunRecord,
-  RuntimeError,
-  stopRun,
-  redactRunText,
-  startDetachedSwarmRun,
-  summarizeRunRecord,
+  experimentalEnabled,
+  registerExperimentalTools,
   type Runtime,
-} from "./agent/runtime.js";
-import { runSwarm, SwarmRunError } from "./agent/swarm-run.js";
-import {
-  VapiCallError,
-  callService,
-  type CallToolInput,
-  type CallToolResult,
-} from "./tools/call.js";
-import {
-  accountsAddTool,
-  accountsCapsTool,
-  accountsSendTool,
-  createAccountsPort,
-  createAccountsTools,
-  type AccountsToolOverrides,
-  type AccountsToolsOptions,
-} from "./tools/accounts.js";
-import {
-  authLinkTool,
-  authStatusTool,
-  createAuthTools,
-  type AuthAgentLinkOverrides,
-} from "./tools/auth.js";
+} from "./tools/experimental/index.js";
 import {
   createRouterTools,
   routerBuyTool,
@@ -97,7 +48,7 @@ import {
   routerModelsTool,
   routerUsageTool,
   type RouterCoreOverrides,
-} from "./tools/router.js";
+} from "./tools/router/index.js";
 import {
   createTasksTools,
   tasksSearchTool,
@@ -142,18 +93,28 @@ import {
   tasksStatusTool,
   tasksErrorResult,
   type TasksOverrides,
-} from "./tools/tasks.js";
+} from "./tools/tasks/index.js";
 import {
+  accountsAddTool,
+  accountsCapsTool,
+  authLinkTool,
+  authStatusTool,
+  createAccountsTools,
+  createAuthTools,
+  createSiblingsTool,
   createStatusTools,
+  getWallet,
   noStoreResult,
   vapiAccountsTool,
+  vapiSiblingsTool,
   vapiStatusTool,
   walletStatusTool,
+  type AccountsToolOverrides,
+  type AccountsToolsOptions,
+  type AuthAgentLinkOverrides,
   type StatusCoreOverrides,
-} from "./tools/status.js";
-import { createSiblingsTool, vapiSiblingsTool } from "./tools/siblings.js";
-import { getWallet, type WalletBalance } from "./tools/wallet.js";
-import { createDocsTools, docsReadTool, docsSearchTool } from "./tools/docs.js";
+  type WalletBalance,
+} from "./tools/wallet/index.js";
 import { SERVER_ICONS, withPresentation, type ToolPresentation } from "./tool-presentation.js";
 import { WalletSession, type SessionWalletInfo } from "./wallet-session.js";
 import {
@@ -164,7 +125,7 @@ import {
   type ViewName,
 } from "./views.js";
 
-export { callService, type CallToolInput, type CallToolResult };
+export { callService, toolError, type CallToolInput, type CallToolResult };
 
 export type VapiServerOptions = {
   /** The account opened before stdio was connected. */
@@ -201,6 +162,8 @@ export type VapiServerOptions = {
   runtime?: Runtime | undefined;
   /** Stop-only adapter resolution; it never enables remote startup over MCP. */
   runtimeForStop?: (kind: Runtime["kind"]) => Runtime;
+  /** Registers `accounts.send` and the `swarm.*` tools. startStdioServer decides it when unset. */
+  experimental?: boolean | undefined;
 };
 
 const allWalletsArgument = {
@@ -848,104 +811,6 @@ export function createVapiServer(options: VapiServerOptions = {}) {
     ...(options.accounts?.nonce === undefined ? {} : { nonce: options.accounts.nonce }),
   };
   const accounts = createAccountsTools(accountsOptions);
-  const accountsPort = createAccountsPort(accountsOptions);
-  const swarmLinkOptions = {
-    home: session.home,
-    store: options.store!,
-    secrets,
-    apiBase,
-    surface: "mcp" as const,
-    fetchImpl: guardedFetch,
-    signal: accountsLifecycle.signal,
-    ...(accountsOptions.configPath === undefined ? {} : { configPath: accountsOptions.configPath }),
-    ...(accountsOptions.env === undefined ? {} : { env: accountsOptions.env }),
-    ...(accountsOptions.hostname === undefined ? {} : { hostname: accountsOptions.hostname }),
-    ...(accountsOptions.now === undefined ? {} : { now: () => new Date(accountsOptions.now!()) }),
-    ...(accountsOptions.sleep === undefined ? {} : { sleep: accountsOptions.sleep }),
-    ...(accountsOptions.startDeviceLink === undefined
-      ? {}
-      : { startDeviceLink: accountsOptions.startDeviceLink }),
-    ...(accountsOptions.pollDeviceLink === undefined
-      ? {}
-      : { pollDeviceLink: accountsOptions.pollDeviceLink }),
-    ...(accountsOptions.saveAgentLink === undefined
-      ? {}
-      : { saveAgentLink: accountsOptions.saveAgentLink }),
-  };
-  const swarmCapitalDependencies = (): SwarmCapitalDeps => ({
-    home: session.home,
-    store: options.store!,
-    secrets,
-    apiBase,
-    config,
-    fetchImpl: guardedFetch,
-    ...(options.ledgerPath === undefined ? {} : { ledgerPath: options.ledgerPath }),
-    ...(accountsOptions.now === undefined ? {} : { now: accountsOptions.now }),
-    ...options.swarm,
-    reconcileRuns: async ({ home, name }) => {
-      const records = await listRunRecords(home, { swarm: name });
-      for (const record of records) {
-        await refreshRunRecord(home, record, options.runtime);
-      }
-    },
-    unlock: async (account) => {
-      const selected = await session.payment(account);
-      return {
-        address: selected.account.address,
-        signTypedData: async (typedData) => await selected.account.signTypedData(typedData),
-      };
-    },
-  });
-  const swarmPort: SwarmPort | undefined =
-    options.store === undefined
-      ? undefined
-      : {
-          async setup(input) {
-            const { fundUsd, from, network, ...setup } = input;
-            const result = await setupSwarm({
-              ...swarmLinkOptions,
-              ...setup,
-              ...(network === undefined
-                ? {}
-                : { network: network === "base" ? BASE_MAINNET_CAIP2 : ARC_MAINNET_CAIP2 }),
-            });
-            const fund =
-              fundUsd === undefined
-                ? undefined
-                : await fundSwarm(
-                    { name: input.name, amountUsd: fundUsd, from: from!, setup: true },
-                    swarmCapitalDependencies(),
-                  );
-            if (fund !== undefined) result.swarm = await readSwarm(session.home, input.name);
-            return publicSwarmSetupResult(result, "setup", fund);
-          },
-          async add(input) {
-            const result = await addSwarmMember({ ...swarmLinkOptions, ...input });
-            return publicSwarmSetupResult(result, "add");
-          },
-          async leave(input) {
-            return await leaveSwarm(input, swarmCapitalDependencies());
-          },
-          async fund(input) {
-            return await fundSwarm(input, swarmCapitalDependencies());
-          },
-          async rebalance(input) {
-            return await rebalanceSwarm(input, swarmCapitalDependencies());
-          },
-          async status(input) {
-            return await swarmStatus({
-              ...input,
-              home: session.home,
-              store: options.store!,
-              config,
-              fetchImpl: guardedFetch,
-            });
-          },
-          async dissolve(input) {
-            return await dissolveSwarm(input, swarmCapitalDependencies());
-          },
-        };
-
   const callPort = createCallPort({
     config,
     fetchImpl: guardedFetch,
@@ -990,156 +855,16 @@ export function createVapiServer(options: VapiServerOptions = {}) {
     fetch: guardedFetch,
     clock: () => new Date(),
     call: callPort,
-    accounts: accountsPort,
-    swarm: swarmPort,
-    ...(options.store === undefined
-      ? {}
-      : {
-          swarmRun: {
-            async run(input) {
-              if (input.detach === true) {
-                if (options.runtime === undefined) {
-                  throw new Error("detached runs are not available in this MCP server");
-                }
-                // A remote runtime exports a member key; that stays a CLI act by the owner.
-                if (options.runtime.kind !== "local") {
-                  throw new Error(
-                    "Only the local runtime is available over MCP; run remote members from the CLI.",
-                  );
-                }
-                return await startDetachedSwarmRun(
-                  { ...input, mode: input.mode ?? "lead" },
-                  {
-                    home: session.home,
-                    store: options.store!,
-                    runtime: options.runtime,
-                    ...(options.ledgerPath === undefined ? {} : { ledgerPath: options.ledgerPath }),
-                  },
-                );
-              }
-              return await runSwarm(
-                { ...input, mode: input.mode ?? "lead" },
-                {
-                  home: session.home,
-                  store: options.store!,
-                  capital: swarmCapitalDependencies(),
-                  async status(name) {
-                    return await swarmStatus({
-                      name,
-                      home: session.home,
-                      store: options.store!,
-                      config,
-                      fetchImpl: guardedFetch,
-                    });
-                  },
-                  async depsForMember(member, runOpts) {
-                    const selected = await session.payment(member.account);
-                    const spendCaps =
-                      selected.spendCaps ??
-                      (await spendCapsForWallet(options.store!, selected.wallet.name));
-                    const paths = getVapiPaths(session.home);
-                    const chatRequest = options.router?.routerChat ?? coreRouterChat;
-                    const chat = async (request: Parameters<typeof coreRouterChat>[1]) =>
-                      await chatRequest(
-                        {
-                          secrets,
-                          wallets: options.store!,
-                          wallet: selected.wallet.name,
-                          fetchImpl: guardedFetch,
-                          refill: {
-                            account: selected.account,
-                            config,
-                            caps: async () => {
-                              await options.store!.reload();
-                              return await spendCapsForWallet(options.store!, selected.wallet.name);
-                            },
-                            paths: {
-                              ledgerPath: options.ledgerPath ?? paths.ledger,
-                              receiptsPath: options.receiptsPath ?? paths.receipts,
-                            },
-                            run: { id: runOpts.runId, ...runOpts.runMeta },
-                            runBudget: runOpts.budget,
-                          },
-                        },
-                        request,
-                      );
-                    return createAgentRunDeps({
-                      profile: runOpts.profile,
-                      config,
-                      home: session.home,
-                      account: selected.account,
-                      wallet: selected.wallet.name,
-                      spendCaps,
-                      currentSpendCaps: async () => {
-                        await options.store!.reload();
-                        return await spendCapsForWallet(options.store!, selected.wallet.name);
-                      },
-                      chat,
-                      approve: async () => false,
-                      tty: false,
-                      fetchImpl: guardedFetch,
-                      ...(options.ledgerPath === undefined
-                        ? {}
-                        : { ledgerPath: options.ledgerPath }),
-                      ...(options.receiptsPath === undefined
-                        ? {}
-                        : { receiptsPath: options.receiptsPath }),
-                      ceilingSweep: {
-                        account: selected.wallet.name,
-                        auditHome: session.home,
-                        run: async (signal: AbortSignal) =>
-                          await sweepAboveCeiling({
-                            store: options.store!,
-                            secrets,
-                            apiBase,
-                            account: selected.wallet.name,
-                            config,
-                            fetchImpl: guardedFetch,
-                            signal,
-                            unlock: async () => selected.account,
-                            resolveParent: swarmParentResolver(options.store!.home),
-                          }),
-                      },
-                      budget: runOpts.budget,
-                      runId: runOpts.runId,
-                      runMeta: runOpts.runMeta,
-                    });
-                  },
-                  ...(options.ledgerPath === undefined ? {} : { ledgerPath: options.ledgerPath }),
-                },
-              );
-            },
-          },
-          swarmRuns: {
-            async list(input) {
-              await readSwarm(session.home, input.name);
-              const records = await listRunRecords(session.home, { swarm: input.name });
-              const refreshed = await Promise.all(
-                records.map(
-                  async (record) => await refreshRunRecord(session.home, record, options.runtime),
-                ),
-              );
-              return { swarm: input.name, runs: refreshed.map(summarizeRunRecord) };
-            },
-          },
-        }),
     caller: { surface: "mcp" },
   };
   server.registerTool("accounts.add", accountsAddTool, accounts.add);
   server.registerTool("accounts.caps", accountsCapsTool, accounts.caps);
-  server.registerTool("accounts.send", accountsSendTool, async (input) =>
-    asStructuredToolResult(
-      () => runAction(accountsSend, input, actionContext),
-      accountsSendErrorResult,
-    ),
-  );
   const actionAliases: Record<string, string> = {
     "call.search": "search",
     "call.inspect": "inspect",
     "call.pay": "call",
   };
   for (const action of actions) {
-    if (action.name === accountsSend.name || action.name.startsWith("swarm.")) continue;
     const registeredAction = action as Action<unknown, object>;
     const tool = {
       description: action.description,
@@ -1384,166 +1109,21 @@ export function createVapiServer(options: VapiServerOptions = {}) {
       ),
   );
 
-  const stopInput = z
-    .strictObject({
-      name: z.string().regex(SWARM_NAME_PATTERN),
-      runId: z.string().regex(RUN_ID_PATTERN).optional(),
-      all: z.boolean().optional(),
-    })
-    .refine((input) => (input.runId !== undefined) !== (input.all === true), {
-      message: "Provide exactly one of runId or all: true.",
+  if (options.experimental === true) {
+    registerExperimentalTools(server, {
+      options,
+      context: actionContext,
+      session,
+      secrets,
+      apiBase,
+      config,
+      guardedFetch,
+      accountsOptions,
+      signal: accountsLifecycle.signal,
     });
-  server.registerTool(
-    "swarm.stop",
-    {
-      description:
-        "Stop one or all tracked workers of a swarm, including unknown runs. Every Railway destroy requires exit 0, including launch and terminal-status cleanup; not-found text never proves destruction. Failed stops remain unresolved. Does not move money or expose CLI-only human confirmation.",
-      inputSchema: stopInput.shape,
-      strictInput: true,
-      outputSchema: z.object({
-        swarm: z.string(),
-        stopped: z.array(detachedRunSummarySchema),
-        unchanged: z.array(detachedRunSummarySchema),
-        failed: z.array(
-          z.object({ runId: z.string(), member: z.string(), code: z.string(), error: z.string() }),
-        ),
-      }),
-    },
-    async (rawInput) => {
-      const result = await asStructuredToolResult(
-        async () => {
-          const input = stopInput.parse(rawInput);
-          await readSwarm(session.home, input.name);
-          const records = await listRunRecords(session.home, { swarm: input.name });
-          const targets =
-            input.all === true ? records : records.filter((record) => record.runId === input.runId);
-          if (input.runId !== undefined && targets.length === 0)
-            throw new RuntimeError(
-              "run_not_found",
-              `Run ${input.runId} was not found for swarm ${input.name}.`,
-            );
-          const stopped: ReturnType<typeof summarizeRunRecord>[] = [];
-          const unchanged: ReturnType<typeof summarizeRunRecord>[] = [];
-          const failed: Array<{ runId: string; member: string; code: string; error: string }> = [];
-          for (const record of targets) {
-            if (
-              record.state !== "starting" &&
-              record.state !== "running" &&
-              record.state !== "unknown"
-            ) {
-              unchanged.push(summarizeRunRecord(record));
-              continue;
-            }
-            try {
-              const runtime = options.runtimeForStop?.(record.kind) ?? options.runtime;
-              if (runtime?.kind !== record.kind)
-                throw new RuntimeError(
-                  "runtime_unavailable",
-                  `Runtime ${record.kind} is unavailable. Stop it with: vapi swarm stop ${input.name} --all`,
-                );
-              const updated = await stopRun({ home: session.home, runtime, record });
-              (updated.state === "stopped" ? stopped : unchanged).push(summarizeRunRecord(updated));
-            } catch (error) {
-              failed.push({
-                runId: record.runId,
-                member: record.member.account,
-                code: error instanceof RuntimeError ? error.code : "runtime_stop_failed",
-                error: redactRunText(
-                  error instanceof Error ? error.message : String(error),
-                  options.env ?? process.env,
-                ),
-              });
-            }
-          }
-          return { swarm: input.name, stopped, unchanged, failed };
-        },
-        (error) =>
-          error instanceof RuntimeError
-            ? {
-                isError: true as const,
-                content: [
-                  {
-                    type: "text" as const,
-                    text: JSON.stringify({ code: error.code, message: error.message }),
-                  },
-                ],
-              }
-            : swarmErrorResult(error),
-      );
-      return !("isError" in result) &&
-        Array.isArray(result.structuredContent.failed) &&
-        result.structuredContent.failed.length > 0
-        ? { ...result, isError: true as const }
-        : result;
-    },
-  );
-
-  for (const action of swarmActions) {
-    const registeredAction = action as Action<unknown, object>;
-    server.registerTool(
-      action.name,
-      {
-        description: action.description,
-        inputSchema: action.input.shape,
-        outputSchema: action.output,
-      },
-      async (input) =>
-        asStructuredToolResult(
-          () => runAction(registeredAction, input, actionContext),
-          swarmErrorResult,
-        ),
-    );
-  }
-
-  for (const action of swarmAgentActions) {
-    const registeredAction = action as Action<unknown, object>;
-    server.registerTool(
-      action.name,
-      {
-        description: action.description,
-        inputSchema: action.input.shape,
-        outputSchema: action.output,
-      },
-      async (input) =>
-        asStructuredToolResult(
-          () => runAction(registeredAction, input, actionContext),
-          swarmErrorResult,
-        ),
-    );
   }
 
   return server;
-}
-
-function publicSwarmSetupResult(
-  result: SwarmSetupResult,
-  operation: "setup" | "add",
-  fund?: SwarmFundResult,
-): SwarmSetupOutput {
-  const next = result.next.map((step) =>
-    step.kind === "caps"
-      ? step
-      : {
-          kind: step.kind,
-          account: step.account,
-          userCode: step.userCode,
-          verificationUri: step.verificationUri,
-          expiresInSeconds: step.expiresInSeconds,
-        },
-  );
-  const message =
-    next.length === 0
-      ? operation === "setup"
-        ? `Swarm ${result.swarm.name} is set up.`
-        : `The swarm member is ready in ${result.swarm.name}.`
-      : `Complete ${next.length} next ${next.length === 1 ? "step" : "steps"}, then rerun swarm.${operation}.`;
-  return {
-    swarm: result.swarm,
-    members: result.members,
-    next,
-    ...(fund === undefined ? {} : { fund }),
-    message,
-  };
 }
 
 /** Derive the API origin from the same configured discovery endpoint the CLI uses. */
@@ -1658,146 +1238,19 @@ function withDeprecation<T extends { content: Array<{ type: "text"; text: string
   };
 }
 
-async function asStructuredToolResult<T extends object>(
-  operation: () => Promise<T>,
-  onError: (error: unknown) => ReturnType<typeof toolError> = toolError,
-) {
-  try {
-    const value = await operation();
-    return {
-      structuredContent: value as Record<string, unknown>,
-      content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
-    };
-  } catch (error) {
-    return onError(error);
-  }
-}
-
-function accountsSendErrorResult(error: unknown) {
-  if (!(error instanceof TransferError)) return toolError(error);
-  return {
-    isError: true as const,
-    content: [
-      {
-        type: "text" as const,
-        text: JSON.stringify({ code: error.code, message: error.message }),
-      },
-    ],
-  };
-}
-
-function swarmErrorResult(error: unknown) {
-  if (
-    !(error instanceof SwarmError) &&
-    !(error instanceof SwarmRunError) &&
-    !(error instanceof MovementError) &&
-    !(error instanceof TransferError)
-  ) {
-    return toolError(error);
-  }
-  return {
-    isError: true as const,
-    content: [
-      {
-        type: "text" as const,
-        text: JSON.stringify({ code: error.code, message: error.message }),
-      },
-    ],
-  };
-}
-
 export async function startStdioServer(options: VapiServerOptions) {
-  const server = createVapiServer(options);
+  const env = options.env ?? process.env;
+  const experimental =
+    options.experimental ??
+    (await experimentalEnabled({
+      env,
+      home: options.store?.home ?? getVapiPaths(env.VAPI_HOME?.trim() || undefined).directory,
+    }));
+  const server = createVapiServer({ ...options, experimental });
   server.connectStdio();
   return server;
 }
 
 export async function loadServerConfig() {
   return await loadConfig();
-}
-
-export function toolError(error: unknown) {
-  if (error instanceof RouterClientError && error.refill !== undefined) {
-    const payload = error.toJSON();
-    return {
-      isError: true as const,
-      structuredContent: payload,
-      content: [{ type: "text" as const, text: JSON.stringify(payload) }],
-    };
-  }
-
-  const spendCapError = serializeSpendCapError(error);
-  const text =
-    spendCapError !== undefined
-      ? JSON.stringify(spendCapError, null, 2)
-      : error instanceof VapiCallError
-        ? JSON.stringify(
-            {
-              error: error.message,
-              code: error.code,
-              ...(error.possibleSettlement
-                ? {
-                    possibleSettlement: Object.fromEntries(
-                      Object.entries(error.possibleSettlement).filter(
-                        ([key]) => key !== "authorizationTransaction",
-                      ),
-                    ),
-                  }
-                : {}),
-              ...(error.paymentRejection ? { paymentRejection: error.paymentRejection } : {}),
-              ...(error.confirmedSettlement
-                ? { confirmedSettlement: error.confirmedSettlement }
-                : {}),
-            },
-            null,
-            2,
-          )
-        : error instanceof DocsError
-          ? JSON.stringify({ error: error.message, code: error.code }, null, 2)
-          : error instanceof Error
-            ? error.message
-            : String(error);
-  return {
-    isError: true as const,
-    content: [{ type: "text" as const, text }],
-  };
-}
-
-function serializeSpendCapError(error: unknown): Record<string, unknown> | undefined {
-  const record = asRecord(error);
-  if (
-    !(error instanceof SpendCapExceededError) &&
-    (record === undefined || record.code !== "spend_cap_exceeded")
-  ) {
-    return undefined;
-  }
-  const value = error as SpendCapExceededError;
-  if (typeof value.amountUsd !== "string" || typeof value.limitUsd !== "string") return undefined;
-  if (
-    value.cap !== "per_call" &&
-    value.cap !== "per_day" &&
-    value.cap !== "max_price" &&
-    value.cap !== "max_amount" &&
-    value.cap !== "run_budget"
-  ) {
-    return undefined;
-  }
-  const message = typeof value.message === "string" ? value.message : "A spend cap was exceeded.";
-  return {
-    error: message,
-    code: "spend_cap_exceeded",
-    cap: value.cap,
-    amountUsd: value.amountUsd,
-    limitUsd: value.limitUsd,
-    ...(typeof value.spentUsd === "string" ? { spentUsd: value.spentUsd } : {}),
-    ...(typeof value.wallet === "string" ? { wallet: value.wallet } : {}),
-    command: typeof value.command === "string" ? value.command : null,
-    retryable: false,
-  };
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
 }

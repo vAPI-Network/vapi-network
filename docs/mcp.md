@@ -88,7 +88,6 @@ Local tools sign with the selected vault wallet after deployment and policy chec
 | `vapi.siblings`            | `account`                                                                                                                               | `owner`, `siblings[]` with name, address, device, status, allowance, `self`, `onThisDevice`, and an optional `note`                                                                                                      |
 | `accounts.add`             | `name`, `caps`, `routerAllowanceUsd`, `link`                                                                                            | Creates a derived account with local caps and returns trusted-device or owner-approval link status                                                                                                                       |
 | `accounts.caps`            | `name`, `perCallUsd`, `perDayUsd`, `ceilingUsd`                                                                                         | Lowers local spend caps or the ceiling; the result's `caps` includes `ceilingUsd`                                                                                                                                        |
-| `accounts.send`            | `from`, `to`, `amountUsd`, `network`                                                                                                    | `status`, `from`, `to`, `toName`, `toKind`, `amountUsd`, `amountAtomic`, `network`, `txHash`, `nonce`, `replayed`, `message`                                                                                             |
 | `auth.link`                | `label`, `account`                                                                                                                      | Starts linking this account to a person's vAPI account for browser approval with default permissions only; returns the code and URL                                                                                      |
 | `auth.status`              | `wallet`                                                                                                                                | Link status, owner, label, permissions, Router-key presence, and any pending browser approval                                                                                                                            |
 | `router.models`            | -                                                                                                                                       | Model ids available from vAPI Router                                                                                                                                                                                     |
@@ -149,18 +148,6 @@ Local tools sign with the selected vault wallet after deployment and policy chec
 | `receipts.list`            | `wallet`, `allWallets`, `limit`                                                                                                         | `wallet`, `receipts[]`                                                                                                                                                                                                   |
 | `receipts.stats`           | `wallet`, `allWallets`, `range`                                                                                                         | `wallet`, `range`, `generatedAt`, `totals`, `outcomes`, `latency`, `topServices`, `search`                                                                                                                               |
 | `support.report`           | `message`, `includeAddresses`, `send`                                                                                                   | `path`, `issueUrl`, the report itself, and `responseCode` when sent                                                                                                                                                      |
-| `swarm.setup`              | `name`, `agents`, `roles`, `strategy`, `targetsUsd`, `caps`, `treasuryCaps`, `network`, `model`, `fundUsd`, `from`                      | Creates or resumes a local swarm; returns `swarm`, `members`, owner approval steps in `next`, optional `fund`, and `message`                                                                                             |
-| `swarm.add`                | `name`, `role`, `targetUsd`, `weight`                                                                                                   | Adds or resumes a member; returns swarm setup status and next steps                                                                                                                                                      |
-| `swarm.leave`              | `name`, `member`                                                                                                                        | Sweeps a member to the treasury and removes membership; returns `status`, `member`, optional `movement`, and `message`                                                                                                   |
-| `swarm.fund`               | `name`, `amountUsd`, `from`                                                                                                             | Funds from a linked local account, or returns owner funding instructions when `from` is omitted                                                                                                                          |
-| `swarm.rebalance`          | `name`, `targetsUsd`                                                                                                                    | Rebalances under local caps; returns `status`, optional `movement`, `blocked`, `skipped`, and `message`                                                                                                                  |
-| `swarm.status`             | `name`                                                                                                                                  | Treasury and member balances, links, allocation totals and `openMovements`; moves no funds                                                                                                                               |
-| `swarm.dissolve`           | `name`                                                                                                                                  | Sweeps members to the treasury and the treasury to the owner; returns `status`, `movements`, and `message`                                                                                                               |
-| `swarm.run`                | `name`, `task`, `mode` (`lead` or `each`), `lead`, `budgetUsd`, `drawUsd`, `detach`                                                     | Attached result, or `detached: true`, `runId`, `mode`, `kind`, `runs[]`, `skipped[]`                                                                                                                                     |
-| `swarm.allocate`           | `amountUsd`, `reason`, `requestId?`                                                                                                     | Agent-only; direct MCP calls return an error and move no funds                                                                                                                                                           |
-| `swarm.delegate`           | `member`, `task`, `budgetUsd`, `requestId?`                                                                                             | Agent-only; direct MCP calls return an error and start no member run                                                                                                                                                     |
-| `swarm.runs`               | `name`                                                                                                                                  | `swarm` and `runs[]` with member, role, run id, runtime, mode, state and timestamps                                                                                                                                      |
-| `swarm.stop`               | `name`, `runId` or `all: true`                                                                                                          | `swarm`, `stopped[]`, `unchanged[]` and `failed[]` run summaries; stops tracked starting, running and unknown workers                                                                                                    |
 
 `wallet.status` uses the wallet selected by `wallet.use` for this session. A
 wallet without a link, or with a link the service reports as revoked, has
@@ -233,6 +220,57 @@ Search results include section headings and anchors when the site provides them.
 
 Spend caps default to $0.10 per call and $1.00 per day.
 
+The automatic Base USDC ceiling defaults to 5. `accounts.caps` may lower `ceilingUsd`. Raising it or passing `off` returns the terminal command to run and leaves `wallets.json` unchanged.
+
+```sh
+vapi accounts caps <name> --ceiling <usd>
+vapi accounts caps <name> --ceiling off
+```
+
+`call.search` returns vAPI-verified listings plus mirrored external catalogs;
+`includeUnverified: true` adds unverified self-listed APIs, which passed vAPI's
+automated x402 probe but were not reviewed. Registry results from `call.search` and `call.inspect`, plus `call.pay` results
+resolved from a listing, carry `verification`: `"none"`, `"requested"` or
+`"verified"`. A mirrored external row is always `"none"`; payments to an explicit
+URL may omit verification.
+Prefer a verified listing, and read the request contract and the price with
+`call.inspect` before paying one that is not.
+
+The hosted registry hides listings whose health state is `outage` unless
+`call.search` receives `includeOutage: true`. Health contains `state`
+(`healthy`, `degraded`, `outage` or `unknown`), `uptime7d`, `latencyP50Ms`,
+`latencyP95Ms` and `checks7d`. Alternatives contain `ref` and `reason`, either
+`cheaper` or `healthier`. Results from `call.search`, `call.inspect` and
+`call.pay` contain a `hints` string array with zero to four suggested next actions.
+
+A spend-cap block from `call.pay` returns `isError: true`. Its text content is
+JSON with `error` containing the message, `code: "spend_cap_exceeded"`, `cap`,
+`amountUsd`, `limitUsd`, optional `spentUsd` and `wallet`, `command`, and
+`retryable: false`. Amounts are decimal USD strings. Do not retry the payment
+without changing the blocking limit. For account caps, `command` is the terminal command to run.
+For maximum price and run-budget caps, it is the `--max` or `--budget` flag to
+apply to the relevant command. The internal maximum-amount cap returns null.
+
+#### Experimental tools
+
+These tools are registered only when the MCP server starts with `VAPI_EXPERIMENTAL=1` in its environment, or when the vAPI home already holds agent or swarm state: a swarm file under `swarms/` or an agent profile under `agents/`. The check reads file names only and needs no passphrase. A server that cannot read that state registers them anyway, so an existing swarm keeps its tools. Without them, a call to one of these names returns the usual unknown-tool error.
+
+| Tool              | Input                                                                                                              | Result                                                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `accounts.send`   | `from`, `to`, `amountUsd`, `network`                                                                               | `status`, `from`, `to`, `toName`, `toKind`, `amountUsd`, `amountAtomic`, `network`, `txHash`, `nonce`, `replayed`, `message` |
+| `swarm.setup`     | `name`, `agents`, `roles`, `strategy`, `targetsUsd`, `caps`, `treasuryCaps`, `network`, `model`, `fundUsd`, `from` | Creates or resumes a local swarm; returns `swarm`, `members`, owner approval steps in `next`, optional `fund`, and `message` |
+| `swarm.add`       | `name`, `role`, `targetUsd`, `weight`                                                                              | Adds or resumes a member; returns swarm setup status and next steps                                                          |
+| `swarm.leave`     | `name`, `member`                                                                                                   | Sweeps a member to the treasury and removes membership; returns `status`, `member`, optional `movement`, and `message`       |
+| `swarm.fund`      | `name`, `amountUsd`, `from`                                                                                        | Funds from a linked local account, or returns owner funding instructions when `from` is omitted                              |
+| `swarm.rebalance` | `name`, `targetsUsd`                                                                                               | Rebalances under local caps; returns `status`, optional `movement`, `blocked`, `skipped`, and `message`                      |
+| `swarm.status`    | `name`                                                                                                             | Treasury and member balances, links, allocation totals and `openMovements`; moves no funds                                   |
+| `swarm.dissolve`  | `name`                                                                                                             | Sweeps members to the treasury and the treasury to the owner; returns `status`, `movements`, and `message`                   |
+| `swarm.run`       | `name`, `task`, `mode` (`lead` or `each`), `lead`, `budgetUsd`, `drawUsd`, `detach`                                | Attached result, or `detached: true`, `runId`, `mode`, `kind`, `runs[]`, `skipped[]`                                         |
+| `swarm.allocate`  | `amountUsd`, `reason`, `requestId?`                                                                                | Agent-only; direct MCP calls return an error and move no funds                                                               |
+| `swarm.delegate`  | `member`, `task`, `budgetUsd`, `requestId?`                                                                        | Agent-only; direct MCP calls return an error and start no member run                                                         |
+| `swarm.runs`      | `name`                                                                                                             | `swarm` and `runs[]` with member, role, run id, runtime, mode, state and timestamps                                          |
+| `swarm.stop`      | `name`, `runId` or `all: true`                                                                                     | `swarm`, `stopped[]`, `unchanged[]` and `failed[]` run summaries; stops tracked starting, running and unknown workers        |
+
 `swarm.run` defaults to `lead` mode. The lead may allocate treasury capital or
 delegate one level deep; all treasury-funded work shares the run's `drawUsd`
 limit, which defaults to $2.00. In `each` mode, every eligible member runs
@@ -258,38 +296,7 @@ An SDK host without the matching runtime gets `runtime_unavailable` and can use
 Attached runs reload a member's local caps before each Call payment. Lowering
 caps through `accounts.caps` applies to the next payment in the active run.
 
-The automatic Base USDC ceiling defaults to 5. `accounts.caps` may lower `ceilingUsd`. Raising it or passing `off` returns the terminal command to run and leaves `wallets.json` unchanged.
-
-```sh
-vapi accounts caps <name> --ceiling <usd>
-vapi accounts caps <name> --ceiling off
-```
-
 `accounts.send` moves USDC only to the owner or one of the owner's active accounts. It always applies the sending account's caps before signing, and vAPI pays the gas. An unknown result keeps the spend reserved and names the terminal command that continues the same authorization.
-
-`call.search` returns vAPI-verified listings plus mirrored external catalogs;
-`includeUnverified: true` adds unverified self-listed APIs, which passed vAPI's
-automated x402 probe but were not reviewed. Registry results from `call.search` and `call.inspect`, plus `call.pay` results
-resolved from a listing, carry `verification`: `"none"`, `"requested"` or
-`"verified"`. A mirrored external row is always `"none"`; payments to an explicit
-URL may omit verification.
-Prefer a verified listing, and read the request contract and the price with
-`call.inspect` before paying one that is not.
-
-The hosted registry hides listings whose health state is `outage` unless
-`call.search` receives `includeOutage: true`. Health contains `state`
-(`healthy`, `degraded`, `outage` or `unknown`), `uptime7d`, `latencyP50Ms`,
-`latencyP95Ms` and `checks7d`. Alternatives contain `ref` and `reason`, either
-`cheaper` or `healthier`. Results from `call.search`, `call.inspect` and
-`call.pay` contain a `hints` string array with zero to four suggested next actions.
-
-A spend-cap block from `call.pay` returns `isError: true`. Its text content is
-JSON with `error` containing the message, `code: "spend_cap_exceeded"`, `cap`,
-`amountUsd`, `limitUsd`, optional `spentUsd` and `wallet`, `command`, and
-`retryable: false`. Amounts are decimal USD strings. Do not retry the payment
-without changing the blocking limit. For account caps, `command` is the terminal command to run.
-For maximum price and run-budget caps, it is the `--max` or `--budget` flag to
-apply to the relevant command. The internal maximum-amount cap returns null.
 
 ### Pool results and funding recovery
 

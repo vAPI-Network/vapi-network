@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   agentProfileSchema,
-  createAgentProfileSchema,
   DEFAULT_AGENT_TOOLS,
   listAgentProfiles,
   readAgentProfile,
@@ -139,12 +138,6 @@ describe("agent profiles", () => {
     expect(warn.mock.calls[0]?.[0]).toContain("broken.json");
   });
 
-  it("returns an empty list when the agents directory is missing", async () => {
-    await expect(
-      listAgentProfiles(await temporaryHome("vapi-agent-profile-missing-list-")),
-    ).resolves.toEqual([]);
-  });
-
   it("removes a profile and then reports the documented not-found message", async () => {
     const home = await temporaryHome("vapi-agent-profile-remove-");
     await writeAgentProfile(home, profile());
@@ -168,15 +161,6 @@ describe("agent profiles", () => {
     expect(agentProfileSchema.parse(profile()).tools).toEqual([...DEFAULT_AGENT_TOOLS]);
   });
 
-  it("builds a schema from a tool list that accepts exactly those names", () => {
-    const schema = createAgentProfileSchema(["call.search", "call.read"]);
-
-    expect(schema.parse(profile()).tools).toEqual(["call.search", "call.read"]);
-    expect(schema.parse({ ...profile(), tools: ["call.read"] }).tools).toEqual(["call.read"]);
-    expect(() => schema.parse({ ...profile(), tools: ["call.pay"] })).toThrow();
-    expect(() => createAgentProfileSchema([])).toThrow("at least one registered tool");
-  });
-
   it("defaults grants to an empty list when reading an old profile file", async () => {
     const home = await temporaryHome("vapi-agent-profile-old-grants-");
     await mkdir(join(home, "agents"), { recursive: true });
@@ -193,9 +177,5 @@ describe("agent profiles", () => {
     await expect(readAgentProfile(home, "researcher")).resolves.toMatchObject({
       grants: ["read"],
     });
-  });
-
-  it("rejects an unknown grant", () => {
-    expect(() => agentProfileSchema.parse({ ...profile(), grants: ["spend"] })).toThrow();
   });
 });

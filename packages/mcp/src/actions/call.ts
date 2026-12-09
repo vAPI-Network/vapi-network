@@ -24,9 +24,9 @@ import {
 } from "@vapi-network/core";
 import { z } from "zod";
 
-import { callService, type CallToolInput, type CallToolResult } from "../tools/call.js";
-import { inspectService, type InspectToolInput } from "../tools/inspect.js";
-import { searchMarketplace, type MarketplaceSearchInput } from "../tools/search.js";
+import { callService, type CallToolInput, type CallToolResult } from "../tools/call/call.js";
+import { inspectService, type InspectToolInput } from "../tools/call/inspect.js";
+import { searchMarketplace, type MarketplaceSearchInput } from "../tools/call/search.js";
 import { inspectionCacheKey, type CallPort } from "./context.js";
 import { defineAction } from "./define.js";
 import { inspectHints, payHints, searchHints } from "./hints.js";

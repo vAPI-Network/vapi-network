@@ -14,7 +14,7 @@ import { drainCeilingSweeps } from "./ceiling.js";
 import { getDefaultConfig } from "../config.js";
 import { NETWORKS } from "./networks.js";
 import { readReceipts } from "./receipts.js";
-import { createRunBudget } from "../experimental/run-budget.js";
+import { createRunBudget } from "./run-budget.js";
 import { SpendCapExceededError } from "./spend-cap-exceeded.js";
 import { readSpendLedger, reserveSpend } from "./spend-policy.js";
 import {

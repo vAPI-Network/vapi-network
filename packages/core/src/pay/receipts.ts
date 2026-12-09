@@ -5,7 +5,7 @@ import { dirname } from "node:path";
 
 import { z } from "zod";
 
-import { runRefSchema, type RunRef } from "../experimental/agent-run.js";
+import { runRefSchema, type RunRef } from "./run-ref.js";
 import { withFileLock } from "../atomic-file.js";
 import { getVapiPaths, isMissingFile } from "../config.js";
 import type { ListingProvenance } from "../call/discovery.js";

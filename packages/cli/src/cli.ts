@@ -1,15 +1,5 @@
 import { join } from "node:path";
 import { fileExists, openInBrowser } from "./platform.js";
-import { CUSTODY_NOTICE, showRecoveryPhrase } from "./recovery-phrase.js";
-import { redactDetachedRunText } from "./run-redaction.js";
-import {
-  backupCommand,
-  exportKeyCommand,
-  importCommand,
-  lockCommand,
-  passphraseCommand,
-  unlockCommand,
-} from "./vault.js";
 import { SOLANA_VAULT_UNAVAILABLE } from "./wallet-session.js";
 
 import { RouterClientError } from "@vapi-network/core/router-client";
@@ -94,28 +84,51 @@ import {
   type InspectToolInput,
   type MarketplaceSearchInput,
 } from "@vapi-network/mcp";
-import { accountsAddCommand, accountsCapsCommand, accountsCommand } from "./accounts.js";
-import { agentCommand } from "./agent.js";
-import { checkX402, formatCheckReport } from "./check.js";
-import { autoUploadBackup } from "./cloud-backup.js";
-import { claudeCommand, codexCommand } from "./code-launch.js";
-import { codeCommand } from "./code.js";
-import { dashboardCommand } from "./dashboard.js";
-import { docsCommand } from "./docs.js";
-import { formatIdentityLines } from "./identity.js";
-import { loginCommand, logoutCommand, whoamiCommand } from "./login.js";
-import { mcpInstallCommand } from "./mcp-install.js";
-import { routerCommand } from "./router.js";
-import { resolveRuntime } from "./runtime-local.js";
-import { OriginClaimError } from "./publish-client.js";
-import { RemoteKeyRefusedError } from "./runtime-railway.js";
-import { sendCommand } from "./send.js";
-import { setupCommand } from "./setup.js";
-import { stakeCommand } from "./stake.js";
-import { statusCommand } from "./status.js";
-import { swarmCommand } from "./swarm.js";
-import { TaskCommandError, taskCommand } from "./task.js";
-import { restoreCommand, vaultCommand } from "./vault.js";
+import {
+  checkX402,
+  claimCommand,
+  formatCheckReport,
+  OriginClaimError,
+  publishCommand,
+} from "./commands/call/index.js";
+import { claudeCommand, codeCommand, codexCommand } from "./commands/code/index.js";
+import { docsCommand } from "./commands/docs/index.js";
+import {
+  agentCommand,
+  redactDetachedRunText,
+  RemoteKeyRefusedError,
+  resolveRuntime,
+  sendCommand,
+  swarmCommand,
+} from "./commands/experimental/index.js";
+import {
+  formatIdentityLines,
+  loginCommand,
+  logoutCommand,
+  whoamiCommand,
+} from "./commands/login/index.js";
+import { mcpInstallCommand } from "./commands/mcp/index.js";
+import { routerCommand } from "./commands/router/index.js";
+import { setupCommand } from "./commands/setup/index.js";
+import { stakeCommand } from "./commands/stake/index.js";
+import { dashboardCommand, statusCommand } from "./commands/status/index.js";
+import { TaskCommandError, taskCommand } from "./commands/task/index.js";
+import {
+  accountsAddCommand,
+  accountsCapsCommand,
+  accountsCommand,
+  autoUploadBackup,
+  backupCommand,
+  CUSTODY_NOTICE,
+  exportKeyCommand,
+  importCommand,
+  lockCommand,
+  passphraseCommand,
+  restoreCommand,
+  showRecoveryPhrase,
+  unlockCommand,
+  vaultCommand,
+} from "./commands/wallet/index.js";
 
 import {
   ACCOUNT_OPTION,
@@ -144,7 +157,7 @@ import {
   type CliDependencies,
   type CliIo,
 } from "./cli-context.js";
-import { claimCommand, noApiKeyMessage, publishCommand, registryBaseUrl } from "./publish-cli.js";
+import { noApiKeyMessage, registryBaseUrl } from "./registry.js";
 import { CLI_VERSION } from "./version.js";
 import {
   getSecretStore,
@@ -162,7 +175,7 @@ import {
 // Re-exported for task.ts until the Tasks v2 branch lands; import from the module directly elsewhere.
 export { UsageError, parseArguments } from "./args.js";
 export { getEnvironment, getLinePrompt, type CliDependencies, type CliIo } from "./cli-context.js";
-export { registryBaseUrl } from "./publish-cli.js";
+export { registryBaseUrl } from "./registry.js";
 export { getSecretStore, targetWallet, unlockTarget, type WalletTarget } from "./wallet-session.js";
 
 // Re-exported so `@vapi-network/cli/cli` (bin.ts forwards every export of this file) keeps the names it had
@@ -186,75 +199,31 @@ export {
 
 export { fileExists, openInBrowser } from "./platform.js";
 
-export { redactDetachedRunValue } from "./run-redaction.js";
+export { redactDetachedRunValue } from "./commands/experimental/index.js";
 
 export { baseUsdcBalanceReader } from "./balance-reader.js";
 
 export { deviceVaultKey } from "./wallet-session.js";
 
-export { CUSTODY_NOTICE, showRecoveryPhrase } from "./recovery-phrase.js";
+export { CUSTODY_NOTICE, showRecoveryPhrase } from "./commands/wallet/index.js";
 
 const HELP_HEADING = "vAPI Network";
 
-export const HELP = `${HELP_HEADING}
-
-Usage:
-  vapi setup [--yes] [--no-link] [--import] [--networks <base,arc>] [--accounts <n>] [--no-cloud-backup] [--json]
-  vapi accounts [--all] [--json]
-  vapi accounts add <name> [--label <text>] [--no-link] [--json]
-  vapi accounts import <name> [--keystore <path> | --key-file <path>] [--label <text>] [--json]
-  vapi accounts rename <old> <new> [--json]
-  vapi accounts use <name> [--json]
-  vapi accounts remove <name> [--force] [--json]
-  vapi accounts restore <name> [--json]
-  vapi accounts caps <name> [--per-call <usd>] [--per-day <usd>] [--ceiling <usd|off>] [--max-per-task <usd>] [--approve-above <usd>] [--yes] [--json]
-  vapi accounts distribute <amount> --from <account> [--to <a,b,c>] [--network base|arc] [--json]
-  vapi accounts distribute --resume <id> [--replace-expired-restored] [--bind-legacy-addresses] [--json]
-  vapi accounts distribute --cancel <id> [--replace-expired-restored] [--json]
-  vapi swarm create <name> [--agents <n>|--roles <a,b,c>] [--fund <usd> --from <account>] [--strategy <targets|even|weights>] [--targets <role=usd,...>] [--caps <perCall>/<perDay>] [--treasury-caps <perCall>/<perDay>] [--network <base|arc>] [--model <id>] [--no-wait] [--json]
-  vapi swarm add <name> <role> [--json]
-  vapi swarm remove <name> <member> [--json]
-  vapi swarm fund <name> <usd> [--from <account>] [--json]
-  vapi swarm rebalance <name> [--targets <role=usd,...>] [--json]
-  vapi swarm status <name> [--json]
-  vapi swarm dissolve <name> [--json]
-  vapi swarm run <name> "<task>" [--mode lead|each] [--lead <member>] [--budget <usd>] [--draw <usd>] [--detach] [--runtime local|railway] [--result-file <path>] [--json]
-  vapi swarm run <name> "<task>" --mode each --runtime railway --checkpoint <name> --allow-remote-key [--budget <usd>] [--keep-sandbox] [--json]
-  vapi swarm runs <name> [--json]
-  vapi swarm stop <name> [<runId>|--all] [--confirm-worker-stopped] [--json]
-  vapi swarm forget-run <name> <runId> --confirm-destroyed [--json]
-  vapi send <amount> --from <account> --to <account|owner|0x…> [--network base|arc] [--resume <nonce>] [--json]
+const MAIN_USAGE = `  vapi setup [--yes] [--no-link] [--import] [--networks <base,arc>] [--accounts <n>] [--no-cloud-backup] [--json]
+  vapi restore [--accounts <n> | --from-owner [--owner <0x…>]] [--json]
+  vapi login [--account <name>] [--label <name>] [--publish] [--no-browser] [--json]
+  vapi logout [--account <name>] [--json]
+  vapi whoami [--account <name>] [--json]
+  vapi status [--json]
+    Show account, wallet, vault and spend status. Bare \`vapi\` does the same.
   vapi fund [--amount <usd>] [--account <name>] [--json]
-  vapi docs "<question>" [--json]
-  vapi docs search "<query>" [--json]
-  vapi docs read <url-or-path> [--json]
   vapi search [query] [--kind <kind>] [--network <caip2>] [--limit <n>] [--cursor <cursor>] [--include-unverified] [--include-outage] [--json]
   vapi inspect <id> [--endpoint <name>] [--json]
   vapi pay <id-or-url> [--method <method>] [--endpoint <name>] [--body <json>] [--content-type <type>] [--network <caip2>] [--expected-pay-to <address>] [--max <amount>] [--timeout <seconds>] [--account <name>] [--json]
   vapi pay --resume <receipt-id> [--json]
   vapi check <url> [--method <method>] [--json]
-  vapi balance [--account <name>] [--json]
   vapi receipts [--limit <n>] [--account <name>] [--all-wallets] [--json]
   vapi receipts export --format <json|csv> [--range <24h|7d|30d>] [--account <name>] [--all-wallets]
-  vapi stats [--range <24h|7d|30d>] [--account <name>] [--all-wallets] [--json]
-  vapi sweep [<address>] [--asset usdc|eth] [--network <caip2>] [--account <name>] [--json]
-    --asset eth moves the wallet's ETH on Base minus the network fee.
-  vapi agent create <name> --model <id> --instructions <file> [--call-budget <usd>] [--max-per-call <usd>] [--router-budget <usd>] [--approve-above <usd>] [--max-per-task <usd>] [--auto-release-below <usd>] [--include-unverified] [--max-steps <n>] [--yes] [--json]
-  vapi agent run <name> "<task>" [--budget <usd>] [--detach] [--runtime local] [--result-file <path>] [--json]
-  vapi agent run --bundle-env <VAR> ("<task>" | --task-base64url <text>) [--budget <usd>] [--result-file <path>] [--json]
-  vapi agent list [--json]
-  vapi agent show <name> [--json]
-  vapi agent pause <name> [--json]
-  vapi agent resume <name> [--json]
-  vapi agent revoke <name> [--json]
-  vapi dashboard [--account <name>] [--no-browser] [--no-link] [--json]
-  vapi login [--account <name>] [--label <name>] [--publish] [--no-browser] [--json]
-  vapi logout [--account <name>] [--json]
-  vapi whoami [--account <name>] [--json]
-  vapi claude [--vapi|--own] [--model <m>] [--use-balance] [--account <name>] [<claude args>...]
-  vapi codex [--vapi|--own] [--model <id>] [--use-balance] [--account <name>] [<codex args>...]
-  vapi code install [--yes] [--no-alias] [--account <name>] [--json]
-  vapi code uninstall [--json]
   vapi router models [--account <name>] [--json]
   vapi router usage [--account <name>] [--json]
   vapi router chat --model <id> [--system <text>] [--max-tokens <n>] "<prompt>" [--account <name>] [--json]
@@ -305,16 +274,36 @@ Usage:
   vapi task reply <id> <questionId> <text> [--parent <replyId>] [--account <name>] [--json]
   vapi task watch <id> [--until <state>] [--auto-release] [--timeout 7d] [--interval 5s] [--counterparty <0x…>] [--account <name>] [--json]
   vapi task status <id> [--operation <uuid> --step <v2-step> --recover|--abandon] [--account <name>] [--json]
-  vapi export-key [--network <caip2>] [--account <name>] [--json]
   vapi backup [--account <name>] [--cloud [off]] [--json]
-  vapi restore [--accounts <n> | --from-owner [--owner <0x…>]] [--json]
-  vapi import (--phrase | --key) [--account <name>] [--networks <base,arc>] [--replace] [--force] [--json]
-  vapi passphrase [--account <name>] [--json]
   vapi vault protect [--json]
   vapi vault unprotect [--json]
   vapi vault lock [--json]
   vapi vault unlock [--json]
   vapi vault status [--json]
+  vapi docs "<question>" [--json]
+  vapi docs search "<query>" [--json]
+  vapi docs read <url-or-path> [--json]
+  vapi claude [--vapi|--own] [--model <m>] [--use-balance] [--account <name>] [<claude args>...]
+  vapi codex [--vapi|--own] [--model <id>] [--use-balance] [--account <name>] [<codex args>...]
+  vapi code install [--yes] [--no-alias] [--account <name>] [--json]
+  vapi code uninstall [--json]
+  vapi mcp [--account <name>] [--json]
+  vapi mcp install <claude-code|claude-desktop|cursor|codex> [--home <dir>] [--registry <url>] [--no-link] [--json]`;
+
+const MORE_USAGE = `  vapi accounts [--all] [--json]
+  vapi accounts add <name> [--label <text>] [--no-link] [--json]
+  vapi accounts import <name> [--keystore <path> | --key-file <path>] [--label <text>] [--json]
+  vapi accounts rename <old> <new> [--json]
+  vapi accounts use <name> [--json]
+  vapi accounts remove <name> [--force] [--json]
+  vapi accounts restore <name> [--json]
+  vapi accounts caps <name> [--per-call <usd>] [--per-day <usd>] [--ceiling <usd|off>] [--max-per-task <usd>] [--approve-above <usd>] [--yes] [--json]
+  vapi balance [--account <name>] [--json]
+  vapi stats [--range <24h|7d|30d>] [--account <name>] [--all-wallets] [--json]
+  vapi dashboard [--account <name>] [--no-browser] [--no-link] [--json]
+  vapi export-key [--network <caip2>] [--account <name>] [--json]
+  vapi import (--phrase | --key) [--account <name>] [--networks <base,arc>] [--replace] [--force] [--json]
+  vapi passphrase [--account <name>] [--json]
   vapi unlock [--account <name>] [--json]
   vapi lock [--account <name> | --all] [--json]
   vapi report "<what happened>" [--include-addresses] [--send] [--json]
@@ -326,15 +315,38 @@ Usage:
   vapi publish verify-request <slug> [--json]
   vapi publish list [--json]
   vapi claim <origin> [--well-known] [--account <name>] [--json]
-  vapi mcp [--account <name>] [--json]
-  vapi mcp install <claude-code|claude-desktop|cursor|codex> [--home <dir>] [--registry <url>] [--no-link] [--json]
   vapi serve [--json]
-  vapi status [--json]
-    Show account, wallet, vault and spend status. Bare \`vapi\` does the same.
   vapi version [--json]
-  vapi help [--json]
+  vapi help [all|experimental] [--json]`;
 
-\`vapi setup\` offers to link your wallet to your vAPI account. Use \`--no-link\` for a local wallet. With \`--json\` or without a terminal, setup prompts for nothing. It links only with \`--yes\` and without \`--no-link\`.
+const EXPERIMENTAL_USAGE = `  vapi accounts distribute <amount> --from <account> [--to <a,b,c>] [--network base|arc] [--json]
+  vapi accounts distribute --resume <id> [--replace-expired-restored] [--bind-legacy-addresses] [--json]
+  vapi accounts distribute --cancel <id> [--replace-expired-restored] [--json]
+  vapi swarm create <name> [--agents <n>|--roles <a,b,c>] [--fund <usd> --from <account>] [--strategy <targets|even|weights>] [--targets <role=usd,...>] [--caps <perCall>/<perDay>] [--treasury-caps <perCall>/<perDay>] [--network <base|arc>] [--model <id>] [--no-wait] [--json]
+  vapi swarm add <name> <role> [--json]
+  vapi swarm remove <name> <member> [--json]
+  vapi swarm fund <name> <usd> [--from <account>] [--json]
+  vapi swarm rebalance <name> [--targets <role=usd,...>] [--json]
+  vapi swarm status <name> [--json]
+  vapi swarm dissolve <name> [--json]
+  vapi swarm run <name> "<task>" [--mode lead|each] [--lead <member>] [--budget <usd>] [--draw <usd>] [--detach] [--runtime local|railway] [--result-file <path>] [--json]
+  vapi swarm run <name> "<task>" --mode each --runtime railway --checkpoint <name> --allow-remote-key [--budget <usd>] [--keep-sandbox] [--json]
+  vapi swarm runs <name> [--json]
+  vapi swarm stop <name> [<runId>|--all] [--confirm-worker-stopped] [--json]
+  vapi swarm forget-run <name> <runId> --confirm-destroyed [--json]
+  vapi send <amount> --from <account> --to <account|owner|0x…> [--network base|arc] [--resume <nonce>] [--json]
+  vapi sweep [<address>] [--asset usdc|eth] [--network <caip2>] [--account <name>] [--json]
+    --asset eth moves the wallet's ETH on Base minus the network fee.
+  vapi agent create <name> --model <id> --instructions <file> [--call-budget <usd>] [--max-per-call <usd>] [--router-budget <usd>] [--approve-above <usd>] [--max-per-task <usd>] [--auto-release-below <usd>] [--include-unverified] [--max-steps <n>] [--yes] [--json]
+  vapi agent run <name> "<task>" [--budget <usd>] [--detach] [--runtime local] [--result-file <path>] [--json]
+  vapi agent run --bundle-env <VAR> ("<task>" | --task-base64url <text>) [--budget <usd>] [--result-file <path>] [--json]
+  vapi agent list [--json]
+  vapi agent show <name> [--json]
+  vapi agent pause <name> [--json]
+  vapi agent resume <name> [--json]
+  vapi agent revoke <name> [--json]`;
+
+const MAIN_NOTES = `\`vapi setup\` offers to link your wallet to your vAPI account. Use \`--no-link\` for a local wallet. With \`--json\` or without a terminal, setup prompts for nothing. It links only with \`--yes\` and without \`--no-link\`.
 
 Every command that touches a wallet takes \`--account <name>\`, falls back to \`VAPI_WALLET\`, then to the default account set by \`vapi accounts use\`, and names the wallet it used on its first line.
 
@@ -356,15 +368,66 @@ If post --fund creates a task and funding fails, follow next.command. For "not_s
 
 \`vapi vault protect\` adds a password to the device vault. \`vapi vault unlock\` opens it on this device for 8 hours; for unattended use, set \`VAPI_VAULT_PASSWORD\`. \`vapi unlock\` and \`vapi lock\` remain aliases for one release.
 
-\`vapi backup\` and \`vapi export-key\` print a secret, so they run only on a real terminal, never for an agent, and ask you to type the wallet name first. \`vapi backup --cloud\` keeps an encrypted vault copy that only the owner can approve for recovery. \`vapi restore\` rebuilds the vault from the phrase and re-derives accounts until five consecutive addresses have no Base USDC, and reports the number scanned. Use \`--accounts <n>\` with restore or setup to recover a fixed count without querying balances. Set \`VAPI_NO_SECRETS=1\` to switch exports off entirely. Every export and every wallet change is logged to ~/.vapi/audit.log.
+\`vapi backup\` and \`vapi export-key\` print a secret, so they run only on a real terminal, never for an agent, and ask you to type the wallet name first. \`vapi backup --cloud\` keeps an encrypted vault copy that only the owner can approve for recovery. \`vapi restore\` rebuilds the vault from the phrase and re-derives accounts until five consecutive addresses have no Base USDC, and reports the number scanned. Use \`--accounts <n>\` with restore or setup to recover a fixed count without querying balances. Set \`VAPI_NO_SECRETS=1\` to switch exports off entirely. Every export and every wallet change is logged to ~/.vapi/audit.log.`;
 
-\`vapi publish <url>\` lists an API you own. vAPI probes the URL — an origin, one endpoint, or an OpenAPI document — you choose which endpoints to list, and your wallet signs one line naming where the payouts go. Listing is permissionless: a listing that passed the probe goes live with \`vapi publish activate <slug>\`, and \`vapi publish verify-request <slug>\` asks for the review that puts it in the default search. Set each endpoint's x402 payTo to the payout wallet you signed with before activation. vAPI Call takes no fee. Providers are paid directly. A catalog of more than 20 endpoints is listed as several listings of up to 20, with one result line per endpoint; \`--resume\` skips every endpoint this key already lists.
+const MORE_NOTES = `\`vapi publish <url>\` lists an API you own. vAPI probes the URL — an origin, one endpoint, or an OpenAPI document — you choose which endpoints to list, and your wallet signs one line naming where the payouts go. Listing is permissionless: a listing that passed the probe goes live with \`vapi publish activate <slug>\`, and \`vapi publish verify-request <slug>\` asks for the review that puts it in the default search. Set each endpoint's x402 payTo to the payout wallet you signed with before activation. vAPI Call takes no fee. Providers are paid directly. A catalog of more than 20 endpoints is listed as several listings of up to 20, with one result line per endpoint; \`--resume\` skips every endpoint this key already lists.
 
 \`vapi claim <origin>\` takes ownership of the listings vAPI indexed from your API. The wallet their payments go to signs one line, \`Claim the vAPI Call listings served from <origin>\`; the listings stay paid directly to that wallet, and \`vapi publish list\` shows them. When the payee is a payment processor's address, \`vapi claim <origin> --well-known\` proves control of the origin instead: serve \`{ "version": 1, "account": "<your vAPI account's wallet address>" }\` at \`https://<origin>/.well-known/vapi.json\`. Nothing is signed. vAPI re-reads the file about once a day and releases the listings after three failed days.
 
-\`vapi auth set-key\` types the registry API key once, on a terminal, into the same OS secret store as the passphrase. A key is a secret: it is never an argument, \`VAPI_API_KEY\` is the route for CI, and no agent or MCP tool can reach it.
+\`vapi auth set-key\` types the registry API key once, on a terminal, into the same OS secret store as the passphrase. A key is a secret: it is never an argument, \`VAPI_API_KEY\` is the route for CI, and no agent or MCP tool can reach it.`;
 
-With no command, vapi shows the status screen; vapi help prints this text. The MCP server starts only with \`vapi mcp\`; \`vapi mcp install claude-code\` runs Claude Code's installer, while the other install targets write the client's MCP config.`;
+const CLOSING_NOTE = `With no command, vapi shows the status screen; vapi help prints this text. The MCP server starts only with \`vapi mcp\`; \`vapi mcp install claude-code\` runs Claude Code's installer, while the other install targets write the client's MCP config.`;
+
+const HELP_TOPIC_LINES = `More commands: vapi help all
+Experimental commands: vapi help experimental`;
+
+export const HELP = `${HELP_HEADING}
+
+Usage:
+${MAIN_USAGE}
+
+${HELP_TOPIC_LINES}
+
+${MAIN_NOTES}
+
+${CLOSING_NOTE}`;
+
+export const HELP_ALL = `${HELP_HEADING}: all commands
+
+Usage:
+${MAIN_USAGE}
+${MORE_USAGE}
+
+Experimental commands: vapi help experimental
+
+${MAIN_NOTES}
+
+${MORE_NOTES}
+
+${CLOSING_NOTE}`;
+
+export const HELP_EXPERIMENTAL = `${HELP_HEADING}: experimental commands
+
+These commands keep working; vapi help and vapi help all leave them out.
+
+Usage:
+${EXPERIMENTAL_USAGE}`;
+
+const HELP_TOPICS = { main: HELP, all: HELP_ALL, experimental: HELP_EXPERIMENTAL } as const;
+
+type HelpTopic = keyof typeof HELP_TOPICS;
+
+function helpTopic(argv: string[], command: string): HelpTopic {
+  const [topic, ...rest] = argv;
+  if (topic === undefined) return "main";
+  if (topic !== "all" && topic !== "experimental") {
+    throw new UsageError(
+      `Unknown help topic ${JSON.stringify(topic)}. Run vapi help, vapi help all or vapi help experimental.`,
+    );
+  }
+  requireNoArguments(rest, `${command} ${topic}`);
+  return topic;
+}
 
 const processIo: CliIo = {
   stdout: (message) => process.stdout.write(`${message}\n`),
@@ -425,8 +488,9 @@ export async function runCli(
     }
 
     if (command === "help" || command === "--help" || command === "-h") {
-      requireNoArguments(args.slice(1), command);
-      output(io, json, { command: "help", help: HELP }, HELP);
+      const topic = helpTopic(args.slice(1), command);
+      const help = HELP_TOPICS[topic];
+      output(io, json, { command: "help", topic, help }, help);
       return 0;
     }
 

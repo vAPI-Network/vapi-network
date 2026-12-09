@@ -1,7 +1,7 @@
 import { appendFile, chmod, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { RunRef } from "./experimental/agent-run.js";
+import type { RunRef } from "./pay/run-ref.js";
 import { isMissingFile } from "./config.js";
 
 /**

@@ -1,6 +1,6 @@
 import { formatUsdc, SpendCapExceededError, treasuryRequestMovementId } from "@vapi-network/core";
 
-import { decidePayment } from "../agent/guards.js";
+import { decidePayment } from "./guards.js";
 import { inspectionCacheKey, type ActionContext } from "./context.js";
 import type { Action } from "./define.js";
 

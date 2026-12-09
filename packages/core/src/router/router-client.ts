@@ -12,7 +12,7 @@ import {
   withAgentCredentialLock,
   withCredentialPublishLock,
 } from "../account/agent-link.js";
-import type { RunRef } from "../experimental/agent-run.js";
+import type { RunRef } from "../pay/run-ref.js";
 import { FileLockedError } from "../atomic-file.js";
 import { appendAudit } from "../audit.js";
 import { sweepAboveCeiling } from "../pay/ceiling.js";
@@ -28,11 +28,11 @@ import {
 } from "../pay/networks.js";
 import { appendReceipt, readReceipts, syncReceipts, type Receipt } from "../pay/receipts.js";
 import type { PaymentWarning } from "../pay/payment-warning.js";
-import type { RunBudget } from "../experimental/run-budget.js";
+import type { RunBudget } from "../pay/run-budget.js";
 import type { SecretStore } from "../wallet/secret-store.js";
 import { SpendCapExceededError } from "../pay/spend-cap-exceeded.js";
 import { SpendCapError } from "../pay/spend-policy.js";
-import { swarmParentResolver } from "../experimental/swarm.js";
+import { swarmParentResolver } from "../wallet/swarm-file.js";
 import {
   ROUTER_TOPUP_TIERS,
   type AgentLink,

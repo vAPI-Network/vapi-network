@@ -3,32 +3,13 @@ import type {
   MarketplaceDiscoveryPage,
   RunBudget,
   RunRef,
-  TransferResult,
   VapiConfig,
 } from "@vapi-network/core";
 
-import type { CallToolInput, CallToolResult } from "../tools/call.js";
-import type { InspectToolInput, InspectToolResult } from "../tools/inspect.js";
-import type { MarketplaceSearchInput } from "../tools/search.js";
-import type { SwarmRunInput, SwarmRunResult } from "../agent/swarm-run.js";
-import type { DetachedRunSummary, DetachedSwarmRunResult } from "../agent/runtime.js";
-import type { AccountsSendInput } from "./accounts.js";
+import type { CallToolInput, CallToolResult } from "../tools/call/call.js";
+import type { InspectToolInput, InspectToolResult } from "../tools/call/inspect.js";
+import type { MarketplaceSearchInput } from "../tools/call/search.js";
 import type { CallReadInput, CallReadOutput } from "./call-read.js";
-import type {
-  SwarmAddInput,
-  SwarmDissolveInput,
-  SwarmDissolveOutput,
-  SwarmFundInput,
-  SwarmFundOutput,
-  SwarmLeaveInput,
-  SwarmLeaveOutput,
-  SwarmRebalanceInput,
-  SwarmRebalanceOutput,
-  SwarmSetupInput,
-  SwarmSetupOutput,
-  SwarmStatusInput,
-  SwarmStatusOutput,
-} from "./swarm.js";
 
 export type ActionSurface = "cli" | "mcp" | "agent";
 
@@ -39,11 +20,6 @@ export type SwarmRunScope = {
   depth: 0 | 1;
   draw: RunBudget;
 };
-
-export type SwarmRunActionInput = SwarmRunInput & { detach?: boolean };
-export type SwarmRunActionResult = SwarmRunResult | DetachedSwarmRunResult;
-export type SwarmRunsInput = { name: string };
-export type SwarmRunsResult = { swarm: string; runs: DetachedRunSummary[] };
 
 export type ActionRunState = {
   ref?: RunRef;
@@ -72,29 +48,12 @@ export type CallPort = {
   read?(input: CallReadInput): Promise<CallReadOutput>;
 };
 
-export type AccountsPort = {
-  send(input: AccountsSendInput): Promise<TransferResult>;
-};
-
-export type SwarmPort = {
-  setup(input: SwarmSetupInput): Promise<SwarmSetupOutput>;
-  add(input: SwarmAddInput): Promise<SwarmSetupOutput>;
-  leave(input: SwarmLeaveInput): Promise<SwarmLeaveOutput>;
-  fund(input: SwarmFundInput): Promise<SwarmFundOutput>;
-  rebalance(input: SwarmRebalanceInput): Promise<SwarmRebalanceOutput>;
-  status(input: SwarmStatusInput): Promise<SwarmStatusOutput>;
-  dissolve(input: SwarmDissolveInput): Promise<SwarmDissolveOutput>;
-};
-
-export type ActionContext = {
+// tools/experimental/context.ts merges the send and swarm ports into this interface.
+export interface ActionContext {
   config: VapiConfig;
   fetch?: typeof fetch;
   clock: () => Date;
   call: CallPort;
-  accounts?: AccountsPort;
-  swarm?: SwarmPort;
-  swarmRun?: { run(input: SwarmRunActionInput): Promise<SwarmRunActionResult> };
-  swarmRuns?: { list(input: SwarmRunsInput): Promise<SwarmRunsResult> };
   caps?: { perCallUsd: number; perDayUsd?: string };
   askOwner?: (question: {
     action: string;
@@ -110,4 +69,4 @@ export type ActionContext = {
     profile?: AgentProfile;
     run?: ActionRunState;
   };
-};
+}

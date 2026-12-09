@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 
 import { scheduleCeilingSweep, type CeilingSweepHook } from "./ceiling.js";
-import type { RunRef } from "../experimental/agent-run.js";
+import type { RunRef } from "./run-ref.js";
 import type { SpendCaps, VapiConfig } from "../config.js";
 import { getVapiPaths } from "../config.js";
 import type { VapiPaymentAccount } from "../wallet/keystore.js";
@@ -9,7 +9,7 @@ import { assertPublicUrl, createPublicFetch, type LookupFn } from "./net-guard.j
 import { areSamePaymentNetwork, explorerTransactionUrl, formatUsdc } from "./networks.js";
 import { appendReceipt, parseReceipt, type Receipt } from "./receipts.js";
 import type { PaymentWarning } from "./payment-warning.js";
-import { RunBudgetError, type RunBudget } from "../experimental/run-budget.js";
+import { RunBudgetError, type RunBudget } from "./run-budget.js";
 import { SpendCapExceededError } from "./spend-cap-exceeded.js";
 import { releaseSpend, reserveSpend, SpendCapError } from "./spend-policy.js";
 import { VAPI_CLIENT_VERSION } from "../support-report.js";

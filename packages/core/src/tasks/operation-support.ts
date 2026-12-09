@@ -6,7 +6,7 @@ import {
   agentProfileSchema,
   listAgentProfiles,
   type AgentProfileParser,
-} from "../experimental/agent-profile.js";
+} from "../wallet/agent-profiles.js";
 import {
   DEFAULT_AUTO_RELEASE_BELOW_USD,
   DEFAULT_MAX_PER_TASK_USD,

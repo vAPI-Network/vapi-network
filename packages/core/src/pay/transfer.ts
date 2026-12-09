@@ -11,7 +11,7 @@ import { getVapiPaths } from "../config.js";
 import { explorerTransactionUrl } from "./networks.js";
 import { appendReceipt, readReceipts, syncReceipts, type Receipt } from "./receipts.js";
 import type { SecretStore } from "../wallet/secret-store.js";
-import { fetchSiblings, SiblingsError, type Sibling } from "../experimental/siblings.js";
+import { fetchSiblings, SiblingsError, type Sibling } from "../account/siblings.js";
 import { releaseSpend, reserveSpend, SpendCapError } from "./spend-policy.js";
 import { spendCapsForWallet, type WalletName, type WalletStore } from "../wallet/wallet-store.js";
 import {

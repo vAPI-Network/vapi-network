@@ -6,8 +6,8 @@ import type { VapiPaymentAccount } from "../wallet/keystore.js";
 /**
  * A payment account whose private key lives in another process. Every
  * signature request crosses `request`; the holder of the key decides whether
- * to answer. The desktop app's MCP host uses this so a prompt-injected tool
- * call can ask for a payment but never see the key.
+ * to answer, so a prompt-injected tool call can ask for a payment but never
+ * see the key.
  */
 export type RemoteSignRequest =
   | { kind: "typedData"; wallet: string; typedData: unknown }
@@ -31,7 +31,7 @@ export class RemoteAccountError extends Error {
 }
 
 const notPermitted = (what: string) =>
-  new RemoteAccountError("not_permitted", `${what} is not permitted through vAPI Desktop.`);
+  new RemoteAccountError("not_permitted", `${what} is not permitted through a remote signer.`);
 
 export function remotePaymentAccount(args: RemoteAccountArgs): VapiPaymentAccount {
   const base = toAccount({

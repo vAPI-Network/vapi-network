@@ -21,7 +21,7 @@ import { getVapiPaths } from "../config.js";
 import { executeMovement } from "./movement.js";
 import { appendReceipt } from "./receipts.js";
 import type { SecretStore } from "../wallet/secret-store.js";
-import type { Sibling } from "../experimental/siblings.js";
+import type { Sibling } from "../account/siblings.js";
 import { TransferError, type TransferArgs, type TransferResult } from "./transfer.js";
 import { WalletStore, type AgentLink } from "../wallet/wallet-store.js";
 import { BASE_MAINNET_CAIP2 } from "./x402-networks.js";

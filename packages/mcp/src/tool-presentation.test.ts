@@ -89,6 +89,7 @@ const aliases = {
 describe("MCP tool presentation", () => {
   it("covers exactly the registered tools", async () => {
     const server = createVapiServer({
+      experimental: true,
       account: privateKeyToAccount(PRIVATE_KEY),
       config: getDefaultConfig(),
       fetchImpl: () => Promise.reject(new Error("The presentation test makes no network call.")),
