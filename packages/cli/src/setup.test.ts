@@ -626,9 +626,10 @@ describe("vapi setup", () => {
     { interactive: true, flags: ["--yes", "--no-link", "--json"] },
     { interactive: true, flags: ["--json"] },
     { interactive: false, flags: [] },
+    { interactive: true, flags: [], env: { CLAUDECODE: "1" } },
   ])(
     "never prompts or links without consent in non-interactive setup (%j)",
-    async ({ flags, interactive }) => {
+    async ({ flags, interactive, env = {} }) => {
       const home = await temporaryHome("vapi-setup-json-");
       const captured = captureIo();
       const prompts = scriptedPrompts({
@@ -641,6 +642,7 @@ describe("vapi setup", () => {
         await runCli(["setup", ...flags], captured.io, {
           ...baseDependencies(),
           interactive,
+          env,
           prompts: prompts.prompts,
           agentLink: link.operations,
         }),

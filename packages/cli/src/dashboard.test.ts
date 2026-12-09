@@ -44,7 +44,6 @@ afterEach(async () => {
 });
 
 const commands = [
-  { label: "init", argv: ["init"], account: "main" },
   { label: "wallet create", argv: ["wallet", "create", "researcher"], account: "researcher" },
   { label: "mcp install", argv: ["mcp", "install", "cursor"], account: "main" },
   { label: "mcp install claude-code", argv: ["mcp", "install", "claude-code"], account: "main" },
@@ -53,7 +52,7 @@ const commands = [
 for (const command of commands) {
   describe(`dashboard linking after ${command.label}`, () => {
     it.each(["yes", "", "Y"])("offers linking and accepts %j", async (answer) => {
-      const fixture = await setup(command.label !== "init", answer);
+      const fixture = await setup(true, answer);
       const flow = vi.spyOn(login, "runLoginFlow").mockImplementation(async () => {
         await setLink(fixture.home, command.account, fixture.dependencies);
       });
@@ -82,7 +81,7 @@ for (const command of commands) {
       { mode: "agent", args: [], interactive: true, answer: "yes", env: { CLAUDECODE: "1" } },
       { mode: "--json", args: ["--json"], interactive: true, answer: "yes", env: {} },
     ])("skips linking when $mode", async ({ mode, args, interactive, answer, env }) => {
-      const fixture = await setup(command.label !== "init", answer);
+      const fixture = await setup(true, answer);
       const flow = vi.spyOn(login, "runLoginFlow").mockRejectedValue(new Error("must not run"));
       const dependencies = { ...fixture.dependencies, interactive, env };
 
@@ -115,7 +114,7 @@ for (const command of commands) {
       "Vault is locked",
       "Network unavailable",
     ])("preserves successful local writes when linking fails: %s", async (message) => {
-      const fixture = await setup(command.label !== "init");
+      const fixture = await setup();
       vi.spyOn(login, "runLoginFlow").mockRejectedValue(new Error(message));
 
       expect(await runCli(command.argv, fixture.io, fixture.dependencies)).toBe(0);
