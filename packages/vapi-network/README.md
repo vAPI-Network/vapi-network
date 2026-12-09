@@ -73,7 +73,7 @@ generated id is kept on that receipt.
 
 Everything that runs on your machine is in this repository under the Apache-2.0
 license. That covers the wallet and its spend caps, x402 signing, the receipt ledger,
-catalogue search, the CLI, the MCP server, the SDK and the desktop app. You can read
+catalogue search, the CLI, the MCP server and the SDK. You can read
 how a payment is built and signed before you make one.
 
 The client also talks to hosted vAPI services. Their source is not in this repository.
@@ -211,13 +211,6 @@ Every npm tarball is bundled and has zero runtime dependencies. The scoped
 packages are useful for embedding; most users should start with `vapi-network`.
 All five packages share one version and are released together; each release is
 described in [CHANGELOG.md](https://github.com/vAPI-Network/vapi-network/blob/main/CHANGELOG.md).
-
-## vAPI Desktop
-
-vAPI Desktop is the macOS app for managing agent wallets and connecting local MCP clients.
-The signer process keeps keys on your computer.
-Version 0.1.0 is not released yet; signing and notarization are pending. The source is in `apps/desktop`.
-See [the desktop release guide](https://github.com/vAPI-Network/vapi-network/blob/main/apps/desktop/RELEASE.md) for building and signing the app.
 
 ## Support and community
 

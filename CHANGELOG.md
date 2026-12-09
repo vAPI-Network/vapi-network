@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Removed
+
+- The unreleased vAPI Desktop app and its MCP shim are removed from the repository.
+
 ## 0.18.1 - 2026-12-08
 
 `vapi status` works as a command, the main help lists every command, and `vapi router chat` explains answers cut off by the token limit.

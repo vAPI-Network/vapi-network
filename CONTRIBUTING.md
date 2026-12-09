@@ -41,8 +41,8 @@ pnpm install --frozen-lockfile
 pnpm build
 ```
 
-The repository is a pnpm workspace. Packages live under `packages/`, the macOS app
-lives under `apps/desktop`, and the runnable SDK examples live under `examples/`.
+The repository is a pnpm workspace. Packages live under `packages/` and the
+runnable SDK examples live under `examples/`.
 The examples are type-checked by `pnpm typecheck`, so they cannot drift from the API
 they demonstrate.
 

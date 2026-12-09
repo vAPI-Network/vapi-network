@@ -52,7 +52,7 @@ git tag -a v<version> -m "vapi-network <version>"
 git push origin v<version>
 ```
 
-The "GitHub release" workflow checks the tag against the package version and publishes a GitHub release titled with the tag. Its notes are that version's changelog section, followed by the install command, the npm page and a comparison with the previous release. A tag with a hyphen, such as `v0.15.0-rc.1`, is published as a pre-release. vAPI Desktop has its own tags, `desktop-v<version>`, described in [the desktop release guide](../apps/desktop/RELEASE.md).
+The "GitHub release" workflow checks the tag against the package version and publishes a GitHub release titled with the tag. Its notes are that version's changelog section, followed by the install command, the npm page and a comparison with the previous release. A tag with a hyphen, such as `v0.15.0-rc.1`, is published as a pre-release.
 
 ## After the release
 
