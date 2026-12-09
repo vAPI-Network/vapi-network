@@ -3,7 +3,7 @@ import {
   createPublicFetch,
   getVapiPaths,
   KeystoreError,
-  resolveRegistryUrl,
+  registryUrlFromDiscovery,
   type VapiConfig,
 } from "@vapi-network/core";
 import { API_KEY_ENV, resolveApiKey } from "@vapi-network/core/api-key";
@@ -544,8 +544,6 @@ export function noApiKeyMessage(baseUrl: string): string {
   ].join("\n");
 }
 
-const DISCOVERY_PATH = "/api/call/discovery";
-
 /**
  * The registry behind the configured discovery URLs. `VAPI_REGISTRY_URL` has
  * already moved those by the time the config is loaded, so deriving the base
@@ -553,17 +551,7 @@ const DISCOVERY_PATH = "/api/call/discovery";
  * prefix alike. A hand-edited discovery URL falls back to the shipped default.
  */
 export function registryBaseUrl(config: VapiConfig): string {
-  try {
-    const url = new URL(config.marketplaceDiscoveryUrl);
-    const path = url.pathname.replace(/\/+$/, "");
-    if (!path.endsWith(DISCOVERY_PATH)) return resolveRegistryUrl();
-    url.search = "";
-    url.hash = "";
-    url.pathname = path.slice(0, path.length - DISCOVERY_PATH.length) || "/";
-    return url.href;
-  } catch {
-    return resolveRegistryUrl();
-  }
+  return registryUrlFromDiscovery(config.marketplaceDiscoveryUrl);
 }
 
 /** Which endpoints of the probed API this listing offers. */

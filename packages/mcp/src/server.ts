@@ -28,6 +28,7 @@ import {
   readReceipts,
   readSearchEvents,
   rebalanceSwarm,
+  registryUrlFromDiscovery,
   resolveRegistryUrl,
   secretStore,
   setupSwarm,
@@ -1534,21 +1535,9 @@ function publicSwarmSetupResult(
   };
 }
 
-const MARKETPLACE_DISCOVERY_PATH = "/api/call/discovery";
-
 /** Derive the API origin from the same configured discovery endpoint the CLI uses. */
 function agentApiBase(config: VapiConfig, env: NodeJS.ProcessEnv | undefined): string {
-  try {
-    const url = new URL(config.marketplaceDiscoveryUrl);
-    const path = url.pathname.replace(/\/+$/u, "");
-    if (!path.endsWith(MARKETPLACE_DISCOVERY_PATH)) return resolveRegistryUrl(env);
-    url.search = "";
-    url.hash = "";
-    url.pathname = path.slice(0, path.length - MARKETPLACE_DISCOVERY_PATH.length) || "/";
-    return url.href;
-  } catch {
-    return resolveRegistryUrl(env);
-  }
+  return registryUrlFromDiscovery(config.marketplaceDiscoveryUrl, env);
 }
 
 /**

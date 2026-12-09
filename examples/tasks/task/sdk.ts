@@ -7,7 +7,11 @@
  * The worker's offer is a website step between `post` and `ask-to-sign`; see README.md.
  * POSTER_ACCOUNT and WORKER_ACCOUNT name the two local wallets.
  */
-import { requestAwardConsentTask, taskV2ActionSchema } from "@vapi-network/core/tasks";
+import {
+  requestAwardConsentTask,
+  taskV2ActionSchema,
+  terminalText,
+} from "@vapi-network/core/tasks";
 
 import { account, arg, openTasks, postAndFund, report } from "../context.ts";
 
@@ -93,7 +97,7 @@ switch (step) {
     );
     const { pendingActions } = await session.client.pending();
     for (const item of pendingActions)
-      console.log(`${item.orderId} · ${item.action} · ${item.title}`);
+      console.log(`${item.orderId} · ${item.action} · ${terminalText(item.title, "label")}`);
     if (pendingActions.length === 0) console.log("Nothing to do.");
     break;
   }

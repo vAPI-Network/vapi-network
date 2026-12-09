@@ -88,6 +88,7 @@ import {
   type TaskQuestion,
   type SignedScopeTerms,
   validTaskBrief,
+  terminalText,
 } from "@vapi-network/core/tasks";
 import {
   TASK_V2_JURY_RULES,
@@ -2059,15 +2060,6 @@ function taskDetailLines(
       : []),
     `Next action: ${nextAction?.action ?? "none"}${nextAction?.dueAt ? ` · due ${nextAction.dueAt}` : ""}`,
   ];
-}
-
-function terminalText(text: string, field: "body" | "label" = "body"): string {
-  // Keep public text on one terminal line and reserve attribution delimiters for the renderer.
-  const escaped = JSON.stringify(text).replace(
-    /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu,
-    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
-  return field === "label" && /[·:()"]/u.test(text) ? escaped : escaped.slice(1, -1);
 }
 
 function questionLines(question: TaskQuestion): string[] {

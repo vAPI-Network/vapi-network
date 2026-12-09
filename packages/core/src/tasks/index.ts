@@ -94,3 +94,4 @@ export * from "./v2-events.js";
 export * from "./provider.js";
 
 export * from "./provider-operations.js";
+export * from "./terminal-text.js";
