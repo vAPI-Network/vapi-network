@@ -1,22 +1,22 @@
 import { readFile, stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 
-import { agentAccessToken, AgentLinkError } from "../agent-link.js";
+import { agentAccessToken, AgentLinkError } from "../account/agent-link.js";
 import {
   agentProfileSchema,
   listAgentProfiles,
   type AgentProfileParser,
-} from "../agent-profile.js";
+} from "../experimental/agent-profile.js";
 import {
   DEFAULT_AUTO_RELEASE_BELOW_USD,
   DEFAULT_MAX_PER_TASK_USD,
   walletTaskPolicySchema,
   type WalletTaskPolicy,
 } from "../config.js";
-import type { SecretStore } from "../secret-store.js";
-import { SpendCapError } from "../spend-policy.js";
-import type { WalletName } from "../wallet-name.js";
-import type { WalletStore } from "../wallet-store.js";
+import type { SecretStore } from "../wallet/secret-store.js";
+import { SpendCapError } from "../pay/spend-policy.js";
+import type { WalletName } from "../wallet/wallet-name.js";
+import type { WalletStore } from "../wallet/wallet-store.js";
 import { TasksChainUnavailableError, type TasksChain } from "./chain-port.js";
 import { taskV2OutcomeLines } from "./v2-events.js";
 import { TasksClientError, type TasksClient } from "./client.js";

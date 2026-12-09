@@ -16,6 +16,10 @@ sentence under it is the summary shown on the
 
 - A Tasks poster can ask a worker with a pending offer to sign award consent from the client: `vapi task award <id> --worker <addr> --action request-consent`, SDK `requestAwardConsentTask` and MCP `tasks.award` with `action: "request-consent"`. It matches "Ask to sign" on the website, signs nothing and moves no money. A worker who was not invited directly can sign only after this request: the worker then runs `vapi task sign <id> --action award-consent` and the poster awards while that consent lasts (up to 30 minutes, never past the award cutoff). `vapi task pending` and MCP `tasks.pending` now list the `request-consent` and `sign-consent` prompts instead of dropping them.
 
+### Changed
+
+- The core package's source is organised into wallet, account, pay, call, router, tasks and experimental folders; public imports are unchanged.
+
 ### Fixed
 
 - `vapi task submit --duration <dur>` and the MCP `tasks.submit` `durationSeconds` field sign a duration for a task or bounty posted without one. Before, every submission to such a task failed with `not_available` (#143). When the task has a duration, that duration is signed and a different one is refused.

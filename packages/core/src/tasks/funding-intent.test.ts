@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EIP3009_AUTHORIZATION_TYPES } from "../x402.js";
+import { EIP3009_AUTHORIZATION_TYPES } from "../pay/x402.js";
 import { taskFundingIntentNonce } from "./funding-intent.js";
 const types = { ReceiveWithAuthorization: EIP3009_AUTHORIZATION_TYPES.TransferWithAuthorization };
 const from = "0x1111111111111111111111111111111111111111";

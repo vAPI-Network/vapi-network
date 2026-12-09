@@ -5,7 +5,7 @@ import { parseTransaction, type Address, type Hex } from "viem";
 import { z } from "zod";
 
 import { withFileLock, writeJsonAtomic } from "../atomic-file.js";
-import { walletNameSchema } from "../wallet-name.js";
+import { walletNameSchema } from "../wallet/wallet-name.js";
 import { canonicalJson } from "./canonical-json.js";
 import { TasksChainError } from "./chain-port.js";
 import {

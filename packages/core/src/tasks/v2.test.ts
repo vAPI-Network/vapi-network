@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { prepareTaskPost, parseTaskMilestone, parseTaskProof } from "./post-options.js";
-import { agentProfileSchema } from "../agent-profile.js";
+import { agentProfileSchema } from "../experimental/agent-profile.js";
 import { taskEventLine, taskEventState } from "./operation-support.js";
 import { v2Events } from "./fixtures/tasks-v2.js";
 const now = new Date("2026-10-08T12:00:00.000Z");

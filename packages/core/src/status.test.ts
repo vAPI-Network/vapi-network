@@ -4,12 +4,12 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { AgentRouterUsage } from "./router-client.js";
-import type { SecretStore } from "./secret-store.js";
+import type { AgentRouterUsage } from "./router/router-client.js";
+import type { SecretStore } from "./wallet/secret-store.js";
 import { buildStatus, formatUsdAmount, type StatusDeps } from "./status.js";
-import { protectVault, VAULT_KEY_ACCOUNT } from "./vault-key.js";
-import { exportVaultPhrase } from "./vault.js";
-import { WalletStore, type AgentLink } from "./wallet-store.js";
+import { protectVault, VAULT_KEY_ACCOUNT } from "./wallet/vault-key.js";
+import { exportVaultPhrase } from "./wallet/vault.js";
+import { WalletStore, type AgentLink } from "./wallet/wallet-store.js";
 
 const NOW = new Date("2026-09-28T12:00:00.000Z");
 const OWNER = "0xf699000000000000000000000000000000000b09c" as const;

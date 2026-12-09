@@ -16,7 +16,7 @@ import {
   isSupportedPaymentNetwork,
   NETWORKS,
   SOLANA_MAINNET_CAIP2,
-} from "./networks.js";
+} from "./pay/networks.js";
 
 export const DEFAULT_REGISTRY_URL = "https://api.vapinetwork.ai";
 export const DEFAULT_DISCOVERY_URL = `${DEFAULT_REGISTRY_URL}/api/call/services`;

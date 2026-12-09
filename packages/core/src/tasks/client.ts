@@ -6,7 +6,7 @@ import {
   pendingActionsResponseSchema,
   type CheckinInput,
 } from "./v2.js";
-import { createPublicFetch } from "../net-guard.js";
+import { createPublicFetch } from "../pay/net-guard.js";
 import {
   answerTaskInputSchema,
   askTaskInputSchema,

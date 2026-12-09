@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { appendReceipt, type Receipt } from "./receipts.js";
+import { appendReceipt, type Receipt } from "./pay/receipts.js";
 import { createSupportReport } from "./support-report.js";
 
 const temporaryDirectories: string[] = [];

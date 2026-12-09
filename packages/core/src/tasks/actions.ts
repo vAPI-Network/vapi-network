@@ -12,15 +12,15 @@ import {
 import { z } from "zod";
 
 import { getVapiPaths, type SpendCaps } from "../config.js";
-import { decideFunding, decideRelease, type ReleaseDecision } from "../funding-policy.js";
+import { decideFunding, decideRelease, type ReleaseDecision } from "../pay/funding-policy.js";
 import {
   escrowFundingDayRemainingAtomic,
   releaseSpend,
   reserveSpend,
   SpendCapError,
   taskReservedAtomic,
-} from "../spend-policy.js";
-import type { WalletName } from "../wallet-name.js";
+} from "../pay/spend-policy.js";
+import type { WalletName } from "../wallet/wallet-name.js";
 import { withFundingAttempt } from "./funding-attempts.js";
 import { canonicalJson } from "./canonical-json.js";
 import {

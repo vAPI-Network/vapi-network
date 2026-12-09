@@ -6,8 +6,18 @@ non-custodial.
 
 ## Layout
 
-- `packages/core`: protocol primitives, shared types, wallet, spend policy,
-  network guard, discovery merge, and local receipt ledger
+- `packages/core`: protocol primitives and shared types, one folder per concern
+  under `src/`:
+  - `wallet/`: device vault, keystore, OS secret store, accounts, backups
+  - `account/`: agent link, sign-in (SIWX), registry API key, account add
+  - `pay/`: x402 payments, networks, spend policy, network guard, receipts,
+    transfers and movements
+  - `call/`: discovery merge, searches, Call contracts, listing fees, stats
+  - `router/`: Router client
+  - `tasks/`: Tasks client, V2 chain and jury SDK
+  - `experimental/`: agent profiles and runs, swarms, allocation, sweeps
+  - `src/` root: shared infrastructure (config, atomic files, audit log,
+    docs, status, support report) and the `index.ts` entry point
 - `packages/sources`: discovery-source adapters
 - `packages/mcp`: stdio MCP server and tool registration
 - `packages/cli`: command parsing and command implementations

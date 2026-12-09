@@ -1,4 +1,4 @@
-import { createPublicFetch } from "./net-guard.js";
+import { createPublicFetch } from "./pay/net-guard.js";
 
 export const DEFAULT_DOCS_ORIGIN = "https://docs.vapinetwork.ai";
 const DOCS_URL_ENV = "VAPI_DOCS_URL";

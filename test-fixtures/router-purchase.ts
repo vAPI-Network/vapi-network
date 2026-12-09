@@ -1,7 +1,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 
-import { BASE_MAINNET_CAIP2, NETWORKS } from "../packages/core/src/networks.js";
+import { BASE_MAINNET_CAIP2, NETWORKS } from "../packages/core/src/pay/networks.js";
 
 /** Real x402 challenge/payment transport; only the follow-up failure is injected. */
 export function purchaseTransport(
