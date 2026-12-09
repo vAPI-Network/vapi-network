@@ -1474,6 +1474,8 @@ describe("vapi task", () => {
     ["reply", ID, PROPOSAL_ID, "I ran those tests locally."],
     ["watch", ID, "--auto-release"],
     ["status", ID, "--operation", KEY, "--step", "v2-reveal-vote", "--abandon"],
+    ["submit", ID, "--action", "commit"],
+    ["submit", ID, "--action", "withdraw"],
   ])("requires the acting wallet's token before lookup or unlock for %s", async (verb, ...args) => {
     const getOrder = vi.fn(async () => {
       throw new Error("Unexpected task lookup");
