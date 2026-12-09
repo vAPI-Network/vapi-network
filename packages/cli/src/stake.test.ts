@@ -59,16 +59,21 @@ describe("vapi stake status", () => {
     const ownerStake = vi.fn(async () => {
       throw new RouterClientError("not_linked", "unsafe service detail");
     });
-    const captured = captureIo();
+    const args = ["stake", "status", "--account", WALLET];
+    const dependencies = commandDependencies({ router: { ownerStake } });
+    const human = captureIo();
+    expect(await runCli(args, human.io, dependencies)).toBe(1);
+    expect(human.stdout).toEqual([]);
+    expect(human.stderr).toEqual(["Not linked to a vAPI account. Run vapi login."]);
 
-    expect(
-      await runCli(
-        ["stake", "status", "--account", WALLET],
-        captured.io,
-        commandDependencies({ router: { ownerStake } }),
-      ),
-    ).toBe(1);
-    expect(captured.stderr).toEqual(["Not linked. Run vapi login."]);
+    const json = captureIo();
+    expect(await runCli([...args, "--json"], json.io, dependencies)).toBe(1);
+    expect(json.stderr).toEqual([]);
+    expect(json.stdout).toHaveLength(1);
+    expect(JSON.parse(json.stdout[0]!)).toEqual({
+      error: "Not linked to a vAPI account. Run vapi login.",
+      exitCode: 1,
+    });
   });
 });
 

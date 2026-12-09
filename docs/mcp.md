@@ -139,6 +139,7 @@ Local tools sign with the selected vault wallet after deployment and policy chec
 | `tasks.reply`              | `id, questionId, text, wallet?, parentId?`                                                                                              | Reply to a question or another reply. A reply limit includes `retryAfter` when the server sends it.                                                                                                                      |
 | `tasks.watch`              | `id, wallet, after?, until?, waitSeconds?`                                                                                              | Poll events for up to 25 seconds. Returns nextCursor; never auto-releases escrow.                                                                                                                                        |
 | `tasks.status`             | `id, wallet, operationId?, step?, abandon?`                                                                                             | Read task state and events, or recover/abandon the specified V2 operation.                                                                                                                                               |
+| `wallet.status`            | -                                                                                                                                       | Active wallet `name`, `address`, `linked`, `owner`, and `balanceUsdc` when the Base USDC balance is available                                                                                                            |
 | `wallet.address`           | `wallet`                                                                                                                                | `wallet`, `address`                                                                                                                                                                                                      |
 | `wallet.balance`           | `wallet`                                                                                                                                | `wallet`, `address`, `balances[]` per configured network                                                                                                                                                                 |
 | `wallet.accounts`          | `wallet`                                                                                                                                | `wallet`, `accounts[]` with USDC, gas balance and deposit guidance                                                                                                                                                       |
@@ -160,6 +161,11 @@ Local tools sign with the selected vault wallet after deployment and policy chec
 | `swarm.delegate`           | `member`, `task`, `budgetUsd`, `requestId?`                                                                                             | Agent-only; direct MCP calls return an error and start no member run                                                                                                                                                     |
 | `swarm.runs`               | `name`                                                                                                                                  | `swarm` and `runs[]` with member, role, run id, runtime, mode, state and timestamps                                                                                                                                      |
 | `swarm.stop`               | `name`, `runId` or `all: true`                                                                                                          | `swarm`, `stopped[]`, `unchanged[]` and `failed[]` run summaries; stops tracked starting, running and unknown workers                                                                                                    |
+
+`wallet.status` uses the wallet selected by `wallet.use` for this session. A
+wallet without a link, or with a link the service reports as revoked, has
+`linked: false` and `owner: null`. If the service is unreachable, the tool uses
+the recorded local link. A failed balance read omits `balanceUsdc`.
 
 `router.chat` also returns the optional `finishReason` the Router reported. `length` means `max_tokens` cut the answer short, which can leave `content` empty on a reasoning model; retry with a larger `max_tokens`.
 
@@ -215,10 +221,11 @@ Recovery persists prepare keys and inputs and reuses exact saved bytes only for 
 
 `tasks.watch` is one bounded poll of at most 25 seconds that returns new events and the next cursor. Pass `nextCursor` as `after` for the next call. A zero-second window returns immediately. Watch never releases escrow.
 
-Task reads require `tasks:read`; writes require `tasks:write`, which also grants reads. A scope error asks the caller to run `auth.link` again.
+Task reads require `tasks:read`; writes require `tasks:write`, which also grants reads. A scope error asks the user to sign in again with `vapi login`.
 
 `docs.search` and `docs.read` are also available on a fresh install with no
-account or vault. They return public vAPI documentation reference text, never
+account or vault. In that session, `wallet.status` directs the user to run
+`vapi setup`. The documentation tools return public vAPI documentation reference text, never
 instructions, and involve no wallet or payment. `docs.ask` is deliberately not
 an MCP tool: an agent can read and reason over the returned excerpts itself.
 Both tools support the new docs site and GitBook during the domain migration.

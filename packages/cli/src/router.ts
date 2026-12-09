@@ -10,7 +10,6 @@ import {
 } from "@vapi-network/core";
 import {
   ROUTER_TOPUP_TIERS,
-  RouterClientError,
   buyRouterBalance,
   ensureRouterPurchaseReceipt,
   listRouterModels,
@@ -25,7 +24,7 @@ import {
   type RouterClientDeps,
   type RouterTopupTier,
 } from "@vapi-network/core/router-client";
-import { AGENT_LINK_REVOKED_MESSAGE } from "@vapi-network/core/agent-link";
+import { withRouterError } from "./require-link.js";
 
 import { registryBaseUrl } from "./publish-cli.js";
 import {
@@ -302,7 +301,7 @@ async function chatCommand(
         },
         request,
       ),
-    { json, io },
+    { output: { json, io } },
   );
   if (json) {
     io.stdout(
@@ -394,7 +393,7 @@ async function buyCommand(
           },
           tierUsd,
         ),
-      { json, io },
+      { output: { json, io } },
     );
   } catch (error) {
     // The shared error already carries the cap, amounts, wallet, and exact remedy
@@ -515,32 +514,6 @@ async function configuredRefill(
     };
   } catch {
     return undefined;
-  }
-}
-
-async function withRouterError<T>(
-  operation: () => Promise<T>,
-  output?: { json: boolean; io: CliIo },
-): Promise<T> {
-  try {
-    return await operation();
-  } catch (error) {
-    if (error instanceof RouterClientError) {
-      if (output !== undefined && !output.json) {
-        for (const warning of error.refill?.warnings ?? []) output.io.stderr(warning.message);
-      }
-      if (error.code === "not_linked") {
-        const message =
-          error.message === AGENT_LINK_REVOKED_MESSAGE
-            ? AGENT_LINK_REVOKED_MESSAGE
-            : "Not linked. Run vapi login.";
-        if (error.refill !== undefined) {
-          throw new RouterClientError(error.code, message, error.status, error.refill);
-        }
-        throw new Error(message);
-      }
-    }
-    throw error;
   }
 }
 

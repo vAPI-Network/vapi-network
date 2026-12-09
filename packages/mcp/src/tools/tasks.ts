@@ -553,7 +553,7 @@ type TasksToolsOptions = TasksOverrides & {
   ledgerPath?: string | undefined;
 };
 type Input<T extends { inputSchema: z.ZodRawShape }> = z.infer<z.ZodObject<T["inputSchema"]>>;
-const signInHint = "Call auth.link for the acting wallet.";
+const signInHint = "Not linked to a vAPI account. Run vapi login.";
 
 function lazyTasksChain(
   factory: () => Promise<TasksChain>,
@@ -746,10 +746,7 @@ export function createTasksTools(options: TasksToolsOptions) {
   async function acting(wallet?: string, signal?: AbortSignal) {
     const result = await context(wallet, false, signal);
     if (!result.token || !result.selected)
-      throw new TaskOperationError(
-        "not_signed_in",
-        "Sign-in is needed for the acting wallet. Call auth.link.",
-      );
+      throw new TaskOperationError("not_signed_in", signInHint);
     return { ...result, selected: result.selected };
   }
 

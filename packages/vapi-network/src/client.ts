@@ -44,6 +44,7 @@ import {
   callService,
   createAgentRunDeps,
   inspectService,
+  readWalletStatus,
   runAgent,
   searchMarketplace,
   type CallToolInput,
@@ -51,6 +52,7 @@ import {
   type InspectToolResult,
   type RunAgentDeps,
   type RunAgentResult,
+  type WalletLinkStatus,
   registeredAgentProfileSchema,
 } from "@vapi-network/mcp";
 
@@ -76,7 +78,9 @@ export type VapiClientOptions = {
 };
 
 export type VapiClient = {
-  wallet: { name: string; address: `0x${string}`; owner: `0x${string}` | null };
+  wallet: Pick<WalletLinkStatus, "name" | "address" | "owner"> & {
+    status(): Promise<WalletLinkStatus>;
+  };
   call: {
     search(
       query: string,
@@ -225,6 +229,17 @@ export async function createVapiClient(options: VapiClientOptions = {}): Promise
       name: selected.name,
       address,
       owner: selected.entry.link?.owner ?? null,
+      async status() {
+        return await readWalletStatus({
+          wallets,
+          wallet: selected.name,
+          config,
+          secrets,
+          env,
+          ...(injected === undefined ? {} : { address: injected.address }),
+          ...(options.fetch === undefined ? {} : { fetchImpl: options.fetch }),
+        });
+      },
     },
     call: {
       async search(query, searchOptions = {}) {

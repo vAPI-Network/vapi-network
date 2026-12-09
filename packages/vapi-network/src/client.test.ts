@@ -120,6 +120,70 @@ describe("createVapiClient", () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
+  it("reads fresh wallet status while preserving name, address and owner snapshots", async () => {
+    const home = await temporaryHome();
+    const secretStore = secretsFor(home);
+    const store = await WalletStore.open(home, { secrets: secretStore });
+    const { account } = await store.create("main", "");
+    const fetchImpl = vi.fn<typeof fetch>();
+    const client = await createVapiClient({ home, secretStore, fetch: fetchImpl, env: {} });
+    const original = { name: "main", address: account.address, owner: null };
+    expect(client.wallet).toMatchObject(original);
+    await expect(client.wallet.status()).resolves.toEqual({ ...original, linked: false });
+
+    await store.setLink("main", agentLink());
+    await expect(client.wallet.status()).resolves.toEqual({
+      ...original,
+      owner: OWNER,
+      linked: true,
+    });
+    expect(client.wallet).toMatchObject(original);
+
+    await store.clearLink("main");
+    await expect(client.wallet.status()).resolves.toEqual({ ...original, linked: false });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("keeps the setup error when wallet status is accessed before onboarding", async () => {
+    const home = await temporaryHome();
+    const client = await createVapiClient({ home, secretStore: secretsFor(home), env: {} });
+    await expect(async () => client.wallet.status()).rejects.toThrow(
+      "No local account exists. The docs namespace is available; run vapi setup before using wallet-backed SDK methods.",
+    );
+  });
+
+  it("uses the live link probe without reading balances or returning the bearer", async () => {
+    const home = await temporaryHome();
+    const secretStore = secretsFor(home);
+    const store = await WalletStore.open(home, { secrets: secretStore });
+    const { account } = await store.create("main", "");
+    await store.setLink("main", agentLink());
+    await secretStore.set(
+      agentSecretAccounts("main").tokens,
+      JSON.stringify({
+        accessToken: ACCESS_TOKEN,
+        expiresAt: Number.MAX_SAFE_INTEGER,
+        refreshable: false,
+        scopes: ["mcp:call"],
+      }),
+    );
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async () => Response.json({ error: "not_linked" }, { status: 403 }));
+    const client = await createVapiClient({ home, secretStore, fetch: fetchImpl, env: {} });
+    const status = await client.wallet.status();
+    expect(status).toEqual({
+      name: "main",
+      address: account.address,
+      linked: false,
+      owner: null,
+    });
+    expect(client.wallet.owner).toBe(OWNER);
+    expect(JSON.stringify(status)).not.toContain(ACCESS_TOKEN);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(String(fetchImpl.mock.calls[0]![0])).toBe("https://api.vapinetwork.ai/api/agents/self");
+  });
+
   it("returns the linked wallet's Router base URL and stored key", async () => {
     const home = await registryHome({ link: agentLink() });
     const account = await externalAccount(home);
@@ -132,7 +196,7 @@ describe("createVapiClient", () => {
       baseURL: "https://router.example/gateway/v1",
       apiKey: ROUTER_KEY,
     });
-    expect(client.wallet).toEqual({ name: "main", address: account.address, owner: OWNER });
+    expect(client.wallet).toMatchObject({ name: "main", address: account.address, owner: OWNER });
   });
 
   it("reloads the selected wallet's caps before every payment", async () => {
@@ -176,7 +240,10 @@ describe("createVapiClient", () => {
       .mockResolvedValueOnce(Response.json({ paid: true }));
     const client = await createVapiClient({ account, home, fetch: fetchImpl, env: {} });
 
-    expect(client.wallet).toEqual({ name: "main", address: account.address, owner: null });
+    const wallet = { name: "main", address: account.address, owner: null };
+    expect(client.wallet).toMatchObject(wallet);
+    await expect(client.wallet.status()).resolves.toEqual({ ...wallet, linked: false });
+    expect(fetchImpl).not.toHaveBeenCalled();
     expect((await WalletStore.open(home)).hasRegistry()).toBe(false);
 
     await expect(

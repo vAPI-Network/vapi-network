@@ -20,7 +20,7 @@ import {
   type CliDependencies,
   type CliIo,
 } from "./cli.js";
-import { taskContext, TaskCommandError } from "./task.js";
+import { signedIn, taskContext } from "./task.js";
 
 type Parsed = ReturnType<typeof parseArguments>;
 
@@ -98,12 +98,7 @@ export async function taskJuryCommand(
     if (to !== undefined && !ADDRESS.test(to)) throw new UsageError("--to must be a 0x address.");
   }
   const context = await taskContext(parsed, io, dependencies);
-  const target = context.target;
-  if (!context.token || !target)
-    throw new TaskCommandError(
-      "not_signed_in",
-      "Sign-in is needed for the acting wallet. Run vapi login.",
-    );
+  const target = signedIn(context);
   const base = {
     id: id!,
     policy: await taskPolicyForWallet({

@@ -19,12 +19,15 @@ sentence under it is the summary shown on the
 - A Tasks starter kit in `examples/tasks` runs a task, a bounty and a pool step by step: a CLI script, an SDK script and the local MCP calls per shape, each printing what happened and the BaseScan link of any transaction. It marks the worker steps that only work on vapinetwork.ai, because vAPI refuses offers, new bounty entries and pool claims from a `vapi login` agent link with `provider_owner_wallet_required`.
 
 - `vapi setup` accepts `--yes` to accept defaults, `--no-link` to keep the wallet local, and `--import` to import the first wallet through a hidden private-key prompt.
+- MCP `wallet.status` reads the active wallet's address, link state and Base USDC balance when available.
+- SDK `client.wallet.status()` reads the selected wallet's current address and link state.
 
 ### Changed
 
 - The core package's source is organised into wallet, account, pay, call, router, tasks and experimental folders; public imports are unchanged.
 - `vapi setup` makes account linking optional and keeps the wallet local when the link service is unreachable. Setup in JSON or without a terminal prompts for nothing. Run `vapi backup` in a terminal to see the recovery phrase and `vapi backup --cloud` to enable encrypted cloud backup.
 - `vapi init` is a hidden alias of `vapi setup`. Both spellings accept `--networks`.
+- CLI Router, Stake and Tasks and MCP Tasks use the same sign-in hint for an unlinked wallet.
 
 ### Fixed
 

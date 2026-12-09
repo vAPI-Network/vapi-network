@@ -16,6 +16,7 @@ export {
   type MarketplaceSearchInput,
 } from "./tools/search.js";
 export { getWallet, type WalletAddresses, type WalletBalance } from "./tools/wallet.js";
+export { readWalletStatus, type WalletLinkStatus } from "./tools/status.js";
 export {
   WalletSession,
   type SessionWallet,

@@ -144,8 +144,10 @@ import {
 } from "./tools/tasks.js";
 import {
   createStatusTools,
+  noStoreResult,
   vapiAccountsTool,
   vapiStatusTool,
+  walletStatusTool,
   type StatusCoreOverrides,
 } from "./tools/status.js";
 import { createSiblingsTool, vapiSiblingsTool } from "./tools/siblings.js";
@@ -660,7 +662,10 @@ export function createVapiServer(options: VapiServerOptions = {}) {
   server.registerTool("docs.read", docsReadTool, async (input) =>
     asStructuredToolResult(() => docs.read(input)),
   );
-  if (options.account === undefined || options.config === undefined) return server;
+  if (options.account === undefined || options.config === undefined) {
+    server.registerTool("wallet.status", walletStatusTool, async () => noStoreResult());
+    return server;
+  }
   const account = options.account;
   const config = options.config;
   const secrets = options.secretStore ?? secretStore();
@@ -1162,6 +1167,9 @@ export function createVapiServer(options: VapiServerOptions = {}) {
         })),
       };
     });
+  server.registerTool("wallet.status", walletStatusTool, async () =>
+    status.walletStatus(session.activeName),
+  );
   server.registerTool(
     "wallet.address",
     {

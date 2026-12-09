@@ -1450,10 +1450,14 @@ describe("vapi task", () => {
       };
       const result = await invoke(args[verb]!, dependencies);
       expect(result.code).toBe(1);
-      expect(result.value).toMatchObject({
+      expect(result.value).toEqual({
         ok: false,
-        error: { code: "not_signed_in", message: expect.stringContaining("vapi login") },
+        error: { code: "not_signed_in", message: "Not linked to a vAPI account. Run vapi login." },
       });
+      const human = await invoke(args[verb]!, dependencies, false);
+      expect(human.code).toBe(1);
+      expect(human.stdout).toEqual([]);
+      expect(human.stderr).toEqual(["Not linked to a vAPI account. Run vapi login."]);
     },
   );
 

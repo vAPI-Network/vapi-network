@@ -1279,14 +1279,16 @@ describe("vapi router chat", () => {
         });
         if (mode === "stake") expect(output.content).toBe("stake answer");
         else expect(output.code).toBe(mode === "missing" ? "not_linked" : "budget_exhausted");
-        if (mode === "missing") expect(output.error).toBe("Not linked. Run vapi login.");
+        if (mode === "missing")
+          expect(output.error).toBe("Not linked to a vAPI account. Run vapi login.");
       } else {
         expect(captured.stderr.join("\n")).toContain(pending.receiptId);
         expect(captured.stderr.join("\n")).toContain(
           `vapi router clear-pending --confirm-settled --account ${WALLET}`,
         );
         if (mode === "stake") expect(captured.stdout).toEqual(["stake answer"]);
-        if (mode === "missing") expect(captured.stderr).toContain("Not linked. Run vapi login.");
+        if (mode === "missing")
+          expect(captured.stderr).toContain("Not linked to a vAPI account. Run vapi login.");
       }
       expect(fetchImpl).toHaveBeenCalledTimes(mode === "missing" ? 0 : 1);
       expect((await WalletStore.open(home)).entry(WALLET)?.routerPendingPurchase).toEqual(pending);
@@ -1319,7 +1321,7 @@ describe("vapi router chat", () => {
       const json = captureIo();
       expect(await runCli([...args, "--json"], json.io, dependencies)).toBe(1);
       expect(JSON.parse(json.stdout[0]!)).toMatchObject({
-        error: "Not linked. Run vapi login.",
+        error: "Not linked to a vAPI account. Run vapi login.",
         code: "not_linked",
         refill: {
           receipt: { id: "router-receipt", settlement: "succeeded" },
@@ -1329,7 +1331,7 @@ describe("vapi router chat", () => {
       const human = captureIo();
       expect(await runCli(args, human.io, dependencies)).toBe(1);
       expect(human.stderr).toContain(refill.warnings[0]!.message);
-      expect(human.stderr).toContain("Not linked. Run vapi login.");
+      expect(human.stderr).toContain("Not linked to a vAPI account. Run vapi login.");
     },
   );
 
@@ -1837,7 +1839,7 @@ describe("Router client errors", () => {
     expect(await runCli(["router", "usage", "--wallet", WALLET], human.io, dependencies)).toBe(1);
     expect(human.stderr).toEqual([
       "--wallet is now --account; --wallet keeps working for one release.",
-      "Not linked. Run vapi login.",
+      "Not linked to a vAPI account. Run vapi login.",
     ]);
 
     const json = captureIo();
@@ -1845,7 +1847,7 @@ describe("Router client errors", () => {
       await runCli(["router", "usage", "--wallet", WALLET, "--json"], json.io, dependencies),
     ).toBe(1);
     expect(JSON.parse(json.stdout[0]!)).toEqual({
-      error: "Not linked. Run vapi login.",
+      error: "Not linked to a vAPI account. Run vapi login.",
       exitCode: 1,
     });
   });
