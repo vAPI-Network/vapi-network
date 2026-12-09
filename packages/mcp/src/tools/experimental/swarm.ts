@@ -36,7 +36,7 @@ const treasuryCapsInputSchema = z
   })
   .describe("Local movement limits for the swarm treasury.");
 
-export const swarmSetupInputSchema = z
+const swarmSetupInputSchema = z
   .object({
     name: swarmNameSchema,
     agents: z
@@ -82,7 +82,7 @@ export const swarmSetupInputSchema = z
     path: ["from"],
   });
 
-export const swarmAddInputSchema = z.object({
+const swarmAddInputSchema = z.object({
   name: swarmNameSchema,
   role: swarmRoleSchema,
   targetUsd: usdSchema.optional().describe("Target USDC balance for the new member."),
@@ -94,12 +94,12 @@ export const swarmAddInputSchema = z.object({
     .describe("Positive allocation weight for the new member."),
 });
 
-export const swarmLeaveInputSchema = z.object({
+const swarmLeaveInputSchema = z.object({
   name: swarmNameSchema,
   member: walletNameSchema.describe("Member account to sweep to the treasury and remove."),
 });
 
-export const swarmFundInputSchema = z.object({
+const swarmFundInputSchema = z.object({
   name: swarmNameSchema,
   amountUsd: usdSchema.describe("USDC amount for the treasury."),
   from: walletNameSchema
@@ -107,7 +107,7 @@ export const swarmFundInputSchema = z.object({
     .describe("Linked local funding account. Omit it to return owner funding instructions."),
 });
 
-export const swarmRebalanceInputSchema = z.object({
+const swarmRebalanceInputSchema = z.object({
   name: swarmNameSchema,
   targetsUsd: z
     .record(z.string(), usdSchema)
@@ -115,11 +115,11 @@ export const swarmRebalanceInputSchema = z.object({
     .describe("Temporary target USDC balances keyed by member account or role."),
 });
 
-export const swarmStatusInputSchema = z.object({
+const swarmStatusInputSchema = z.object({
   name: swarmNameSchema,
 });
 
-export const swarmDissolveInputSchema = z.object({
+const swarmDissolveInputSchema = z.object({
   name: swarmNameSchema,
 });
 
@@ -165,7 +165,7 @@ const movementResultSchema = z.object({
 const skippedMemberSchema = z.object({ account: z.string(), reason: z.string() });
 const blockedLegSchema = z.object({ to: z.string(), amountUsd: z.string(), reason: z.string() });
 
-export const swarmRebalanceOutputSchema = z.object({
+const swarmRebalanceOutputSchema = z.object({
   status: z.enum(["sent", "incomplete", "balanced", "resumed"]),
   movement: movementResultSchema.optional(),
   blocked: z.array(blockedLegSchema),
@@ -173,7 +173,7 @@ export const swarmRebalanceOutputSchema = z.object({
   message: z.string(),
 });
 
-export const swarmFundOutputSchema = z.object({
+const swarmFundOutputSchema = z.object({
   status: z.enum(["sent", "incomplete", "waiting_for_owner", "resumed"]),
   treasury: z.object({ account: z.string(), address: z.string() }),
   network: z.enum([BASE_MAINNET_CAIP2, ARC_MAINNET_CAIP2]),
@@ -185,7 +185,7 @@ export const swarmFundOutputSchema = z.object({
   message: z.string(),
 });
 
-export const swarmSetupOutputSchema = z.object({
+const swarmSetupOutputSchema = z.object({
   swarm: swarmFileSchema,
   members: z.array(memberSetupStatusSchema),
   next: z.array(nextStepSchema),
@@ -193,20 +193,20 @@ export const swarmSetupOutputSchema = z.object({
   message: z.string(),
 });
 
-export const swarmLeaveOutputSchema = z.object({
+const swarmLeaveOutputSchema = z.object({
   status: z.enum(["left", "kept", "resumed"]),
   member: z.string(),
   movement: movementResultSchema.optional(),
   message: z.string(),
 });
 
-export const swarmDissolveOutputSchema = z.object({
+const swarmDissolveOutputSchema = z.object({
   status: z.enum(["dissolved", "incomplete", "resumed"]),
   movements: z.array(movementResultSchema),
   message: z.string(),
 });
 
-export const swarmStatusOutputSchema = z.object({
+const swarmStatusOutputSchema = z.object({
   swarm: z.string(),
   network: z.enum([BASE_MAINNET_CAIP2, ARC_MAINNET_CAIP2]),
   strategy: z.enum(["targets", "even", "weights"]),

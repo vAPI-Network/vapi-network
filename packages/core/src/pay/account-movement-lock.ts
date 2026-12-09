@@ -4,6 +4,7 @@ import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
 import { isMissingFile } from "../config.js";
+import { lockOwnerPid } from "../lock-owner.js";
 import type { WalletName } from "../wallet/wallet-name.js";
 
 export class AccountMovementLockedError extends Error {
@@ -102,17 +103,6 @@ async function unlinkOwnedLock(path: string, owner: string): Promise<void> {
     if ((await readFile(path, "utf8")) === owner) await unlink(path);
   } catch (error) {
     if (!isMissingFile(error)) throw error;
-  }
-}
-
-function lockOwnerPid(owner: string): number | undefined {
-  try {
-    const value: unknown = JSON.parse(owner);
-    if (typeof value !== "object" || value === null) return undefined;
-    const pid = Reflect.get(value, "pid");
-    return typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
-  } catch {
-    return undefined;
   }
 }
 

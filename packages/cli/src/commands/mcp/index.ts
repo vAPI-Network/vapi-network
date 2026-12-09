@@ -1,1 +1,2 @@
-export { mcpInstallCommand, type McpInstallProcessRunner } from "./mcp-install.js";
+export { mcpCommand } from "./mcp.js";
+export { mcpInstallCommand } from "./mcp-install.js";

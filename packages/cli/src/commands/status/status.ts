@@ -11,6 +11,7 @@ import {
   isMissingFile,
   loadConfig,
   sweepAllAboveCeiling,
+  withDeadlineSignal,
   type StatusAccount,
   type StatusReport,
   type VapiConfig,
@@ -49,7 +50,7 @@ export async function statusCommand(
   for (const line of renderStatusScreen(report)) io.stdout(line);
 }
 
-export function renderStatusScreen(report: StatusReport): string[] {
+function renderStatusScreen(report: StatusReport): string[] {
   const cloudBackup = cloudBackupLines(report);
   if (!report.vault.exists) {
     return [
@@ -246,18 +247,6 @@ async function runStatusSweep(args: {
   } finally {
     if (timeout !== undefined) clearTimeout(timeout);
   }
-}
-
-function withDeadlineSignal(fetchImpl: typeof fetch, deadline?: AbortSignal): typeof fetch {
-  if (deadline === undefined) return fetchImpl;
-  return (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const requestSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-    const signal =
-      requestSignal === undefined || requestSignal === deadline
-        ? deadline
-        : AbortSignal.any([requestSignal, deadline]);
-    return await fetchImpl(input, { ...init, signal });
-  }) as typeof fetch;
 }
 
 async function statusConfig(path: string): Promise<VapiConfig> {

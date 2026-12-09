@@ -13,14 +13,9 @@ import {
 } from "@vapi-network/core/tasks";
 import { registeredAgentProfileSchema } from "@vapi-network/mcp";
 
-import {
-  getEnvironment,
-  parseArguments,
-  UsageError,
-  type CliDependencies,
-  type CliIo,
-} from "../../cli.js";
-import { signedIn, taskContext } from "./task.js";
+import { parseArguments, UsageError } from "../../args.js";
+import { getEnvironment, type CliDependencies, type CliIo } from "../../cli-context.js";
+import { signedIn, taskContext } from "./task-context.js";
 
 type Parsed = ReturnType<typeof parseArguments>;
 

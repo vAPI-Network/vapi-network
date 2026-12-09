@@ -27,6 +27,7 @@ import {
   usdToAtomic,
   validatePrivateKey,
   writeAgentProfile,
+  writeDefaultConfig,
   type AccountInfo,
   type DistributeResult,
   type Movement,
@@ -45,7 +46,7 @@ import {
   type TaskPolicy,
 } from "@vapi-network/core/tasks";
 
-import { parseArguments, requiredPositional, UsageError } from "../../args.js";
+import { parseArguments, parseInitNetworks, requiredPositional, UsageError } from "../../args.js";
 import { baseUsdcBalanceReader } from "../../balance-reader.js";
 import {
   getEnvironment,
@@ -58,6 +59,7 @@ import {
 } from "../../cli-context.js";
 import { offerDashboardLink } from "../status/index.js";
 import { runLoginFlow } from "../login/index.js";
+import { fileExists } from "../../platform.js";
 import { registryBaseUrl } from "../../registry.js";
 import { accountNameWidth, collectStatus, formatAccountLine } from "../status/index.js";
 import {
@@ -68,6 +70,7 @@ import {
   targetWallet,
   unlockTarget,
 } from "../../wallet-session.js";
+import { CUSTODY_NOTICE, showRecoveryPhrase } from "./recovery-phrase.js";
 
 const ACCOUNT_OPTION = "--account";
 const WALLET_OPTION = "--wallet";
@@ -78,6 +81,7 @@ const IMPORT_USAGE =
   "Usage: vapi accounts import <name> [--keystore <path> | --key-file <path>] [--label <text>] [--json]";
 export const PRIVATE_KEY_ARGV_REFUSAL =
   "Private keys never go in argv. Use the private-key prompt, --key-file, or --keystore.";
+const WALLET_ALIAS_NOTICE = "vapi wallet is now vapi accounts.";
 const LEGACY_NOTICE = "vapi accounts --enable is a legacy form and will move in a later release.";
 const SOLANA_VAULT_UNAVAILABLE = "Solana keys are not part of the device vault yet.";
 const REMOVE_NEEDS_TERMINAL =
@@ -140,6 +144,33 @@ export async function accountsCommand(
         `Unknown accounts subcommand ${JSON.stringify(subcommand)}. ${ACCOUNTS_USAGE}`,
       );
   }
+}
+
+/** Hidden compatibility alias for the account manager. */
+export async function walletCommand(
+  argv: string[],
+  json: boolean,
+  io: CliIo,
+  dependencies: CliDependencies,
+): Promise<void> {
+  const subcommand = argv[0];
+  const rest = argv.slice(1);
+  io.stderr(WALLET_ALIAS_NOTICE);
+  if (subcommand === undefined) {
+    await accountsCommand([], json, io, dependencies);
+    return;
+  }
+  const mapped = subcommand === "create" ? "add" : subcommand;
+  if (!["list", "add", "import", "use", "rename", "remove", "restore", "caps"].includes(mapped)) {
+    throw new UsageError(
+      `Unknown wallet subcommand ${JSON.stringify(subcommand)}. ${ACCOUNTS_USAGE}`,
+    );
+  }
+  if (subcommand === "create") {
+    await accountsAddCommand(rest, json, io, dependencies, { link: "offer" });
+    return;
+  }
+  await accountsCommand([mapped, ...rest], json, io, dependencies);
 }
 
 export async function accountsListCommand(
@@ -350,6 +381,72 @@ export async function accountsAddCommand(
   );
   const linked = JSON.parse(linkedOutput.at(-1) ?? "{}") as Record<string, unknown>;
   io.stdout(JSON.stringify({ account: created.account, address, ...linked }));
+}
+
+export async function walletCreateCommand(
+  argv: string[],
+  json: boolean,
+  io: CliIo,
+  dependencies: CliDependencies,
+): Promise<void> {
+  const parsed = parseArguments(argv, {
+    valueOptions: new Set(["--networks", "--label"]),
+    maximumPositionals: 1,
+  });
+  const name = assertWalletName(requiredPositional(parsed.positionals[0], "<name>", ADD_USAGE));
+  const networks = parseInitNetworks(parsed.one("--networks") ?? "base");
+  if (networks.includes("solana")) throw new UsageError(SOLANA_VAULT_UNAVAILABLE);
+  const enableArc = networks.includes("arc");
+  const label = parsed.one("--label");
+  const paths = getVapiPaths();
+  const store = await openWalletStore(dependencies);
+  if (store.has(name)) {
+    throw new KeystoreError(`Wallet ${name} already exists. Choose another name.`);
+  }
+
+  if (!json) io.stdout(CUSTODY_NOTICE);
+  const created = await store.create(name, "", {
+    ...(label === undefined ? {} : { label }),
+  });
+  await recordAudit(dependencies, "wallet.create", { wallet: created.name });
+  const account = created.account;
+  if (!json) await showRecoveryPhrase(created.recoveryPhrase, io, dependencies);
+
+  if (!(await fileExists(paths.config))) {
+    await writeDefaultConfig(paths.config, process.env, { networks });
+  } else {
+    if (enableArc) await enableDefaultNetwork("arc", paths.config);
+  }
+
+  const isDefault = store.defaultName === created.name;
+  const result = {
+    address: account.address,
+    ...(account.solana ? { solanaAddress: account.solana.address } : {}),
+    vault: join(paths.directory, "vault.json"),
+    ...(label === undefined ? {} : { label }),
+    spendCaps: created.entry.spendCaps,
+    isDefault,
+    custody: "self",
+    warning: CUSTODY_NOTICE,
+    recoveryPhrase: "hidden",
+    message: `Wallet ${created.name} created. Its encrypted key stays on this machine.`,
+  };
+  outputForWallet(
+    io,
+    json,
+    { name: created.name, address: account.address },
+    result,
+    [
+      result.message,
+      `Address: ${account.address}`,
+      ...(account.solana ? [`Solana address: ${account.solana.address}`] : []),
+      `Vault: ${result.vault}`,
+      `Spend caps: ${formatCaps(created.entry.spendCaps)}`,
+      isDefault
+        ? "It is the default wallet."
+        : `Pay from it with vapi pay <ref> --account ${created.name}, or make it the default with vapi accounts use ${created.name}.`,
+    ].join("\n"),
+  );
 }
 
 export async function accountsImportCommand(

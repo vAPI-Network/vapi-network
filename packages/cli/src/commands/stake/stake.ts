@@ -10,7 +10,7 @@ import { routerDeps } from "../router/index.js";
 import { targetWallet } from "../../wallet-session.js";
 
 const WALLET_OPTION = "--wallet";
-export const STAKE_URL = "https://api.vapinetwork.ai/stake";
+const STAKE_URL = "https://api.vapinetwork.ai/stake";
 
 export async function stakeCommand(
   argv: string[],

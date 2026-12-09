@@ -17,8 +17,15 @@ import {
   type TaskV2Action,
   type TaskV2Consent,
 } from "@vapi-network/core/tasks";
-import { signedIn, taskContext, taskId, taskIndexTimeout, waitAfterPoolAction } from "./task.js";
-import { parseArguments, UsageError, type CliDependencies, type CliIo } from "../../cli.js";
+import {
+  signedIn,
+  taskContext,
+  taskId,
+  taskIndexTimeout,
+  waitAfterPoolAction,
+} from "./task-context.js";
+import { parseArguments, UsageError } from "../../args.js";
+import { type CliDependencies, type CliIo } from "../../cli-context.js";
 
 type Parsed = ReturnType<typeof parseArguments>;
 export async function taskV2Command(

@@ -1,7 +1,7 @@
 import { SWARM_NAME_PATTERN, swarmRunRefillSchema, walletNameSchema } from "@vapi-network/core";
 import { z } from "zod";
 
-import type { DetachedRunSummary } from "./agent/runtime.js";
+import type { DetachedRunSummary } from "./agent/run-types.js";
 import type {
   SwarmRunActionInput,
   SwarmRunActionResult,
@@ -10,7 +10,7 @@ import type {
 } from "./context.js";
 import { defineAction } from "../../actions/define.js";
 
-export type { SwarmRunInput, SwarmRunResult } from "./agent/swarm-run.js";
+export type { SwarmRunInput, SwarmRunResult } from "./agent/run-types.js";
 export type {
   SwarmRunActionInput,
   SwarmRunActionResult,

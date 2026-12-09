@@ -80,7 +80,7 @@ export async function cloudBackupCommand(
   await enrollCloudBackup(json, io, dependencies);
 }
 
-export async function enrollCloudBackup(
+async function enrollCloudBackup(
   json: boolean,
   io: CliIo,
   dependencies: CliDependencies,

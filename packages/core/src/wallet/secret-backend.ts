@@ -13,7 +13,7 @@ import {
   FILE_SECRET_STORE_PASSWORD_ENV,
 } from "./file-secret-store.js";
 import { KeystoreError } from "./keystore.js";
-import type { SecretStore } from "./secret-store.js";
+import type { SecretStore } from "./secret-store-type.js";
 import { withVaultLock } from "./vault.js";
 
 /** The store chosen when a vault is created; a missing pin means the OS store. */

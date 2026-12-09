@@ -6,7 +6,7 @@ import { z } from "zod";
 import { writeJsonAtomic } from "../atomic-file.js";
 import { isMissingFile } from "../config.js";
 import { decryptWithKey, deriveScryptKey, encryptWithKey, KeystoreError } from "./keystore.js";
-import type { SecretStore } from "./secret-store.js";
+import type { SecretStore } from "./secret-store-type.js";
 import { withVaultLock } from "./vault.js";
 
 /** The environment variable that unlocks the encrypted secrets file. */

@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 
 import {
@@ -33,6 +34,7 @@ import type {
   routerCredentials,
   routerUsage,
 } from "@vapi-network/core/router-client";
+import type { TasksChain, TasksClient, TasksClientOptions } from "@vapi-network/core/tasks";
 import type {
   createAgentRunDeps,
   getWallet,
@@ -41,9 +43,8 @@ import type {
   RuntimeKind,
   runSwarm,
 } from "@vapi-network/mcp";
-import type { TasksCommandDependencies } from "./commands/task/index.js";
 
-export type AgentCommandDependencies = {
+type AgentCommandDependencies = {
   readAgentProfile?: typeof readAgentProfile;
   writeAgentProfile?: typeof writeAgentProfile;
   listAgentProfiles?: typeof listAgentProfiles;
@@ -63,6 +64,15 @@ export type RuntimeRequest = {
   confirmedMembers?: readonly string[];
 };
 
+type TasksCommandDependencies = {
+  client?: TasksClient | ((options: TasksClientOptions) => TasksClient);
+  chain?: TasksChain;
+  sleep?: (milliseconds: number) => Promise<void>;
+  randomUUID?: () => string;
+  /** Read-only RPC for reviewer-status; defaults to the configured Tasks RPC. */
+  rpcFor?: (chainId: number) => import("viem").PublicClient;
+};
+
 export type RailwayExecResult = { code: number | null; stdout: string; stderr: string };
 
 export type RailwayExec = (file: string, args: readonly string[]) => Promise<RailwayExecResult>;
@@ -71,6 +81,37 @@ export type CliIo = {
   stdout(message: string): void;
   stderr(message: string): void;
 };
+
+export type CodeChild = Pick<ChildProcess, "once" | "kill">;
+export type CodeSpawn = (
+  command: string,
+  args: string[],
+  options: { env: NodeJS.ProcessEnv; stdio: "inherit" },
+) => CodeChild;
+
+type CodeProcessSignals = {
+  on(signal: NodeJS.Signals, listener: () => void): unknown;
+  removeListener(signal: NodeJS.Signals, listener: () => void): unknown;
+};
+
+/** The device-link flow `vapi code install` runs when the account is not linked yet. */
+type LoginFlow = (
+  argv: string[],
+  json: boolean,
+  io: CliIo,
+  dependencies: CliDependencies,
+) => Promise<void>;
+
+export type McpInstallProcessResult = {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+};
+
+export type McpInstallProcessRunner = (
+  command: string,
+  args: readonly string[],
+) => Promise<McpInstallProcessResult>;
 
 /** Every secret the CLI reads is read here, so tests never touch a terminal. */
 export type CliPrompts = {
@@ -144,10 +185,10 @@ export type CliDependencies = {
     isExecutable?: (path: string) => Promise<boolean>;
     realpath?: (path: string) => Promise<string>;
     selfPath?: string;
-    spawn?: import("./commands/code/index.js").CodeSpawn;
+    spawn?: CodeSpawn;
     usageTimeoutMs?: number;
-    processSignals?: import("./commands/code/index.js").CodeProcessSignals;
-    login?: typeof import("./commands/login/index.js").runLoginFlow;
+    processSignals?: CodeProcessSignals;
+    login?: LoginFlow;
   };
   /** MCP client locations, injected so installer tests never touch user config. */
   mcpInstall?: {
@@ -155,7 +196,7 @@ export type CliDependencies = {
     homedir?: string;
     cwd?: string;
     appData?: string;
-    runProcess?: import("./commands/mcp/index.js").McpInstallProcessRunner;
+    runProcess?: McpInstallProcessRunner;
   };
   /** Agent profile and run operations, injected so tests stay local and deterministic. */
   agent?: AgentCommandDependencies;

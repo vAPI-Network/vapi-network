@@ -41,7 +41,7 @@ import {
   type TaskV2Operation,
   type TaskV2Prepared,
 } from "./v2-write.js";
-import type { TasksChainOptions } from "./chain.js";
+import type { TasksChainOptions } from "./chain-options.js";
 import type { GetOrderResponse } from "./types.js";
 
 const address = z
@@ -74,7 +74,7 @@ const escrowTermsSchema = z.object({
   winners: small(255),
   rewardPerWinner: uint,
 });
-export type V2EscrowTerms = z.output<typeof escrowTermsSchema>;
+type V2EscrowTerms = z.output<typeof escrowTermsSchema>;
 const milestoneSchema = z.object({
   amount: uint,
   deadline: uint,

@@ -107,6 +107,36 @@ describe("vapi wallet list alias", () => {
     expect(captured.stdout).toEqual(["Accounts"]);
     expect(captured.stderr).toEqual(["vapi wallet is now vapi accounts."]);
   });
+
+  it("refuses accounts-only subcommands with the wallet wording and exit code 2", async () => {
+    await initializedHome("vapi-wallet-distribute-");
+    const captured = captureIo();
+
+    expect(
+      await runCli(["wallet", "distribute", "1", "--from", "main", "--json"], captured.io, AGENT),
+    ).toBe(2);
+
+    expect(captured.stderr).toEqual(["vapi wallet is now vapi accounts."]);
+    expect(JSON.parse(captured.stdout[0]!)).toEqual({
+      error:
+        'Unknown wallet subcommand "distribute". Usage: vapi accounts [list|add|import|rename|use|remove|restore|caps|distribute] …',
+      exitCode: 2,
+    });
+  });
+
+  it("answers wallet caps with the same JSON as accounts caps", async () => {
+    await initializedHome("vapi-wallet-caps-");
+    const caps = ["main", "--per-call", "0.05", "--per-day", "1", "--json"];
+    const accounts = captureIo();
+    const wallet = captureIo();
+
+    expect(await runCli(["accounts", "caps", ...caps], accounts.io, AGENT)).toBe(0);
+    expect(await runCli(["wallet", "caps", ...caps], wallet.io, AGENT)).toBe(0);
+
+    expect(wallet.stdout).toEqual(accounts.stdout);
+    expect(accounts.stderr).toEqual([]);
+    expect(wallet.stderr).toEqual(["vapi wallet is now vapi accounts."]);
+  });
 });
 
 describe("vapi accounts add", () => {

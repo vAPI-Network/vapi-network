@@ -40,7 +40,7 @@ import {
 } from "../pay/spend-policy.js";
 import type { WalletName } from "../wallet/wallet-name.js";
 import type { TaskFundingApproval } from "./actions.js";
-import type { TasksChainOptions } from "./chain.js";
+import type { TasksChainOptions } from "./chain-options.js";
 import { TasksClientError } from "./client.js";
 import { TaskOperationError, taskRequest, type TaskOperationContext } from "./operation-support.js";
 import { formatBaseUnitsUsd, taskMoney, taskPolicyAtomic, type TaskMoney } from "./money.js";

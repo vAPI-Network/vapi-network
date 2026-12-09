@@ -29,7 +29,7 @@ export type ProbeMode = (typeof PROBE_MODES)[number];
 export type ListingStatusAction = "activate" | "request_verification" | "suspend";
 
 /** Payouts settle in USDC on Base, so the payout signature is bound to Base. */
-export const PAYOUT_CHAIN_ID = "eip155:8453" as const;
+const PAYOUT_CHAIN_ID = "eip155:8453" as const;
 
 /**
  * The sentence the provider signs. It is not a login: it says which wallet the
@@ -38,7 +38,7 @@ export const PAYOUT_CHAIN_ID = "eip155:8453" as const;
 export const PAYOUT_STATEMENT = "Confirm this wallet receives vAPI Call payouts";
 
 /** The sentence a claim message states, completed with the origin being claimed. */
-export const CLAIM_STATEMENT_PREFIX = "Claim the vAPI Call listings served from";
+const CLAIM_STATEMENT_PREFIX = "Claim the vAPI Call listings served from";
 
 /** One candidate endpoint the probe found behind the URL it was given. */
 export type ProbeOperation = Readonly<{
@@ -76,7 +76,7 @@ export type ProbeResult = Readonly<{
 }> &
   Readonly<Record<string, unknown>>;
 
-export type PayoutNonce = Readonly<{ nonce: string; message?: string }> &
+type PayoutNonce = Readonly<{ nonce: string; message?: string }> &
   Readonly<Record<string, unknown>>;
 
 export type ListingEndpointInput = {
@@ -94,7 +94,7 @@ export type ListingEndpointInput = {
   metadataEvidence?: string;
 };
 
-export type CreateListingInput = {
+type CreateListingInput = {
   name: string;
   description: string;
   category: ListingCategory;
@@ -111,7 +111,7 @@ export type CreatedListing = Readonly<{
 }> &
   Readonly<Record<string, unknown>>;
 
-export type ListingStatusResult = Readonly<{
+type ListingStatusResult = Readonly<{
   ok?: boolean;
   status?: string;
   verification?: string;
@@ -121,15 +121,14 @@ export type ListingStatusResult = Readonly<{
 export type MyListings = Readonly<{ listings?: readonly unknown[] }> &
   Readonly<Record<string, unknown>>;
 
-export type ClaimNonce = Readonly<{ message?: string }> & Readonly<Record<string, unknown>>;
+type ClaimNonce = Readonly<{ message?: string }> & Readonly<Record<string, unknown>>;
 
-export type ClaimInput = { origin: string; message: string; signature: string };
+type ClaimInput = { origin: string; message: string; signature: string };
 
-export type ClaimResult = Readonly<{ claimed?: readonly unknown[] }> &
-  Readonly<Record<string, unknown>>;
+type ClaimResult = Readonly<{ claimed?: readonly unknown[] }> & Readonly<Record<string, unknown>>;
 
 /** Where an origin claim's proof lives on the origin being claimed. */
-export const ORIGIN_PROOF_PATH = "/.well-known/vapi.json";
+const ORIGIN_PROOF_PATH = "/.well-known/vapi.json";
 
 /** The proof file the provider serves, exactly as the registry asks for it. */
 export type OriginProofFile = {

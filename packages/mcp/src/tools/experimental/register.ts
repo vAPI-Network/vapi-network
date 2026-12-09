@@ -23,6 +23,7 @@ import {
   type SwarmFundResult,
   type SwarmSetupResult,
   type VapiConfig,
+  type WalletStore,
 } from "@vapi-network/core";
 import { routerChat as coreRouterChat } from "@vapi-network/core/router-client";
 import { z } from "zod";
@@ -30,9 +31,10 @@ import { z } from "zod";
 import type { ActionContext } from "../../actions/context.js";
 import type { Action } from "../../actions/define.js";
 import { runAction } from "../../actions/register.js";
-import type { VapiMcpServer, VapiServerOptions } from "../../server.js";
+import type { ToolRegistrar } from "../../tool-registrar.js";
 import { asStructuredToolResult, toolError } from "../../tool-result.js";
 import type { WalletSession } from "../../wallet-session.js";
+import type { RouterCoreOverrides } from "../router/router.js";
 import type { AccountsToolsOptions } from "../wallet/accounts.js";
 import { accountsSend, accountsSendTool, createAccountsPort } from "./accounts.js";
 import { createAgentRunDeps } from "./agent/deps.js";
@@ -41,6 +43,7 @@ import {
   redactRunText,
   refreshRunRecord,
   RuntimeError,
+  type Runtime,
   startDetachedSwarmRun,
   stopRun,
   summarizeRunRecord,
@@ -50,18 +53,20 @@ import type { SwarmPort } from "./context.js";
 import { detachedRunSummarySchema, swarmAgentActions } from "./swarm-agent.js";
 import { swarmActions, type SwarmSetupOutput } from "./swarm.js";
 
+type ExperimentalServerOptions = {
+  store?: WalletStore | undefined;
+  ledgerPath?: string;
+  receiptsPath?: string;
+  env?: NodeJS.ProcessEnv | undefined;
+  router?: RouterCoreOverrides | undefined;
+  swarm?:
+    Pick<SwarmCapitalDeps, "balanceReader" | "transfer" | "randomId" | "randomNonce"> | undefined;
+  runtime?: Runtime | undefined;
+  runtimeForStop?: (kind: Runtime["kind"]) => Runtime;
+};
+
 export type ExperimentalToolsDeps = {
-  options: Pick<
-    VapiServerOptions,
-    | "store"
-    | "ledgerPath"
-    | "receiptsPath"
-    | "env"
-    | "router"
-    | "swarm"
-    | "runtime"
-    | "runtimeForStop"
-  >;
+  options: ExperimentalServerOptions;
   context: ActionContext;
   session: WalletSession;
   secrets: SecretStore;
@@ -73,7 +78,7 @@ export type ExperimentalToolsDeps = {
 };
 
 export function registerExperimentalTools(
-  server: VapiMcpServer,
+  server: ToolRegistrar,
   deps: ExperimentalToolsDeps,
 ): void {
   const {

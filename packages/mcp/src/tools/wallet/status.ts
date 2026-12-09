@@ -6,6 +6,7 @@ import {
   createPublicFetch,
   formatUsdAmount,
   readUsdcBalance,
+  withDeadlineSignal,
   type AgentLink,
   type SecretStore,
   type StatusDeps,
@@ -381,18 +382,6 @@ function isNotLinked(value: unknown): boolean {
   return (
     typeof value === "object" && value !== null && "error" in value && value.error === "not_linked"
   );
-}
-
-function withDeadlineSignal(fetchImpl: typeof fetch, deadline?: AbortSignal): typeof fetch {
-  if (deadline === undefined) return fetchImpl;
-  return (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const requestSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-    const signal =
-      requestSignal === undefined || requestSignal === deadline
-        ? deadline
-        : AbortSignal.any([requestSignal, deadline]);
-    return await fetchImpl(input, { ...init, signal });
-  }) as typeof fetch;
 }
 
 function toolResult(

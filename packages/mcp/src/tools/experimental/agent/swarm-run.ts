@@ -23,28 +23,20 @@ import {
 import { registeredAgentProfileSchema } from "../../../actions/register.js";
 import type { SwarmAllocateResult, SwarmDelegateResult } from "../swarm-agent.js";
 import { runAgent, type RunAgentDeps, type RunAgentResult, type SwarmRunContext } from "./run.js";
+import type { RunSwarmOptions, SwarmRunMemberResult, SwarmRunResult } from "./run-types.js";
 
 const ATOMIC_PER_CENT = 10_000n;
 const DEFAULT_DRAW_USD = "2.00";
 const DEFAULT_CONCURRENCY = 4;
 const MAX_ERROR_DETAIL = 300;
 
-export type SwarmRunMode = "lead" | "each";
-
-export type RunSwarmOptions = {
-  name: string;
-  task: string;
-  mode: SwarmRunMode;
-  lead?: string;
-  budgetUsd?: string;
-  drawUsd?: string;
-  concurrency?: number;
-  runId?: string;
-};
-
-export type SwarmRunInput = Omit<RunSwarmOptions, "mode" | "concurrency" | "runId"> & {
-  mode?: SwarmRunMode;
-};
+export type {
+  RunSwarmOptions,
+  SwarmRunInput,
+  SwarmRunMemberResult,
+  SwarmRunMode,
+  SwarmRunResult,
+} from "./run-types.js";
 
 export type SwarmMemberTarget = {
   account: string;
@@ -71,36 +63,6 @@ export type RunSwarmDeps = {
   newRunId?: () => string;
   ledgerPath?: string;
   now?: () => Date;
-};
-
-export type SwarmRunMemberResult = {
-  member: string;
-  role: string;
-  runId: string | null;
-  parentRunId?: string;
-  answer: string | null;
-  stoppedBecause: { reason: string; detail?: string } | null;
-  spentUsd: number | null;
-  budgetUsd: number;
-  status: "finished" | "stopped" | "error" | "skipped";
-  reason?: string;
-  refills?: RunAgentResult["refills"];
-};
-
-export type SwarmRunResult = {
-  runId: string;
-  mode: SwarmRunMode;
-  members: SwarmRunMemberResult[];
-  drawUsedUsd: number;
-  drawLimitUsd: number;
-  net: Array<{
-    member: string;
-    balanceUsd: string;
-    allocatedInUsd: string;
-    sweptOutUsd: string;
-    netUsd: string;
-  }>;
-  netError?: string;
 };
 
 export class SwarmRunError extends Error {

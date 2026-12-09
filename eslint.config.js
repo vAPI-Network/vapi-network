@@ -1,4 +1,5 @@
 import js from "@eslint/js";
+import { createNodeResolver, importX } from "eslint-plugin-import-x";
 import tseslint from "typescript-eslint";
 
 const EXPERIMENTAL_IMPORT_MESSAGE =
@@ -162,6 +163,18 @@ export default tseslint.config(
     rules: {
       "no-restricted-imports": ["error", { patterns: EXPERIMENTAL_IMPORT_PATTERNS }],
       "no-restricted-syntax": ["error", ...EXPERIMENTAL_DYNAMIC_IMPORT_SYNTAX],
+    },
+  },
+  {
+    files: ["packages/*/src/**/*.ts"],
+    plugins: { "import-x": importX },
+    settings: {
+      "import-x/extensions": [".ts"],
+      "import-x/parsers": { "@typescript-eslint/parser": [".ts"] },
+      "import-x/resolver-next": [createNodeResolver({ extensionAlias: { ".js": [".ts", ".js"] } })],
+    },
+    rules: {
+      "import-x/no-cycle": ["error", { ignoreExternal: true, includeTypes: true }],
     },
   },
   {

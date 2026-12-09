@@ -28,7 +28,11 @@ import {
   type CliDependencies,
   type RuntimeRequest,
 } from "../../cli-context.js";
-import { createRailwayRuntime, type RailwayRuntimeOptions } from "./runtime-railway.js";
+import {
+  createRailwayRuntime,
+  isResultEnvelope,
+  type RailwayRuntimeOptions,
+} from "./runtime-railway.js";
 import { deviceVaultKey, getSecretStore } from "../../wallet-session.js";
 
 type Spawn = (
@@ -289,33 +293,6 @@ async function readResultFile(
   } catch {
     return { state: "failed", detail: "unreadable result file" };
   }
-}
-
-type ResultEnvelope = {
-  v: 1;
-  exitCode: number;
-  result?: unknown;
-  error?: { message: string; code?: string };
-};
-
-function isResultEnvelope(value: unknown): value is ResultEnvelope {
-  if (typeof value !== "object" || value === null) return false;
-  const envelope = value as Partial<ResultEnvelope>;
-  if (
-    envelope.v !== 1 ||
-    !Number.isSafeInteger(envelope.exitCode) ||
-    (envelope.exitCode as number) < 0
-  ) {
-    return false;
-  }
-  const hasResult = Object.prototype.hasOwnProperty.call(envelope, "result");
-  const hasError =
-    typeof envelope.error === "object" &&
-    envelope.error !== null &&
-    typeof envelope.error.message === "string" &&
-    (envelope.error.code === undefined || typeof envelope.error.code === "string");
-  if (envelope.exitCode === 0) return hasResult && envelope.error === undefined;
-  return hasResult || hasError;
 }
 
 function localPid(handle: RuntimeHandle): number | undefined {

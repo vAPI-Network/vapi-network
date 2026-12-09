@@ -8,8 +8,6 @@ import {
   recoverTypedDataAddress,
   type Address,
   type Hex,
-  type LocalAccount,
-  type PublicClient,
   type TransactionSerialized,
   type TransactionSerializable,
 } from "viem";
@@ -23,12 +21,11 @@ import {
   type TasksEscrowOperation,
 } from "./chain-port.js";
 import { TasksValidationError, safeTasksChainError } from "./chain-error.js";
-import type { ScopeBindings } from "./scope-bindings.js";
-import type { TasksDurationOverrides } from "./trusted-deployments.js";
+import type { TasksChainOptions } from "./chain-options.js";
 import { getTrustedTasksFactory } from "./trusted-deployments.js";
 import { taskFundingIntentNonce } from "./funding-intent.js";
 import { tasksUnavailableError } from "./availability.js";
-import { TasksClientError, type TasksClient } from "./client.js";
+import { TasksClientError } from "./client.js";
 import { freezeDeliveryManifest, sha256Hex } from "./delivery-manifest.js";
 import { taskFeeReservationKey } from "./dispute-fee.js";
 import { formatBaseUnitsUsd } from "./money.js";
@@ -50,24 +47,7 @@ type PrivateOrder = Extract<GetOrderResponse["workOrder"], { version: "work-orde
 type Deployment = Extract<DeploymentResponse, { configured: true }>;
 type Prepared = CreateEscrowResponse;
 
-export type TasksChainOptions = {
-  client: TasksClient;
-  account: LocalAccount;
-  rpcFor: (chainId: number) => PublicClient;
-  pending: PendingTransactions;
-  now?: () => Date;
-  sleep?: (milliseconds: number) => Promise<void>;
-  randomBytes?: (size: number) => Uint8Array;
-  confirmations?: number;
-  trustedFactories?: Record<string, string>;
-  trustedV2Deployments?: import("./v2-trust.js").TasksV2DeploymentOverrides;
-  env?: NodeJS.ProcessEnv;
-  onV2UntrustedOverride?: (message: string) => void;
-  trustedDurations?: TasksDurationOverrides;
-  bindings?: ScopeBindings;
-  /** VAPI_HOME directory for sealed jury ballots (`tasks/ballots/`). */
-  ballotsHome?: string;
-};
+export type { TasksChainOptions };
 
 // ReceiveWithAuthorization is defined by the server's eip3009-funding.ts.
 const authorizationTypes = {

@@ -3,6 +3,8 @@ import { link, mkdir, open, readdir, readFile, rename, stat, unlink } from "node
 import type { FileHandle } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
+import { lockOwnerPid } from "./lock-owner.js";
+
 const DEFAULT_LOCK_TIMEOUT_MS = 2_000;
 const LOCK_RETRY_MS = 20;
 const LOCK_STALE_AFTER_MS = 120_000;
@@ -303,17 +305,6 @@ async function markLockReleased(handle: FileHandle, owner: string): Promise<void
   await handle.write(contents, 0, contents.length, 0);
   await handle.truncate(contents.length);
   await handle.sync();
-}
-
-function lockOwnerPid(owner: string): number | undefined {
-  try {
-    const value: unknown = JSON.parse(owner);
-    if (typeof value !== "object" || value === null) return undefined;
-    const pid = Reflect.get(value, "pid");
-    return typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function lockOwnerReleased(owner: string): boolean {

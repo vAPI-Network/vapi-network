@@ -6,7 +6,7 @@ import { AccountMovementLockedError, withAccountMovementLock } from "./account-m
 import { appendAudit, type AuditRecord } from "../audit.js";
 import { checkReceiptSettlement, type AuthorizationState } from "./authorization-state.js";
 import { getVapiPaths, type VapiConfig } from "../config.js";
-import { createPublicFetch, type LookupFn } from "./net-guard.js";
+import { createPublicFetch, withDeadlineSignal, type LookupFn } from "./net-guard.js";
 import { configuredNetworkFor } from "./networks.js";
 import { reconcileUnresolvedMovementsForAccountLocked } from "./movement.js";
 import { readReceipts, type Receipt } from "./receipts.js";
@@ -701,18 +701,6 @@ function defaultBalanceReader(args: SweepAboveCeilingArgs): CeilingBalanceReader
       ...(args.lookup === undefined ? {} : { lookup: args.lookup }),
     });
   };
-}
-
-function withDeadlineSignal(fetchImpl: typeof fetch, deadline?: AbortSignal): typeof fetch {
-  if (deadline === undefined) return fetchImpl;
-  return (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const requestSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-    const signal =
-      requestSignal === undefined || requestSignal === deadline
-        ? deadline
-        : AbortSignal.any([requestSignal, deadline]);
-    return await fetchImpl(input, { ...init, signal });
-  }) as typeof fetch;
 }
 
 function skipped(account: WalletName, reason: string): CeilingSweepResult {

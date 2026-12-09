@@ -1,1 +1,2 @@
-export { TaskCommandError, taskCommand, type TasksCommandDependencies } from "./task.js";
+export { taskCommand } from "./task.js";
+export { TaskCommandError } from "./task-context.js";

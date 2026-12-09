@@ -13,8 +13,9 @@ import {
 } from "@vapi-network/core/tasks";
 import { formatUnits } from "viem";
 
-import { parseArguments, UsageError, type CliDependencies, type CliIo } from "../../cli.js";
-import { signedIn, taskContext, taskOutput } from "./task.js";
+import { parseArguments, UsageError } from "../../args.js";
+import { type CliDependencies, type CliIo } from "../../cli-context.js";
+import { signedIn, taskContext, taskOutput } from "./task-context.js";
 
 type Parsed = ReturnType<typeof parseArguments>;
 

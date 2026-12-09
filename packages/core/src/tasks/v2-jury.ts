@@ -29,7 +29,7 @@ import {
   writeTaskV2Ballot,
   type TaskV2Ballot,
 } from "./ballots.js";
-import type { TasksChainOptions } from "./chain.js";
+import type { TasksChainOptions } from "./chain-options.js";
 import {
   TaskInputError,
   TaskOperationError,

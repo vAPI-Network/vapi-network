@@ -122,15 +122,15 @@ export const RAILWAY_CLI = {
 } as const;
 
 /** The largest target a member running on Railway may hold: 1.00 USDC. */
-export const REMOTE_MAX_TARGET_ATOMIC = 1_000_000n;
+const REMOTE_MAX_TARGET_ATOMIC = 1_000_000n;
 /** The largest effective ceiling a member running on Railway may hold: 2.00 USDC. */
-export const REMOTE_MAX_CEILING_ATOMIC = 2_000_000n;
-export const DEFAULT_RAILWAY_IDLE_TIMEOUT_MINUTES = 30;
+const REMOTE_MAX_CEILING_ATOMIC = 2_000_000n;
+const DEFAULT_RAILWAY_IDLE_TIMEOUT_MINUTES = 30;
 /** How often the adapter asks a new sandbox whether it runs yet: 20 × 1.5 s, about 30 s. */
-export const DEFAULT_RAILWAY_READY_ATTEMPTS = 20;
-export const DEFAULT_RAILWAY_READY_INTERVAL_MS = 1_500;
+const DEFAULT_RAILWAY_READY_ATTEMPTS = 20;
+const DEFAULT_RAILWAY_READY_INTERVAL_MS = 1_500;
 /** How long a SIGINT/SIGTERM during `start` waits for the sandbox destroy before re-raising. */
-export const DEFAULT_RAILWAY_SIGNAL_DESTROY_TIMEOUT_MS = 5_000;
+const DEFAULT_RAILWAY_SIGNAL_DESTROY_TIMEOUT_MS = 5_000;
 
 /** A checkpoint name: 1-64 characters, a letter or digit first, so it never reads as an option. */
 export const RAILWAY_CHECKPOINT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
@@ -363,7 +363,7 @@ export async function assertRemoteSafeMember(args: {
   };
 }
 
-export type RailwayRuntimeFs = {
+type RailwayRuntimeFs = {
   mkdtemp: (prefix: string) => Promise<string>;
   writeFile: (
     path: string,
@@ -1589,7 +1589,7 @@ type ResultEnvelope = {
   error?: { message: string; code?: string };
 };
 
-function isResultEnvelope(value: unknown): value is ResultEnvelope {
+export function isResultEnvelope(value: unknown): value is ResultEnvelope {
   if (typeof value !== "object" || value === null) return false;
   const envelope = value as Partial<ResultEnvelope>;
   if (

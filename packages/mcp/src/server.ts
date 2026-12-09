@@ -116,6 +116,7 @@ import {
   type WalletBalance,
 } from "./tools/wallet/index.js";
 import { SERVER_ICONS, withPresentation, type ToolPresentation } from "./tool-presentation.js";
+import type { ToolDefinition, ToolRegistrar, ToolResult } from "./tool-registrar.js";
 import { WalletSession, type SessionWalletInfo } from "./wallet-session.js";
 import {
   MCP_APP_VIEWS,
@@ -320,22 +321,6 @@ const statsToolResultSchema = z.object({
   }),
 });
 
-type ToolResult = {
-  isError?: boolean;
-  structuredContent?: Record<string, unknown>;
-  content: Array<{ type: "text"; text: string }>;
-};
-
-type ToolDefinition<Shape extends z.ZodRawShape> = {
-  title?: string;
-  annotations?: ToolPresentation["annotations"];
-  description?: string;
-  deprecatedReplacement?: string;
-  inputSchema: Shape;
-  strictInput?: boolean;
-  outputSchema?: z.ZodType;
-};
-
 type StoredTool = {
   title: string;
   annotations: ToolPresentation["annotations"];
@@ -392,7 +377,7 @@ function appViewResource({ view, uri }: { view: ViewName; uri: string }, origin:
   };
 }
 
-export class VapiMcpServer {
+class VapiMcpServer implements ToolRegistrar {
   readonly #tools = new Map<string, StoredTool>();
   readonly #onClose: (() => void) | undefined;
   #stdio: Interface | undefined;

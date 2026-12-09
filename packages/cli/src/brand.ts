@@ -18,7 +18,7 @@ const BLOCK = "█";
 
 export const WORDMARK = "vAPI Network";
 export const WELCOME = "Welcome to the vAPI Network";
-export const TAGLINE = [
+const TAGLINE = [
   "The trusted network where agents",
   "and humans do business.",
   "",
@@ -34,7 +34,7 @@ const DIM = `${ESC}[2m`;
 const DEFAULT_FOREGROUND = `${ESC}[39m`;
 
 /** Design-token colours; `ink` renders in the terminal's own foreground colour. */
-export const MARK_PALETTE = {
+const MARK_PALETTE = {
   orange: { hex: "#ff7300", ansi16: 33 },
   pink: { hex: "#ff337c", ansi16: 95 },
   lime: { hex: "#c3ff3d", ansi16: 92 },
@@ -44,7 +44,7 @@ export const MARK_PALETTE = {
   ink: null,
 } as const;
 
-export type MarkColorName = keyof typeof MARK_PALETTE;
+type MarkColorName = keyof typeof MARK_PALETTE;
 
 export type MarkBlock = {
   row: number;

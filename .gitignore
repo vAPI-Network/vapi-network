@@ -21,3 +21,4 @@ coverage
 # Local agent notes and PR drafts
 .context/
 .context-*
+.desloppify/

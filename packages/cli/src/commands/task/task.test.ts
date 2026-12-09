@@ -39,7 +39,8 @@ import {
   type TasksClientOptions,
 } from "@vapi-network/core/tasks";
 import { HELP, runCli, parseArguments, type CliDependencies } from "../../cli.js";
-import { parseTaskDuration, taskContext, TASK_HELP } from "./task.js";
+import { parseTaskDuration, taskContext } from "./task-context.js";
+import { TASK_HELP } from "./task.js";
 
 import { acceptedV2TermsHash } from "../../../../core/src/tasks/v2-plan-guard.js";
 import {
