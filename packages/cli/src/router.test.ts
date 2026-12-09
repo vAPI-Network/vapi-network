@@ -1139,6 +1139,25 @@ describe("vapi router buy", () => {
     }
   });
 
+  it("lets a direct purchase recover a pending purchase on an unlinked wallet", async () => {
+    const home = await initializedHome();
+    const store = await WalletStore.open(home, { secrets: currentSecretStore() });
+    await store.setRouterPendingPurchase(WALLET, pendingPurchase());
+    const buy = vi.fn<typeof buyRouterBalance>(async () => {
+      throw new Error("recovered pending purchase");
+    });
+    const captured = captureIo();
+
+    expect(
+      await runCli(["router", "buy", "5", "--wallet", WALLET, "--json"], captured.io, {
+        ...commandDependencies(),
+        router: { buyRouterBalance: buy },
+      }),
+    ).toBe(1);
+    expect(buy).toHaveBeenCalledOnce();
+    expect(JSON.parse(captured.stdout[0]!)).toMatchObject({ error: "recovered pending purchase" });
+  });
+
   it("stores and clears automatic refill without unlocking the wallet", async () => {
     const home = await initializedHome({ linked: true });
     const secret = vi.fn(async () => PASSPHRASE);

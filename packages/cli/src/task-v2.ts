@@ -22,7 +22,6 @@ import {
   taskContext,
   taskId,
   taskIndexTimeout,
-  TaskCommandError,
   waitAfterPoolAction,
 } from "./task.js";
 import { parseArguments, UsageError, type CliDependencies, type CliIo } from "./cli.js";

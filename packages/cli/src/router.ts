@@ -369,7 +369,8 @@ async function buyCommand(
 
   if (below !== undefined || tierArgument === undefined) throw new UsageError(BUY_USAGE);
   const tierUsd = routerTier(tierArgument);
-  await requireWalletLink(target);
+  // A pending purchase may already have moved money; the buy flow recovers its evidence first.
+  if (target.entry.routerPendingPurchase === undefined) await requireWalletLink(target);
   const paths = getVapiPaths();
   const config = await loadConfig(paths.config, process.env, { notice: io.stderr });
   const caps = await spendCapsForWallet(target.store, target.name);
