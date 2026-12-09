@@ -26,8 +26,20 @@ import {
   type SwarmRunResult,
 } from "./swarm-run.js";
 import type { RunAgentResult } from "./run.js";
+import type {
+  DetachedRunSummary,
+  DetachedSwarmRunResult,
+  RunState,
+  RuntimeKind,
+  RuntimeState,
+} from "./run-types.js";
 
-export type RuntimeKind = "local" | "railway";
+export type {
+  DetachedRunSummary,
+  DetachedSwarmRunResult,
+  RunState,
+  RuntimeKind,
+} from "./run-types.js";
 
 export type RuntimeMember = {
   swarm?: string;
@@ -57,7 +69,7 @@ export type RuntimeHandle = {
 };
 
 export type RuntimeStatus = {
-  state: "running" | "finished" | "failed" | "stopped" | "unknown";
+  state: RuntimeState;
   /** Adapters may return unknown parsed result-file content. */
   result?: RunAgentResult | SwarmRunResult | unknown;
   exitCode?: number;
@@ -82,8 +94,6 @@ export interface Runtime {
   stop(handle: RuntimeHandle, options?: { requireSuccessfulExit: true }): Promise<void>;
   status(handle: RuntimeHandle): Promise<RuntimeStatus>;
 }
-
-export type RunState = RuntimeStatus["state"] | "starting" | "orphaned" | "forgotten";
 
 export class RuntimeError extends Error {
   readonly name = "RuntimeError";
@@ -764,32 +774,6 @@ async function requireRunRecord(home: string, runId: string): Promise<RunRecord>
   if (record === undefined) throw new RuntimeError("run_not_found", `Run ${runId} was not found.`);
   return record;
 }
-
-export type DetachedRunSummary = {
-  member: string;
-  role?: string;
-  swarm?: string;
-  runId: string;
-  kind: RuntimeKind;
-  mode: "agent" | "lead";
-  state: RunState;
-  startedAt: string;
-  endedAt?: string;
-  exitCode?: number;
-  parentRunId?: string;
-  detail?: string;
-  forgottenAt?: string;
-  confirmedBy?: "cli";
-};
-
-export type DetachedSwarmRunResult = {
-  detached: true;
-  runId: string;
-  mode: "lead" | "each";
-  kind: RuntimeKind;
-  runs: DetachedRunSummary[];
-  skipped: Array<{ member: string; role: string; reason: string }>;
-};
 
 export function summarizeRunRecord(record: RunRecord): DetachedRunSummary {
   return {

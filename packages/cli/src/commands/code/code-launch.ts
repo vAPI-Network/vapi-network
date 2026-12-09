@@ -12,7 +12,12 @@ import {
 } from "@vapi-network/core/router-client";
 
 import { targetWallet } from "../../wallet-session.js";
-import { getEnvironment, type CliDependencies, type CliIo } from "../../cli-context.js";
+import {
+  getEnvironment,
+  type CliDependencies,
+  type CliIo,
+  type CodeChild,
+} from "../../cli-context.js";
 import { UsageError } from "../../args.js";
 import {
   VAPI_CODEX_DEFAULT_MODEL,
@@ -22,14 +27,9 @@ import {
   codexConfigPath,
   hasVapiCodexProfile,
   resolveBinary,
-  type CodeChild,
 } from "./code.js";
 import { routerDeps, type CommandRouterDeps } from "../router/index.js";
 
-export type CodeProcessSignals = {
-  on(signal: NodeJS.Signals, listener: () => void): unknown;
-  removeListener(signal: NodeJS.Signals, listener: () => void): unknown;
-};
 type Tool = "claude" | "codex";
 type Credentials = Awaited<ReturnType<typeof routerCredentials>>;
 type LaunchOptions = {

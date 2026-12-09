@@ -5,7 +5,7 @@ import { getAddress, isAddressEqual, type Address, type Hex } from "viem";
 import { z } from "zod";
 
 import { withFileLock, writeJsonAtomic } from "../atomic-file.js";
-import { TasksValidationError } from "./chain-error.js";
+import { TasksValidationError } from "./task-errors.js";
 
 export type ScopeBindingIdentity = {
   orderId: string;

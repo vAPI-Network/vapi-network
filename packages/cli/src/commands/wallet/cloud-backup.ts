@@ -80,7 +80,7 @@ export async function cloudBackupCommand(
   await enrollCloudBackup(json, io, dependencies);
 }
 
-export async function enrollCloudBackup(
+async function enrollCloudBackup(
   json: boolean,
   io: CliIo,
   dependencies: CliDependencies,
@@ -360,11 +360,7 @@ export async function cloudBackupStatus(
   return state.enabled ? "on" : "off";
 }
 
-export async function autoUploadBackup(
-  io: CliIo,
-  json: boolean,
-  dependencies: CliDependencies,
-): Promise<void> {
+export async function autoUploadBackup(io: CliIo, dependencies: CliDependencies): Promise<void> {
   const timeoutMs = dependencies.cloudBackup?.uploadTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS;
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;

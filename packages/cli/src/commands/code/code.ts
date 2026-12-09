@@ -1,4 +1,3 @@
-import type { ChildProcess } from "node:child_process";
 import { constants } from "node:fs";
 import { access, mkdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -30,12 +29,6 @@ export const VAPI_CODEX_PROVIDER = "vapi";
 export const VAPI_CODEX_PROFILE = "vapi";
 export const VAPI_CODEX_DEFAULT_MODEL = "venice/openai-gpt-61-sol";
 export const VAPI_ROUTER_KEY_ENV = "VAPI_ROUTER_KEY";
-export type CodeChild = Pick<ChildProcess, "once" | "kill">;
-export type CodeSpawn = (
-  command: string,
-  args: string[],
-  options: { env: NodeJS.ProcessEnv; stdio: "inherit" },
-) => CodeChild;
 
 export function codexConfigPath(env: NodeJS.ProcessEnv, home: string): string {
   return join(env.CODEX_HOME || join(home, ".codex"), "config.toml");

@@ -54,7 +54,7 @@ import {
   type SwarmRunResult,
 } from "@vapi-network/mcp";
 
-import { buildAgentRunDeps } from "./agent.js";
+import { buildAgentRunDeps } from "./agent-run.js";
 import { parseArguments, requiredPositional, UsageError } from "../../args.js";
 import {
   getEnvironment,

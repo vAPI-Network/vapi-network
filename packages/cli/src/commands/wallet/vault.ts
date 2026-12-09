@@ -15,6 +15,7 @@ import {
   validatePrivateKey,
   validateRecoveryPhrase,
   writeDefaultConfig,
+  type VapiConfig,
   type WalletName,
 } from "@vapi-network/core";
 import {
@@ -23,6 +24,7 @@ import {
   exportVaultAccountKey,
   exportVaultPhrase,
 } from "@vapi-network/core/secrets";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   ACCOUNT_OPTION,
@@ -63,14 +65,15 @@ import {
 
 import {
   MAX_RESTORE_ACCOUNTS,
+  loadOrCreateDeviceKey,
   protectVault,
+  restoreVault,
   unlockProtectedVault,
   unprotectVault,
 } from "@vapi-network/core";
 
 import { isStdinInteractive } from "../../cli-context.js";
 import { restoreFromOwnerCommand } from "./cloud-backup.js";
-import { restoreVaultFromPhrase } from "../setup/index.js";
 import { collectStatus } from "../status/index.js";
 
 const VAULT_USAGE = "Usage: vapi vault protect|unprotect|lock|unlock|status [--json]";
@@ -163,7 +166,47 @@ export async function restoreCommand(
   io.stdout(`Run vapi setup to link ${names[0]}.`);
 }
 
-function parseRestoreAccountCount(value: string | undefined): number | undefined {
+export async function restoreVaultFromPhrase(
+  phrase: string,
+  config: VapiConfig,
+  io: CliIo,
+  dependencies: CliDependencies,
+  accountCount?: number,
+): Promise<{ names: string[]; scannedAddresses: number }> {
+  const paths = getVapiPaths();
+  const validatedPhrase = validateRecoveryPhrase(phrase);
+  const readBalance = baseUsdcBalanceReader(config, dependencies);
+  const key = await loadOrCreateDeviceKey({ secrets: getSecretStore(dependencies) });
+  let names: string[];
+  let scannedAddresses = 0;
+  try {
+    const restored = await restoreVault({
+      path: join(paths.directory, "vault.json"),
+      key,
+      phrase: validatedPhrase,
+      probe: async (address) => (await readBalance(address)) > 0n,
+      ...(accountCount === undefined ? {} : { accountCount }),
+      onScanComplete: (count) => {
+        scannedAddresses = count;
+      },
+      ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
+    });
+    names = restored.accounts().map((account) => account.name);
+    await rm(join(paths.directory, "wallets.json"), { force: true });
+  } finally {
+    key.fill(0);
+  }
+  await recordAudit(dependencies, "vault.restore", {
+    ...(names[0] === undefined ? {} : { wallet: names[0] }),
+    detail: `${names.length} account(s)`,
+  });
+  io.stdout(
+    `Vault restored with ${names.length} account(s): ${names.join(", ")}. ${scannedAddresses} address(es) scanned.`,
+  );
+  return { names, scannedAddresses };
+}
+
+export function parseRestoreAccountCount(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
   if (!/^\d+$/u.test(value)) {
     throw new UsageError(

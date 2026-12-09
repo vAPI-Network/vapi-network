@@ -27,7 +27,7 @@ import {
   positiveUsdOption,
   redactAgentRunResult,
   printAgentRefills,
-} from "./agent.js";
+} from "./agent-run.js";
 import { UsageError } from "../../args.js";
 import { getEnvironment, type CliDependencies, type CliIo } from "../../cli-context.js";
 import { redactDetachedRunValue } from "./run-redaction.js";

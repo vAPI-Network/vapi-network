@@ -14,7 +14,8 @@ import {
 
 import { UsageError, runCli, type CliDependencies } from "../../cli.js";
 import { claudeCommand, codexCommand } from "./code-launch.js";
-import { codexConfigPath, type CodeChild, type CodeSpawn } from "./code.js";
+import { type CodeChild, type CodeSpawn } from "../../cli-context.js";
+import { codexConfigPath } from "./code.js";
 
 const homes: string[] = [];
 const KEY = "test-router-key-not-for-argv";

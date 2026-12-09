@@ -19,20 +19,19 @@ import {
   withAgentCredentialLock,
 } from "@vapi-network/core/agent-link";
 
-import { parseArguments } from "../../args.js";
+import { parseArguments, WALLET_OPTION } from "../../args.js";
 import {
   commandFetch,
   getEnvironment,
   loadCommandFetch,
   type CliDependencies,
   type CliIo,
+  type LoginFlowOptions,
 } from "../../cli-context.js";
 import { fetchWalletIdentity, formatIdentityLines } from "./identity.js";
 import { openInBrowser } from "../../platform.js";
 import { registryBaseUrl } from "../../registry.js";
 import { getSecretStore, targetWallet, unlockTarget } from "../../wallet-session.js";
-
-const WALLET_OPTION = "--wallet";
 
 export async function loginCommand(
   argv: string[],
@@ -49,12 +48,7 @@ export async function runLoginFlow(
   json: boolean,
   io: CliIo,
   dependencies: CliDependencies,
-  options: {
-    routerAllowanceUsd?: number;
-    home?: string;
-    apiBase?: string;
-    allowUnavailableService?: boolean;
-  } = {},
+  options: LoginFlowOptions = {},
 ): Promise<void> {
   const parsed = parseArguments(argv, {
     valueOptions: new Set([WALLET_OPTION, "--label"]),

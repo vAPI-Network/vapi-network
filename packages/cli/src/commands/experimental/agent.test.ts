@@ -40,7 +40,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { runCli, type CliDependencies, type CliIo } from "../../cli.js";
-import { buildAgentRunDeps } from "./agent.js";
+import { buildAgentRunDeps } from "./agent-run.js";
 
 const PASSPHRASE = "passphrase-that-must-stay-secret";
 const RECOVERY_PHRASE =

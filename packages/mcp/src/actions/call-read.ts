@@ -7,23 +7,20 @@ import {
   type VapiConfig,
   type VapiPaymentAccount,
 } from "@vapi-network/core";
-import { z } from "zod";
 
 import { buildSIWxProof, parseSIWxResponse } from "../siwx.js";
+import {
+  callReadInputSchema,
+  callReadOutputSchema,
+  type CallReadInput,
+  type CallReadOutput,
+} from "./call-read-schema.js";
 import { defineAction } from "./define.js";
 
 const MAX_RESPONSE_BYTES = 1_048_576;
 const MAX_REDIRECTS = 3;
 
-export const callReadInputSchema = z.object({ url: z.string() });
-export const callReadOutputSchema = z.object({
-  status: z.number().int(),
-  contentType: z.string().nullable(),
-  body: z.unknown(),
-});
-
-export type CallReadInput = z.infer<typeof callReadInputSchema>;
-export type CallReadOutput = z.infer<typeof callReadOutputSchema>;
+export { callReadInputSchema, callReadOutputSchema, type CallReadInput, type CallReadOutput };
 
 export const callRead = defineAction<CallReadInput, CallReadOutput>({
   name: "call.read",

@@ -4,7 +4,7 @@
 // a deterministic local account in signing tests. No deployed tuple is implied.
 export const V2_WRITE_ORDER = "22222222-2222-4222-8222-222222222222";
 export const V2_WRITE_OPERATION = "11111111-1111-4111-8111-111111111111";
-export const v2WritePlan = {
+const v2WritePlan = {
   version: "work-transaction-plan-v2",
   operationId: V2_WRITE_OPERATION,
   step: "v2-approve",
@@ -27,7 +27,7 @@ export const v2WritePrepared = {
     plan: v2WritePlan,
   },
 } as const;
-export const v2WriteHash = `0x${"33".repeat(32)}` as const;
+const v2WriteHash = `0x${"33".repeat(32)}` as const;
 // The hosted journal returns the plan only for a prepared, re-validated step; submitted and
 // confirmed operations carry `plan: null`.
 export const v2WriteSubmitted = {

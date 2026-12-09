@@ -25,9 +25,9 @@ import {
   type ListingConformance,
 } from "@vapi-network/core";
 
-export type CheckResult = "pass" | "warn" | "fail";
+type CheckResult = "pass" | "warn" | "fail";
 
-export type CheckRule = {
+type CheckRule = {
   rule: string;
   result: CheckResult;
   detail: string;

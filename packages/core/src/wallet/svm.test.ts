@@ -44,6 +44,26 @@ describe("Solana USDC RPC", () => {
       { encoding: "jsonParsed", commitment: "confirmed" },
     ]);
   });
+
+  it("reports a body that is not JSON as an invalid JSON-RPC envelope", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response("<html>gateway error</html>", { status: 200 }));
+
+    await expect(
+      readSolanaUsdcBalance({
+        network: SOLANA_MAINNET_CAIP2,
+        configured: {
+          rpcUrl: NETWORKS[SOLANA_MAINNET_CAIP2].publicRpcUrl,
+          usdc: NETWORKS[SOLANA_MAINNET_CAIP2].usdc,
+        },
+        address: OWNER,
+        fetchImpl,
+      }),
+    ).rejects.toThrow(
+      new Error("Solana RPC getTokenAccountsByOwner returned an invalid JSON-RPC envelope."),
+    );
+  });
 });
 
 function tokenAccount(amount: string) {

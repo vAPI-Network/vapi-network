@@ -7,7 +7,14 @@ import { getVapiPaths, isMissingFile, resolveRegistryUrl } from "@vapi-network/c
 
 import { registryBaseUrl } from "../../registry.js";
 import { openWalletStore } from "../../wallet-session.js";
-import { output, readConfig, type CliDependencies, type CliIo } from "../../cli-context.js";
+import {
+  output,
+  readConfig,
+  type CliDependencies,
+  type CliIo,
+  type McpInstallProcessResult,
+  type McpInstallProcessRunner,
+} from "../../cli-context.js";
 import { UsageError, parseArguments } from "../../args.js";
 
 import { escapeToml, removeTomlTables, tomlSeparator } from "../../toml-config.js";
@@ -16,17 +23,6 @@ import { offerDashboardLink } from "../status/index.js";
 
 type McpInstallApp = "claude-code" | "claude-desktop" | "cursor" | "codex";
 type McpFileInstallApp = Exclude<McpInstallApp, "claude-code">;
-
-export type McpInstallProcessResult = {
-  exitCode: number | null;
-  stdout: string;
-  stderr: string;
-};
-
-export type McpInstallProcessRunner = (
-  command: string,
-  args: readonly string[],
-) => Promise<McpInstallProcessResult>;
 
 type McpServerEntry = {
   command: "npx";

@@ -20,7 +20,7 @@ import { VaultError, type Vault, type VaultAccount } from "./vault.js";
 import { isWalletName } from "./wallet-name.js";
 
 export const MIGRATED_DIRECTORY = "wallets.migrated";
-export type MigrationSkipReason = "passphrase_needed" | "unreadable" | "name_taken";
+type MigrationSkipReason = "passphrase_needed" | "unreadable" | "name_taken";
 export type KeystoreMigration = {
   imported: string[];
   skipped: { name: string; reason: MigrationSkipReason }[];

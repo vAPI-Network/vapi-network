@@ -1,1 +1,1 @@
-export { restoreVaultFromPhrase, setupCommand } from "./setup.js";
+export { setupCommand } from "./setup.js";

@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
-import { getVapiPaths, KeystoreError, loadConfig, spendCapsForWallet } from "@vapi-network/core";
+import { getVapiPaths, loadConfig, spendCapsForWallet } from "@vapi-network/core";
 import {
   executeTaskV2,
   taskUsesV2,
@@ -10,11 +9,6 @@ import {
   awardTask,
   cachedMoneyClient,
   createScopeBindings,
-  createPendingTransactions,
-  createTasksChain,
-  createTasksRpcFor,
-  readTaskV2Limits,
-  type TaskV2LimitsReader,
   deliverTaskOperation,
   disputeTaskOperation,
   counterEvidenceTaskOperation,
@@ -32,9 +26,7 @@ import {
   askTaskInputSchema,
   answerTaskInputSchema,
   replyTaskInputSchema,
-  missingTasksChain,
   nextTaskEvents,
-  parseTaskDuration as parseCoreTaskDuration,
   parseUsdToBaseUnits,
   postTask,
   POOL_OPEN_CHECKS,
@@ -46,41 +38,29 @@ import {
   checkinInputSchema,
   taskEventLine,
   proposeTask,
-  publicNotFoundFetch,
   readTaskFile as readCoreTaskFile,
   refundTaskOperation,
   releaseTask,
   releaseTaskOperation,
-  safeTasksChainError,
-  resolveTaskBearer,
   searchTasks,
   showTask,
   signTaskScope,
   submitTask,
   taskEventState,
   taskMoney,
-  taskFeeReservationKey,
   taskMoneySnapshot,
   taskPolicyForWallet,
   taskPostFundingRecovery,
-  taskRequest as coreTaskRequest,
   taskStateMatches,
   taskStatus,
   threadTask,
   waitForMilestone,
-  waitForPoolClaims,
   TASK_LIMITS,
   TASK_WATCH_STATES,
   TASKS_CLIENT_VERBS,
   TaskDurationConflictError,
-  TaskInputError,
-  TaskOperationError,
   TasksScopeCreationError,
-  TasksChainError,
-  type TasksChain,
   type TasksClient,
-  type TasksClientOptions,
-  type PendingTransactions,
   type SubmissionProof,
   type UploadFileInput,
   type CreateOrderInput,
@@ -90,29 +70,31 @@ import {
   validTaskBrief,
   terminalText,
 } from "@vapi-network/core/tasks";
-import {
-  TASK_V2_JURY_RULES,
-  TASK_V2_REVIEWER_GUIDANCE,
-  taskV2OutcomeLines,
-  normalizeTaskV2Outcomes,
-} from "@vapi-network/core/tasks";
-import { createHostedTasksClient, registeredAgentProfileSchema } from "@vapi-network/mcp";
+import { TASK_V2_JURY_RULES, TASK_V2_REVIEWER_GUIDANCE } from "@vapi-network/core/tasks";
+import { registeredAgentProfileSchema } from "@vapi-network/mcp";
+import { parseArguments, UsageError } from "../../args.js";
 import {
   getEnvironment,
   getLinePrompt,
-  getSecretStore,
-  parseArguments,
-  registryBaseUrl,
-  targetWallet,
-  unlockTarget,
-  UsageError,
   type CliDependencies,
   type CliIo,
-  type WalletTarget,
-} from "../../cli.js";
-import { commandFetch } from "../../cli-context.js";
-import { NOT_LINKED_MESSAGE } from "../../require-link.js";
+} from "../../cli-context.js";
+import { unlockTarget } from "../../wallet-session.js";
 import { downloadPoolClaimFile, downloadPoolClaims } from "./task-claim-media.js";
+import {
+  TaskCommandError,
+  mapTaskError,
+  mapped,
+  parseTaskDuration,
+  signedIn,
+  taskContext,
+  taskId,
+  taskIndexTimeout,
+  taskOutput,
+  taskRequest,
+  waitAfterPoolAction,
+  type TaskContext,
+} from "./task-context.js";
 
 import { taskV2Command } from "./task-v2.js";
 import { TASK_JURY_VERBS, taskJuryCommand } from "./task-jury.js";
@@ -121,15 +103,6 @@ import {
   TASK_PROVIDER_VERBS,
   taskProviderCommand,
 } from "./task-provider.js";
-
-export type TasksCommandDependencies = {
-  client?: TasksClient | ((options: TasksClientOptions) => TasksClient);
-  chain?: TasksChain;
-  sleep?: (milliseconds: number) => Promise<void>;
-  randomUUID?: () => string;
-  /** Read-only RPC for reviewer-status; defaults to the configured Tasks RPC. */
-  rpcFor?: (chainId: number) => import("viem").PublicClient;
-};
 
 export const TASK_HELP = `Usage:
   vapi task search [--open] [--min <usd>] [--tab trending|new|closing|paid] [--limit <n>] [--json]
@@ -198,364 +171,6 @@ If post --fund creates a task and funding fails, follow next.command. For "not_s
 const IMPLEMENTED_VERBS = TASKS_CLIENT_VERBS;
 const USAGE = `Usage: vapi task <${IMPLEMENTED_VERBS.join("|")}>. Run vapi task --help.`;
 type Parsed = ReturnType<typeof parseArguments>;
-type TaskRoute = keyof TasksClient;
-
-export class TaskCommandError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly manifestHash?: `0x${string}`,
-    readonly prefixCode = false,
-    readonly details?: Record<string, unknown>,
-  ) {
-    super(message);
-    this.name = "TaskCommandError";
-  }
-}
-
-function mapTaskError(error: unknown): unknown {
-  if (error instanceof TaskInputError) return new UsageError(error.message);
-  if (error instanceof TaskOperationError) {
-    const retryAfter = error.details?.retryAfter;
-    const hint =
-      typeof retryAfter !== "string" || !retryAfter
-        ? ""
-        : /^\d+$/u.test(retryAfter)
-          ? ` Retry after ${retryAfter} seconds.`
-          : ` Retry-After: ${terminalText(retryAfter)}.`;
-    return new TaskCommandError(
-      error.code,
-      error.message + hint,
-      error.manifestHash,
-      true,
-      error.details,
-    );
-  }
-  return error;
-}
-
-async function mapped<T>(operation: () => Promise<T>): Promise<T> {
-  try {
-    return await operation();
-  } catch (error) {
-    throw mapTaskError(error);
-  }
-}
-
-/** Relative milliseconds; timestamps are measured from the supplied clock. */
-export function parseTaskDuration(text: string, now: Date): number {
-  try {
-    return parseCoreTaskDuration(text, now);
-  } catch (error) {
-    throw mapTaskError(error);
-  }
-}
-
-export function taskIndexTimeout(parsed: Parsed, now: Date) {
-  const timeoutLabel = parsed.one("--timeout") ?? "120s";
-  const timeoutMs = parseTaskDuration(timeoutLabel, now);
-  if (timeoutMs <= 0) throw new UsageError("--timeout must be positive.");
-  return { timeoutLabel, timeoutMs };
-}
-
-export async function waitAfterPoolAction(
-  context: TaskContext,
-  io: CliIo,
-  dependencies: CliDependencies,
-  input: ReturnType<typeof taskIndexTimeout> & {
-    orderId: string;
-    payout?: { claimant: string; transactionHash: string | null };
-  },
-) {
-  const target = input.payout ? "payout-indexed" : "pool-indexed";
-  const { wait } = await waitForPoolClaims(context, {
-    ...input,
-    ...(dependencies.now ? { now: dependencies.now } : {}),
-    sleep: context.sleep,
-  });
-  if (!wait.reached) {
-    const check = `Check later with vapi task pool-claims ${input.orderId} --wait.`;
-    const reason = wait.error
-      ? `vAPI could not be read (${terminalText(wait.error.code)})`
-      : input.payout
-        ? `vAPI has not listed it under pool-claims yet after ${input.timeoutLabel}`
-        : `vAPI has not indexed the pool yet after ${input.timeoutLabel}`;
-    io.stderr(
-      input.payout
-        ? `The payout is confirmed (${input.payout.transactionHash ?? "transaction hash unavailable"}). ${reason}; do not pay this wallet again. ${check}`
-        : `Funding is confirmed. ${reason}; do not fund or post again. ${check}`,
-    );
-  }
-  return { ...wait, target };
-}
-
-export type TaskContext = {
-  client: TasksClient;
-  fetchImpl: typeof fetch;
-  limitsV2?: TaskV2LimitsReader;
-  chain: TasksChain;
-  pending?: PendingTransactions;
-  baseUrl: string;
-  target?: WalletTarget;
-  token?: string;
-  randomUUID: () => string;
-  sleep: (milliseconds: number) => Promise<void>;
-  signInHint: string;
-};
-
-function lazyTasksChain(
-  factory: () => Promise<TasksChain>,
-  pending: PendingTransactions,
-  signingAddress?: SignedScopeTerms["self"],
-): TasksChain {
-  let chain: Promise<TasksChain> | undefined;
-  const get = () =>
-    (chain ??= factory().catch((error: unknown) => {
-      if (error instanceof TasksChainError) throw error;
-      throw safeTasksChainError(error, false, false);
-    }));
-  async function feeChain(
-    action: "dispute" | "counter-evidence",
-    input: Parameters<TasksChain["dispute"]>[0],
-  ) {
-    let initialized: TasksChain;
-    try {
-      initialized = await get();
-    } catch (error) {
-      let exposed = true;
-      try {
-        exposed = await pending.exposure(taskFeeReservationKey(input.escrowId, action));
-      } catch {
-        /* A failed read cannot prove rollback is safe. */
-      }
-      throw safeTasksChainError(
-        error,
-        error instanceof TasksChainError && error.broadcast,
-        exposed,
-      );
-    }
-    return action === "dispute" ? initialized.dispute(input) : initialized.counterEvidence(input);
-  }
-  async function juryV2() {
-    const initialized = await get();
-    if (!initialized.juryV2)
-      throw new TaskOperationError("chain_unavailable", "Local jury signing is unavailable.");
-    return initialized.juryV2;
-  }
-  return {
-    available: true,
-    executeV2: async (input) => {
-      const initialized = await get();
-      if (!initialized.executeV2)
-        throw new TaskOperationError("chain_unavailable", "V2 signing is unavailable.");
-      return initialized.executeV2(input);
-    },
-    juryV2: {
-      caseState: async (input) => (await juryV2()).caseState(input),
-      assertJuryOpenable: async (input) => (await juryV2()).assertJuryOpenable(input),
-      sealBallot: async (input) => (await juryV2()).sealBallot(input),
-      openBallot: async (input) => (await juryV2()).openBallot(input),
-      assertSealedCase: async (input) => (await juryV2()).assertSealedCase(input),
-    },
-    ...(signingAddress === undefined ? {} : { signingAddress }),
-    getSigningAddress: async () => {
-      const initialized = await get();
-      const address = initialized.signingAddress ?? (await initialized.getSigningAddress?.());
-      if (!address)
-        throw new TasksChainError(
-          "A local signing wallet is required for accepted scope recovery.",
-          false,
-          { authorizationExposed: false },
-        );
-      return address;
-    },
-    createEscrow: async (input) => (await get()).createEscrow(input),
-    validateFunding: async (input) => {
-      const initialized = await get();
-      if (!initialized.validateFunding)
-        throw new TasksChainError("Local funding verification is unavailable.", false, {
-          authorizationExposed: false,
-        });
-      return initialized.validateFunding(input);
-    },
-    fundingAuthorizationState: async (input) => {
-      const initialized = await get();
-      if (!initialized.fundingAuthorizationState)
-        throw new TasksChainError("Authorization state verification is unavailable.", false, {
-          authorizationExposed: false,
-        });
-      return initialized.fundingAuthorizationState(input);
-    },
-    fund: async (input) => {
-      let initialized: TasksChain;
-      try {
-        initialized = await get();
-      } catch (error) {
-        let exposed = true;
-        try {
-          exposed = await pending.exposure(input.escrowId);
-        } catch {
-          // A failed exposure read cannot prove rollback is safe.
-        }
-        throw safeTasksChainError(
-          error,
-          error instanceof TasksChainError && error.broadcast,
-          exposed,
-        );
-      }
-      return initialized.fund(input);
-    },
-    deliver: async (input) => (await get()).deliver(input),
-    release: async (input) => (await get()).release(input),
-    refund: async (input) => (await get()).refund(input),
-    dispute: async (input) => feeChain("dispute", input),
-    disputeFee: async (input) => (await get()).disputeFee(input),
-    counterEvidence: async (input) => feeChain("counter-evidence", input),
-    resolveUnmatched: async (input) => (await get()).resolveUnmatched(input),
-    bindScope: async (binding) => (await get()).bindScope?.(binding),
-    signScopeMessage: async (message) => (await get()).signScopeMessage(message),
-  };
-}
-
-/** Reuses wallet selection, registry configuration and device-link credentials. */
-export async function taskContext(
-  parsed: Parsed,
-  io: CliIo,
-  dependencies: CliDependencies,
-  publicOnly = false,
-): Promise<TaskContext> {
-  const env = getEnvironment(dependencies);
-  const config = await loadConfig(getVapiPaths().config, env, { notice: io.stderr });
-  const baseUrl = registryBaseUrl(config);
-  const fetchImpl = commandFetch(dependencies, config);
-  let target: WalletTarget | undefined;
-  try {
-    target = await targetWallet(parsed, dependencies);
-  } catch (error) {
-    if (!(
-      error instanceof KeystoreError &&
-      error.message === "No wallet yet. Run vapi init." &&
-      parsed.one("--wallet") === undefined &&
-      !env.VAPI_WALLET?.trim()
-    ))
-      throw error;
-  }
-  const token =
-    publicOnly || target === undefined
-      ? undefined
-      : await mapped(() =>
-          resolveTaskBearer({
-            secrets: getSecretStore(dependencies),
-            wallets: target.store as unknown as Parameters<typeof resolveTaskBearer>[0]["wallets"],
-            wallet: target.name,
-            baseUrl,
-            signInHint: NOT_LINKED_MESSAGE,
-            fetchImpl,
-            ...(dependencies.now === undefined ? {} : { now: () => dependencies.now!().getTime() }),
-          }),
-        );
-  const options: TasksClientOptions = {
-    baseUrl,
-    ...(token === undefined ? {} : { token }),
-    fetch: publicNotFoundFetch(fetchImpl, baseUrl),
-  };
-  const injected = dependencies.tasks?.client;
-  const client =
-    typeof injected === "function"
-      ? injected(options)
-      : (injected ?? createHostedTasksClient(options));
-  const pending = createPendingTransactions(getVapiPaths().directory);
-  const readRpcFor =
-    dependencies.tasks?.rpcFor ??
-    createTasksRpcFor(config, {
-      env,
-      ...(dependencies.fetchImpl === undefined ? {} : { fetch: dependencies.fetchImpl }),
-    });
-  const chain =
-    dependencies.tasks?.chain ??
-    (publicOnly || target === undefined
-      ? missingTasksChain
-      : lazyTasksChain(
-          async () => {
-            const { account } = await unlockTarget(target, dependencies);
-            return createTasksChain({
-              client,
-              account,
-              trustedFactories: config.tasksEscrowFactoryOverrides,
-              env,
-              onV2UntrustedOverride: io.stderr,
-              trustedDurations: config.tasksEscrowDurationOverrides,
-              bindings: createScopeBindings(getVapiPaths().directory),
-              ballotsHome: getVapiPaths().directory,
-              rpcFor: createTasksRpcFor(config, {
-                env,
-                ...(dependencies.fetchImpl === undefined ? {} : { fetch: dependencies.fetchImpl }),
-              }),
-              pending,
-              ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
-              ...(dependencies.tasks?.sleep === undefined
-                ? {}
-                : { sleep: dependencies.tasks.sleep }),
-            });
-          },
-          pending,
-          target.address as SignedScopeTerms["self"],
-        ));
-  return {
-    client,
-    fetchImpl,
-    limitsV2: (chainId, shape) => readTaskV2Limits({ chainId, shape, rpcFor: readRpcFor, env }),
-    baseUrl,
-    ...(target === undefined ? {} : { target }),
-    ...(token === undefined ? {} : { token }),
-    chain,
-    pending,
-    randomUUID: dependencies.tasks?.randomUUID ?? randomUUID,
-    signInHint: NOT_LINKED_MESSAGE,
-    sleep:
-      dependencies.tasks?.sleep ??
-      ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))),
-  };
-}
-
-export async function taskRequest<T>(
-  verb: string,
-  route: TaskRoute,
-  operation: () => Promise<T>,
-): Promise<T> {
-  return await mapped(() =>
-    coreTaskRequest(verb, route, operation, {
-      signInHint: NOT_LINKED_MESSAGE,
-    }),
-  );
-}
-
-export function taskOutput(
-  io: CliIo,
-  json: boolean,
-  context: TaskContext,
-  verb: string,
-  value: object,
-  lines: string[],
-): void {
-  value = normalizeTaskV2Outcomes(value);
-  lines = [...lines, ...taskV2OutcomeLines(value)];
-  if (json) {
-    io.stdout(
-      JSON.stringify({
-        command: `task ${verb}`,
-        ...(context.target === undefined ? {} : { wallet: context.target.name }),
-        ...value,
-      }),
-    );
-    return;
-  }
-  if (context.target)
-    io.stdout(
-      `Wallet: ${context.target.name}${context.target.address ? ` (${context.target.address})` : ""}`,
-    );
-  for (const line of lines) io.stdout(line);
-}
 
 function postFundingFailureLines(
   id: string,
@@ -584,12 +199,6 @@ function postFundingFailureLines(
     `Funding did not complete: ${message}`,
     `${existing} Check ${command} first. Only if it is not funded, run vapi task fund ${id}: it shows the amount before anything is signed.`,
   ];
-}
-
-export function signedIn(context: TaskContext): WalletTarget {
-  if (!context.token || !context.target)
-    throw new TaskCommandError("not_signed_in", NOT_LINKED_MESSAGE);
-  return context.target;
 }
 
 export async function taskCommand(
@@ -1969,12 +1578,6 @@ function required(parsed: Parsed, option: string): string {
   const value = parsed.one(option);
   if (!value) throw new UsageError(`Missing ${option}. Run vapi task --help.`);
   return value;
-}
-export function taskId(value: string | undefined, name = "id"): string {
-  if (!value) throw new UsageError(`Missing <${name}>. Run vapi task --help.`);
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(value))
-    throw new UsageError(`<${name}> must be a UUID.`);
-  return value.toLowerCase();
 }
 function usd(value: string, option: string, allowZero = false): bigint {
   let amount: bigint;

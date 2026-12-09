@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { parseUsdToBaseUnits } from "./money.js";
-import { TaskInputError } from "./operation-support.js";
+import { TaskInputError } from "./task-errors.js";
 
 /**
  * Provider profiles and services (offers) on Tasks. A provider is the party who

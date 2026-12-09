@@ -58,7 +58,7 @@ export function tomlTableName(line: string): string | undefined {
   return match?.[1] ?? match?.[2];
 }
 
-export function unquoteTomlKey(key: string): string {
+function unquoteTomlKey(key: string): string {
   if (key.startsWith("'") && key.endsWith("'")) return key.slice(1, -1);
   if (key.startsWith('"') && key.endsWith('"')) {
     try {

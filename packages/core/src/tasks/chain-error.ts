@@ -1,8 +1,8 @@
 import { TasksChainError } from "./chain-port.js";
 import { TasksClientError } from "./client.js";
+import { TasksValidationError } from "./task-errors.js";
 
-/** Local diagnostics may cross the CLI/MCP boundary. RPC/server errors never retain their original cause. */
-export class TasksValidationError extends Error {}
+export { TasksValidationError };
 
 export function safeTasksChainError(
   cause: unknown,

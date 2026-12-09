@@ -56,6 +56,7 @@ export type * from "./types.js";
 
 export * from "./trusted-deployments.js";
 export { safeTasksChainError } from "./chain-error.js";
+export { lazyTasksChain } from "./lazy-chain.js";
 export { TasksPartiesNotBoundError } from "./chain-verification.js";
 
 export * from "./dispute-fee.js";

@@ -23,6 +23,7 @@ import { TasksClientError, type TasksClient } from "./client.js";
 import type { PendingTransactions } from "./pending-transactions.js";
 import { parseFeeBp, taskMoney, type TaskMoney } from "./money.js";
 import { safeTaskRetryAfter } from "./retry-after.js";
+import { TaskInputError, TaskOperationError } from "./task-errors.js";
 import {
   type EventsResponse,
   type GetOrderResponse,
@@ -30,24 +31,7 @@ import {
   type UploadFileInput,
 } from "./types.js";
 
-export class TaskOperationError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly manifestHash?: `0x${string}`,
-    readonly details?: Record<string, unknown>,
-  ) {
-    super(message);
-    this.name = "TaskOperationError";
-  }
-}
-
-export class TaskInputError extends TaskOperationError {
-  constructor(message: string) {
-    super("invalid_input", message);
-    this.name = "TaskInputError";
-  }
-}
+export { TaskInputError, TaskOperationError };
 
 export class TaskDurationConflictError extends TaskInputError {
   readonly taskDuration: string;

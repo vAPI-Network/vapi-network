@@ -349,3 +349,16 @@ function systemErrorCode(error: unknown): string | undefined {
   }
   return undefined;
 }
+
+/** @internal Aborts each request at `deadline` as well as on its own signal. */
+export function withDeadlineSignal(fetchImpl: typeof fetch, deadline?: AbortSignal): typeof fetch {
+  if (deadline === undefined) return fetchImpl;
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const requestSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    const signal =
+      requestSignal === undefined || requestSignal === deadline
+        ? deadline
+        : AbortSignal.any([requestSignal, deadline]);
+    return await fetchImpl(input, { ...init, signal });
+  }) as typeof fetch;
+}

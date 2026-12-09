@@ -1,7 +1,4 @@
 import {
-  EIP3009_AUTHORIZATION_TYPES,
-  X402Error,
-  assertMaxPrice,
   buildEip3009TypedData,
   buildX402Payment as buildSharedX402Payment,
   encodeLegacyPaymentHeader,
@@ -9,35 +6,17 @@ import {
   parse402Challenge as parseShared402Challenge,
   parse402Response as parseShared402Response,
   parseSettlementResponse,
-  usdToAtomic,
-  type Eip3009Authorization,
   type X402NetworkConfig,
   type X402PaymentHeaders as SharedX402PaymentHeaders,
   type X402PaymentPayload,
-  type X402PaymentRequirements,
   type X402Quote,
-  type X402Resource,
   type X402Signer,
   type VapiConfig,
 } from "@vapi-network/core";
 import type { Hex } from "viem";
 
-export {
-  EIP3009_AUTHORIZATION_TYPES,
-  X402Error,
-  assertMaxPrice,
-  buildEip3009TypedData,
-  classifySettlement,
-  parseSettlementResponse,
-  usdToAtomic,
-};
-export type {
-  Eip3009Authorization,
-  X402PaymentPayload,
-  X402PaymentRequirements,
-  X402Quote,
-  X402Resource,
-};
+export { buildEip3009TypedData, classifySettlement, parseSettlementResponse };
+export type { X402PaymentPayload, X402Quote };
 
 export type X402PaymentHeaders = SharedX402PaymentHeaders & {
   "X-PAYMENT": string;

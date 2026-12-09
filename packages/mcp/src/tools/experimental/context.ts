@@ -1,8 +1,10 @@
-import type { TransferResult } from "@vapi-network/core";
-
-import type { AccountsSendInput } from "./accounts.js";
-import type { DetachedRunSummary, DetachedSwarmRunResult } from "./agent/runtime.js";
-import type { SwarmRunInput, SwarmRunResult } from "./agent/swarm-run.js";
+import type { AccountsPort } from "./accounts.js";
+import type {
+  DetachedRunSummary,
+  DetachedSwarmRunResult,
+  SwarmRunInput,
+  SwarmRunResult,
+} from "./agent/run-types.js";
 import type {
   SwarmAddInput,
   SwarmDissolveInput,
@@ -23,10 +25,6 @@ export type SwarmRunActionInput = SwarmRunInput & { detach?: boolean };
 export type SwarmRunActionResult = SwarmRunResult | DetachedSwarmRunResult;
 export type SwarmRunsInput = { name: string };
 export type SwarmRunsResult = { swarm: string; runs: DetachedRunSummary[] };
-
-export type AccountsPort = {
-  send(input: AccountsSendInput): Promise<TransferResult>;
-};
 
 export type SwarmPort = {
   setup(input: SwarmSetupInput): Promise<SwarmSetupOutput>;

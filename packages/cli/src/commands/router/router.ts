@@ -42,9 +42,8 @@ import {
   type CliDependencies,
   type CliIo,
 } from "../../cli-context.js";
-import { UsageError, parseArguments } from "../../args.js";
+import { UsageError, WALLET_OPTION, parseArguments } from "../../args.js";
 
-const WALLET_OPTION = "--wallet";
 const CHAT_USAGE =
   'Usage: vapi router chat --model <id> [--system <text>] [--max-tokens <n>] "<prompt>".';
 const BUY_USAGE =

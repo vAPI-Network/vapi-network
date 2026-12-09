@@ -1,4 +1,3 @@
-import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
@@ -11,24 +10,21 @@ import {
   getVapiPaths,
   isNetworkConfigured,
   loadConfig,
-  loadOrCreateDeviceKey,
   migrateLegacyRegistryConfig,
   migrateLegacyVapiHome,
   osSecretStore,
-  restoreVault,
-  validateRecoveryPhrase,
   writeDefaultConfig,
-  type VapiConfig,
 } from "@vapi-network/core";
 
 import {
   PRIVATE_KEY_ARGV_REFUSAL,
   accountsImportCommand,
   assertNoPrivateKeyFlag,
+  parseRestoreAccountCount,
+  restoreVaultFromPhrase,
   secretPrompt,
 } from "../wallet/index.js";
 import { UsageError, parseArguments, parseInitNetworks } from "../../args.js";
-import { baseUsdcBalanceReader } from "../../balance-reader.js";
 import {
   getEnvironment,
   getLinePrompt,
@@ -44,7 +40,6 @@ import { fileExists } from "../../platform.js";
 import { CUSTODY_NOTICE } from "../wallet/index.js";
 import {
   SOLANA_VAULT_UNAVAILABLE,
-  getSecretStore,
   openWalletStore,
   recordAudit,
   walletHeader,
@@ -94,7 +89,7 @@ export async function setupCommand(
   const acceptDefaults = parsed.has("--yes");
   const networks = parseInitNetworks(parsed.one("--networks") ?? "base");
   if (networks.includes("solana")) throw new UsageError(SOLANA_VAULT_UNAVAILABLE);
-  const accountCount = parseAccountCount(parsed.one("--accounts"));
+  const accountCount = parseRestoreAccountCount(parsed.one("--accounts"));
 
   const paths = getVapiPaths();
   const vaultPath = join(paths.directory, "vault.json");
@@ -234,62 +229,6 @@ export async function setupCommand(
   io.stdout('vapi search "weather"');
   io.stdout(`vapi router chat${accountOption} --model <id> "hello"`);
   io.stdout("vapi task search");
-}
-
-export async function restoreVaultFromPhrase(
-  phrase: string,
-  config: VapiConfig,
-  io: CliIo,
-  dependencies: CliDependencies,
-  accountCount?: number,
-): Promise<{ names: string[]; scannedAddresses: number }> {
-  const paths = getVapiPaths();
-  const validatedPhrase = validateRecoveryPhrase(phrase);
-  const readBalance = baseUsdcBalanceReader(config, dependencies);
-  const key = await loadOrCreateDeviceKey({ secrets: getSecretStore(dependencies) });
-  let names: string[];
-  let scannedAddresses = 0;
-  try {
-    const restored = await restoreVault({
-      path: join(paths.directory, "vault.json"),
-      key,
-      phrase: validatedPhrase,
-      probe: async (address) => (await readBalance(address)) > 0n,
-      ...(accountCount === undefined ? {} : { accountCount }),
-      onScanComplete: (count) => {
-        scannedAddresses = count;
-      },
-      ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
-    });
-    names = restored.accounts().map((account) => account.name);
-    await rm(join(paths.directory, "wallets.json"), { force: true });
-  } finally {
-    key.fill(0);
-  }
-  await recordAudit(dependencies, "vault.restore", {
-    ...(names[0] === undefined ? {} : { wallet: names[0] }),
-    detail: `${names.length} account(s)`,
-  });
-  io.stdout(
-    `Vault restored with ${names.length} account(s): ${names.join(", ")}. ${scannedAddresses} address(es) scanned.`,
-  );
-  return { names, scannedAddresses };
-}
-
-function parseAccountCount(value: string | undefined): number | undefined {
-  if (value === undefined) return undefined;
-  if (!/^\d+$/u.test(value)) {
-    throw new UsageError(
-      `--accounts must be a positive integer no greater than ${MAX_RESTORE_ACCOUNTS}.`,
-    );
-  }
-  const count = Number(value);
-  if (!Number.isSafeInteger(count) || count < 1 || count > MAX_RESTORE_ACCOUNTS) {
-    throw new UsageError(
-      `--accounts must be a positive integer no greater than ${MAX_RESTORE_ACCOUNTS}.`,
-    );
-  }
-  return count;
 }
 
 async function walletChoice(dependencies: CliDependencies): Promise<"new" | "restore"> {

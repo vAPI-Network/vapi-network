@@ -2,15 +2,14 @@ import { activeAgentMarker } from "@vapi-network/core";
 import { ownerStake } from "@vapi-network/core/router-client";
 import { formatUnits } from "viem";
 
-import { UsageError, parseArguments } from "../../args.js";
+import { UsageError, WALLET_OPTION, parseArguments } from "../../args.js";
 import { getEnvironment, type CliDependencies, type CliIo } from "../../cli-context.js";
 import { openInBrowser } from "../../platform.js";
 import { withRouterError } from "../../require-link.js";
 import { routerDeps } from "../router/index.js";
 import { targetWallet } from "../../wallet-session.js";
 
-const WALLET_OPTION = "--wallet";
-export const STAKE_URL = "https://api.vapinetwork.ai/stake";
+const STAKE_URL = "https://api.vapinetwork.ai/stake";
 
 export async function stakeCommand(
   argv: string[],

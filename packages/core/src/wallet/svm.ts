@@ -300,7 +300,11 @@ async function readBoundedRpcJson(response: Response): Promise<unknown> {
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+  } catch {
+    return undefined;
+  }
 }
 
 function rpcOptionsFrom(options: SolanaRpcOptions): SolanaRpcOptions {

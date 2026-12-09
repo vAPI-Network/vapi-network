@@ -9,7 +9,7 @@ import type {
 import type { CallToolInput, CallToolResult } from "../tools/call/call.js";
 import type { InspectToolInput, InspectToolResult } from "../tools/call/inspect.js";
 import type { MarketplaceSearchInput } from "../tools/call/search.js";
-import type { CallReadInput, CallReadOutput } from "./call-read.js";
+import type { CallReadInput, CallReadOutput } from "./call-read-schema.js";
 
 export type ActionSurface = "cli" | "mcp" | "agent";
 

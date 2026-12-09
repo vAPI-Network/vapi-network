@@ -1,0 +1,42 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/*.mjs", "examples/**/*.ts"],
+      "project": ["scripts/**/*.mjs", "examples/**/*.ts"]
+    },
+    "packages/core": {
+      "entry": [
+        "src/index.ts",
+        "src/wallet/secrets.ts",
+        "src/wallet/backup.ts",
+        "src/wallet/cloud-backup.ts",
+        "src/account/api-key.ts",
+        "src/account/agent-link.ts",
+        "src/router/router-client.ts",
+        "src/tasks/index.ts"
+      ],
+      "project": ["src/**/*.ts"]
+    },
+    "packages/sources": {
+      "entry": ["src/index.ts"],
+      "project": ["src/**/*.ts"]
+    },
+    "packages/mcp": {
+      "entry": ["src/index.ts"],
+      "project": ["src/**/*.ts"]
+    },
+    "packages/cli": {
+      "entry": ["src/index.ts", "src/bin.ts"],
+      "project": ["src/**/*.ts"]
+    },
+    "packages/vapi-network": {
+      "entry": ["src/index.ts", "src/cli.ts"],
+      "project": ["src/**/*.ts"]
+    }
+  },
+  "ignoreIssues": {
+    "packages/core/src/call/call-contracts-wire.ts": ["duplicates"],
+    "packages/core/src/config.ts": ["duplicates"]
+  }
+}

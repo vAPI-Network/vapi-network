@@ -3,12 +3,12 @@ import {
   BASE_MAINNET_CAIP2,
   transferBetweenAccounts,
   walletNameSchema,
+  type TransferResult,
 } from "@vapi-network/core";
 import { z } from "zod";
 
 import { defineAction } from "../../actions/define.js";
 import { requireWalletStore, type AccountsToolsOptions } from "../wallet/accounts.js";
-import type { AccountsPort } from "./context.js";
 
 export const accountsSendInputSchema = z.object({
   from: walletNameSchema.describe("Linked local account that sends the USDC."),
@@ -23,6 +23,10 @@ export const accountsSendInputSchema = z.object({
 });
 
 export type AccountsSendInput = z.infer<typeof accountsSendInputSchema>;
+
+export type AccountsPort = {
+  send(input: AccountsSendInput): Promise<TransferResult>;
+};
 
 export const accountsSendOutputSchema = z.object({
   status: z.enum(["sent", "unknown"]),

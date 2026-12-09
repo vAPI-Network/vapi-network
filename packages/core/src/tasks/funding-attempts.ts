@@ -49,7 +49,7 @@ const attemptSchema = z
         value.validBefore,
       ),
   );
-export type FundingAttempt = z.infer<typeof attemptSchema>;
+type FundingAttempt = z.infer<typeof attemptSchema>;
 
 export type FundingAttemptJournal = {
   record(input: {
