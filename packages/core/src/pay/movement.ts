@@ -10,7 +10,7 @@ import {
   formatUsdCents,
   parseUsdCents,
   RELAY_MAX_PER_TRANSFER_ATOMIC,
-} from "../experimental/allocation.js";
+} from "./movement-amounts.js";
 import { AccountMovementLockedError, withAccountMovementLocks } from "./account-movement-lock.js";
 import { checkReceiptSettlement, type AuthorizationState } from "./authorization-state.js";
 import { getVapiPaths, isMissingFile, loadConfig } from "../config.js";

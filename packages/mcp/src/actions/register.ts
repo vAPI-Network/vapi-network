@@ -1,13 +1,10 @@
 import { createAgentProfileSchema, type AgentProfile } from "@vapi-network/core";
 
-import { accountsSend } from "./accounts.js";
 import { callInspect, callPay, callSearch } from "./call.js";
 import { callRead } from "./call-read.js";
 import type { ActionContext } from "./context.js";
 import type { Action } from "./define.js";
 import { checkAction } from "./policy.js";
-import { swarmAgentActions } from "./swarm-agent.js";
-import { swarmActions } from "./swarm.js";
 
 export class ActionDeclinedError extends Error {
   readonly name = "ActionDeclinedError";
@@ -53,22 +50,10 @@ export async function runAction<I, O>(
   return output;
 }
 
-export const actions = [
-  callSearch,
-  callInspect,
-  callPay,
-  accountsSend,
-  ...swarmActions,
-  callRead,
-  ...swarmAgentActions,
-] as const;
+export const actions = [callSearch, callInspect, callPay, callRead] as const;
 
 export const agentToolNames = actions
   .filter((action) => action.grant === "call")
   .map((action) => action.name) as AgentProfile["tools"];
 
 export const registeredAgentProfileSchema = createAgentProfileSchema(agentToolNames);
-
-export function findAction(name: string): (typeof actions)[number] | undefined {
-  return actions.find((action) => action.name === name);
-}

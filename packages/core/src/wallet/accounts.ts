@@ -12,7 +12,7 @@ import {
   type ConfiguredNetwork,
 } from "../pay/networks.js";
 import { readSolanaGasBalance, readSolanaUsdcBalance } from "./svm.js";
-import { readUsdcBalance } from "../experimental/sweep.js";
+import { readUsdcBalance } from "./usdc-balance.js";
 
 export type AccountBalance = {
   atomic: string;

@@ -5,11 +5,10 @@ export * from "./account/account-add.js";
 export * from "./atomic-file.js";
 export * from "./experimental/agent-guard.js";
 export * from "./experimental/agent-profile.js";
-export * from "./experimental/agent-run.js";
+export * from "./pay/run-ref.js";
+export { AllocationError, RELAY_MAX_PER_TRANSFER_ATOMIC } from "./pay/movement-amounts.js";
 export {
-  AllocationError,
   planAllocation,
-  RELAY_MAX_PER_TRANSFER_ATOMIC,
   type AllocationBlockReason,
   type AllocationInput,
   type AllocationLeg,
@@ -106,7 +105,7 @@ export * from "./pay/onramp.js";
 export * from "./wallet/passphrase.js";
 export * from "./pay/policy.js";
 export * from "./pay/receipts.js";
-export * from "./experimental/run-budget.js";
+export * from "./pay/run-budget.js";
 export * from "./call/searches.js";
 export {
   memorySecretStore,
@@ -128,7 +127,7 @@ export {
   secretsFilePath,
   type SecretBackend,
 } from "./wallet/secret-backend.js";
-export * from "./experimental/siblings.js";
+export * from "./account/siblings.js";
 export * from "./account/link-state.js";
 export * from "./call/stats.js";
 export * from "./pay/spend-policy.js";
@@ -138,6 +137,7 @@ export * from "./experimental/swarm.js";
 export * from "./status.js";
 export * from "./support-report.js";
 export * from "./experimental/sweep.js";
+export * from "./wallet/usdc-balance.js";
 export * from "./pay/transfer.js";
 export * from "./account/siwx.js";
 export * from "./wallet/svm.js";

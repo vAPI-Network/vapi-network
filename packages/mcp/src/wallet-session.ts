@@ -17,7 +17,7 @@ import {
 } from "@vapi-network/core";
 import type { Address } from "viem";
 
-import type { WalletAddresses } from "./tools/wallet.js";
+import type { WalletAddresses } from "./tools/wallet/wallet.js";
 
 /** The account one tool call acts on. `path` is absent on a single-account home. */
 export type SessionWallet = {

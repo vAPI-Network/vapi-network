@@ -1,13 +1,20 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { getDefaultConfig } from "@vapi-network/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { z } from "zod";
 
-import { loopToolsForProfile } from "../agent/run.js";
+import { experimentalActions, registeredActions } from "../tools/experimental/actions.js";
+import { swarmActions } from "../tools/experimental/swarm.js";
+import { swarmAgentActions } from "../tools/experimental/swarm-agent.js";
+import { loopToolsForProfile } from "../tools/experimental/agent/run.js";
 import { createVapiServer } from "../server.js";
 import { TOOL_PRESENTATION } from "../tool-presentation.js";
-import { accountsSend } from "./accounts.js";
+import { accountsSend } from "../tools/experimental/accounts.js";
 import type { ActionContext } from "./context.js";
 import { defineAction, type ActionMoney } from "./define.js";
 import { checkAction } from "./policy.js";
@@ -25,15 +32,49 @@ beforeEach(() => {
 });
 
 describe("action register", () => {
+  it("keeps the public action order of earlier releases", () => {
+    expect(registeredActions.map((action) => action.name)).toEqual([
+      "call.search",
+      "call.inspect",
+      "call.pay",
+      "accounts.send",
+      ...swarmActions.map((action) => action.name),
+      "call.read",
+      ...swarmAgentActions.map((action) => action.name),
+    ]);
+  });
+
+  it.each([
+    { env: { VAPI_EXPERIMENTAL: "1" }, listed: true },
+    { env: {}, listed: false },
+  ])("decides experimental tools in createVapiServer itself ($env)", async ({ env, listed }) => {
+    const home = await mkdtemp(join(tmpdir(), "vapi-mcp-experimental-"));
+    try {
+      const server = createVapiServer({
+        account: privateKeyToAccount(PRIVATE_KEY),
+        config: getDefaultConfig(),
+        env: { ...env, VAPI_HOME: home },
+        fetchImpl: () => Promise.reject(new Error("The register test makes no network call.")),
+      });
+      const names = (await server.listTools()).tools.map((tool) => tool.name);
+      expect(names.includes("accounts.send")).toBe(listed);
+      expect(names.includes("swarm.status")).toBe(listed);
+      await server.close();
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   it("publishes every action through MCP with presentation and object output schemas only", async () => {
     const server = createVapiServer({
+      experimental: true,
       account: privateKeyToAccount(PRIVATE_KEY),
       config: getDefaultConfig(),
       fetchImpl: () => Promise.reject(new Error("The register test makes no network call.")),
     });
 
     const listed = (await server.listTools()).tools;
-    for (const action of actions) {
+    for (const action of registeredActions) {
       const tool = listed.find((candidate) => candidate.name === action.name);
       const { outputSchema: publishedOutput, ...definition } = tool ?? {};
       expect(definition).toEqual({
@@ -70,14 +111,16 @@ describe("action register", () => {
     await server.close();
   });
 
-  it("registers accounts.send in its existing MCP position but not in the agent loop", async () => {
+  it("registers accounts.send first among the experimental tools but not in the agent loop", async () => {
     const server = createVapiServer({
+      experimental: true,
       account: privateKeyToAccount(PRIVATE_KEY),
       config: getDefaultConfig(),
       fetchImpl: () => Promise.reject(new Error("The register test makes no network call.")),
     });
 
-    expect(actions).toContain(accountsSend);
+    expect(actions).not.toContain(accountsSend);
+    expect(experimentalActions).toContain(accountsSend);
     expect(agentToolNames).not.toContain(accountsSend.name);
     expect(
       loopToolsForProfile({ tools: [...agentToolNames, accountsSend.name] }).map(
@@ -87,8 +130,8 @@ describe("action register", () => {
 
     const listed = (await server.listTools()).tools;
     const sendIndex = listed.findIndex((tool) => tool.name === accountsSend.name);
-    expect(listed[sendIndex - 1]?.name).toBe("accounts.caps");
-    expect(listed[sendIndex + 1]?.name).toBe("call.search");
+    expect(listed[sendIndex - 1]?.name).toBe("support.report");
+    expect(listed[sendIndex + 1]?.name).toBe("swarm.stop");
     expect(listed[sendIndex]).toEqual({
       name: accountsSend.name,
       ...TOOL_PRESENTATION[accountsSend.name],

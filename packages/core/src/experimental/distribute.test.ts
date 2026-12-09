@@ -8,7 +8,7 @@ import { getAddress, type Hex } from "viem";
 import { distributeBetweenAccounts, type DistributeArgs } from "./distribute.js";
 import { listUnfinishedMovements } from "../pay/movement.js";
 import type { SecretStore } from "../wallet/secret-store.js";
-import type { Sibling } from "./siblings.js";
+import type { Sibling } from "../account/siblings.js";
 import { TransferError, type TransferArgs, type TransferResult } from "../pay/transfer.js";
 import type { WalletEntry, WalletStore } from "../wallet/wallet-store.js";
 import { BASE_MAINNET_CAIP2 } from "../pay/x402-networks.js";

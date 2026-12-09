@@ -2,7 +2,7 @@ import type { Address, Hex } from "viem";
 
 import { isSolanaNetwork, type ConfiguredNetwork } from "../pay/networks.js";
 import type { PaymentIntent, Policy } from "../pay/policy.js";
-import { readUsdcBalance } from "../experimental/sweep.js";
+import { readUsdcBalance } from "./usdc-balance.js";
 import type { X402TypedData } from "../pay/x402.js";
 
 export interface Signer {

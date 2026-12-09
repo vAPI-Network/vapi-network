@@ -10,6 +10,10 @@ import {
   type CeilingTransfer,
   type DistributeArgs,
   type drainCeilingSweeps,
+  type listAgentProfiles,
+  type readAgentProfile,
+  type readSpendLedgerRows,
+  type removeAgentProfile,
   type SecretStore,
   type SwarmCapitalDeps,
   type sweepAboveCeiling,
@@ -17,6 +21,7 @@ import {
   type sweepNativeEth,
   type TransferArgs,
   type VapiConfig,
+  type writeAgentProfile,
 } from "@vapi-network/core";
 import type { pollDeviceLink, startDeviceLink } from "@vapi-network/core/agent-link";
 import type {
@@ -28,11 +33,39 @@ import type {
   routerCredentials,
   routerUsage,
 } from "@vapi-network/core/router-client";
-import type { Runtime, RuntimeKind, runSwarm } from "@vapi-network/mcp";
-import type { AgentCommandDependencies } from "./agent.js";
-import type { TasksCommandDependencies } from "./task.js";
-import type { RuntimeRequest } from "./runtime-local.js";
-import type { RailwayExec } from "./runtime-railway.js";
+import type {
+  createAgentRunDeps,
+  getWallet,
+  runAgent,
+  Runtime,
+  RuntimeKind,
+  runSwarm,
+} from "@vapi-network/mcp";
+import type { TasksCommandDependencies } from "./commands/task/index.js";
+
+export type AgentCommandDependencies = {
+  readAgentProfile?: typeof readAgentProfile;
+  writeAgentProfile?: typeof writeAgentProfile;
+  listAgentProfiles?: typeof listAgentProfiles;
+  removeAgentProfile?: typeof removeAgentProfile;
+  readSpendLedgerRows?: typeof readSpendLedgerRows;
+  createAgentRunDeps?: typeof createAgentRunDeps;
+  runAgent?: typeof runAgent;
+  getWallet?: typeof getWallet;
+};
+
+/** What one start asks of a remote runtime. Status, list and stop need none of it. */
+export type RuntimeRequest = {
+  checkpoint?: string;
+  allowRemoteKey?: boolean;
+  keepSandbox?: boolean;
+  /** The member accounts the owner confirmed; a railway start refuses any other. */
+  confirmedMembers?: readonly string[];
+};
+
+export type RailwayExecResult = { code: number | null; stdout: string; stderr: string };
+
+export type RailwayExec = (file: string, args: readonly string[]) => Promise<RailwayExecResult>;
 
 export type CliIo = {
   stdout(message: string): void;
@@ -111,10 +144,10 @@ export type CliDependencies = {
     isExecutable?: (path: string) => Promise<boolean>;
     realpath?: (path: string) => Promise<string>;
     selfPath?: string;
-    spawn?: import("./code.js").CodeSpawn;
+    spawn?: import("./commands/code/index.js").CodeSpawn;
     usageTimeoutMs?: number;
-    processSignals?: import("./code-launch.js").CodeProcessSignals;
-    login?: typeof import("./login.js").runLoginFlow;
+    processSignals?: import("./commands/code/index.js").CodeProcessSignals;
+    login?: typeof import("./commands/login/index.js").runLoginFlow;
   };
   /** MCP client locations, injected so installer tests never touch user config. */
   mcpInstall?: {
@@ -122,7 +155,7 @@ export type CliDependencies = {
     homedir?: string;
     cwd?: string;
     appData?: string;
-    runProcess?: import("./mcp-install.js").McpInstallProcessRunner;
+    runProcess?: import("./commands/mcp/index.js").McpInstallProcessRunner;
   };
   /** Agent profile and run operations, injected so tests stay local and deterministic. */
   agent?: AgentCommandDependencies;

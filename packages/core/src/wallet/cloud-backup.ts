@@ -21,7 +21,7 @@ import {
   type BackupPlaintext,
   type BackupRestoreResult,
 } from "./backup.js";
-import type { AgentProfileParser } from "../experimental/agent-profile.js";
+import type { AgentProfileParser } from "./agent-profiles.js";
 import { AgentLinkError, agentFetch, withAgentCredentialLock } from "../account/agent-link.js";
 import { DEVICE_NAME_PATTERN } from "./device.js";
 import { createPublicFetch } from "../pay/net-guard.js";

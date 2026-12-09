@@ -17,7 +17,7 @@ import {
   getDefaultConfig,
   readReceipts,
 } from "@vapi-network/core";
-import { callService, VapiCallError } from "./tools/call.js";
+import { callService, VapiCallError } from "./tools/call/call.js";
 import {
   buildEip3009TypedData,
   buildX402Payment,

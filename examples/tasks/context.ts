@@ -1,7 +1,7 @@
 /**
  * One Tasks operation context for a named local wallet, built from public
- * exports only. It mirrors what `vapi task` does in packages/cli/src/task.ts
- * (taskContext) and packages/cli/src/task-v2.ts: config, wallet store, the
+ * exports only. It mirrors what `vapi task` does in packages/cli/src/commands/task/task.ts
+ * (taskContext) and packages/cli/src/commands/task/task-v2.ts: config, wallet store, the
  * `vapi login` bearer, the hosted client, the local chain signer, the pending
  * transaction journal, and the policy and caps that executeTaskV2 checks
  * before it signs.

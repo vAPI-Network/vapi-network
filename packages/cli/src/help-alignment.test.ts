@@ -2,25 +2,61 @@ import { readFile } from "node:fs/promises";
 
 import { describe, expect, it } from "vitest";
 
-import { HELP, runCli, type CliIo } from "./cli.js";
+import { HELP, HELP_ALL, HELP_EXPERIMENTAL, runCli, type CliIo } from "./cli.js";
 
 /**
- * The help text is the CLI's public contract. A command that `runCli` accepts
- * but never lists is undiscoverable, and a command the help promises but never
- * dispatches is a lie. These tests keep the two in step, in both directions.
+ * The help texts are the CLI's public contract. A command that `runCli` accepts
+ * but no help text lists is undiscoverable, and a command a help text promises
+ * but never dispatches is a lie. These tests keep the three texts and the
+ * dispatcher in step, in both directions, and keep each command in one place:
+ * `vapi help`, `vapi help all` only, or `vapi help experimental`.
  */
 
 /** Commands `runCli` answers before its switch, so they have no `case` label. */
 const PRE_SWITCH_COMMANDS = ["version", "help"] as const;
 const HIDDEN_ALIASES = ["init", "wallet"] as const;
 
+/** The main list, as the product spec names it. */
+const MAIN_COMMANDS = [
+  "backup",
+  "check",
+  "claude",
+  "code",
+  "codex",
+  "docs",
+  "fund",
+  "inspect",
+  "login",
+  "logout",
+  "mcp",
+  "pay",
+  "receipts",
+  "restore",
+  "router",
+  "search",
+  "setup",
+  "stake",
+  "status",
+  "task",
+  "vault",
+  "whoami",
+] as const;
+const EXPERIMENTAL_COMMANDS = ["accounts", "agent", "send", "swarm", "sweep"] as const;
+const EXPERIMENTAL_ACCOUNT_SUBCOMMANDS = ["distribute"] as const;
+
 /** An option no command defines, used to prove a command name is routed at all. */
 const UNKNOWN_OPTION = "--vapi-alignment-probe";
 
 const source = await readFile(new URL("./cli.ts", import.meta.url), "utf8");
-const accountsSource = await readFile(new URL("./accounts.ts", import.meta.url), "utf8");
-const swarmSource = await readFile(new URL("./swarm.ts", import.meta.url), "utf8");
-const taskSource = await readFile(new URL("./task.ts", import.meta.url), "utf8");
+const accountsSource = await readFile(
+  new URL("./commands/wallet/accounts.ts", import.meta.url),
+  "utf8",
+);
+const swarmSource = await readFile(
+  new URL("./commands/experimental/swarm.ts", import.meta.url),
+  "utf8",
+);
+const taskSource = await readFile(new URL("./commands/task/task.ts", import.meta.url), "utf8");
 
 /**
  * The `case "…"` labels of one switch, told apart by indentation. Prettier
@@ -31,28 +67,51 @@ function caseLabels(sourceText: string, indent: number): Set<string> {
   return new Set([...sourceText.matchAll(pattern)].map((match) => match[1]!));
 }
 
-/** Every `vapi <command> …` usage line the help text lists. */
-function usageLines(): { command: string; subcommand?: string }[] {
-  const lines = [...HELP.matchAll(/^ {2}vapi ([a-z-]+)(?: ([a-z-]+))?/gm)];
+type UsageLine = { line: string; command: string; subcommand?: string };
+
+/** Every `vapi <command> …` usage line one help text lists. */
+function usageLines(help: string): UsageLine[] {
+  const lines = [...help.matchAll(/^ {2}(vapi ([a-z-]+)(?: ([a-z-]+))?.*)$/gm)];
   return lines.map((match) => ({
-    command: match[1]!,
-    ...(match[2] === undefined ? {} : { subcommand: match[2] }),
+    line: match[1]!,
+    command: match[2]!,
+    ...(match[3] === undefined ? {} : { subcommand: match[3] }),
   }));
 }
 
-const helpCommands = new Set(usageLines().map(({ command }) => command));
-const helpAccountSubcommands = new Set(
-  usageLines()
-    .filter(({ command }) => command === "accounts")
-    .map(({ subcommand }) => subcommand ?? "list"),
-);
-const helpSwarmSubcommands = new Set(
-  usageLines()
-    .filter(({ command }) => command === "swarm")
-    .map(({ subcommand }) => subcommand ?? "status"),
+function commandsOf(help: string): Set<string> {
+  return new Set(usageLines(help).map(({ command }) => command));
+}
+
+function subcommandsOf(help: string, command: string, bare: string): Set<string> {
+  return new Set(
+    usageLines(help)
+      .filter((usage) => usage.command === command)
+      .map(({ subcommand }) => subcommand ?? bare),
+  );
+}
+
+const sorted = (values: Iterable<string>) => [...values].sort();
+
+const mainCommands = commandsOf(HELP);
+const allCommands = commandsOf(HELP_ALL);
+const experimentalCommands = commandsOf(HELP_EXPERIMENTAL);
+const helpCommands = new Set([...allCommands, ...experimentalCommands]);
+const dispatched = new Set(
+  [...caseLabels(source, 6), ...PRE_SWITCH_COMMANDS].filter(
+    (command) => !(HIDDEN_ALIASES as readonly string[]).includes(command),
+  ),
 );
 
-describe("the help text and runCli list the same commands", () => {
+describe("the help texts and runCli list the same commands", () => {
+  it("reads the dispatch switches it compares against", () => {
+    expect(dispatched).toContain("setup");
+    expect(dispatched).toContain("swarm");
+    expect(caseLabels(accountsSource, 4)).toContain("distribute");
+    expect(caseLabels(swarmSource, 4)).toContain("run");
+    expect(taskSource).toContain("vapi task post");
+  });
+
   it("lists the post cutoff in the CLI reference syntax", async () => {
     const reference = await readFile(new URL("../../../docs/cli.md", import.meta.url), "utf8");
     const syntax = reference
@@ -63,7 +122,7 @@ describe("the help text and runCli list the same commands", () => {
   });
 
   it("advertises only supported vault networks and explains Solana discovery", () => {
-    const setupLines = HELP.split("\n").filter((line) =>
+    const setupLines = HELP_ALL.split("\n").filter((line) =>
       /^ {2}vapi (?:setup|import)\b/u.test(line),
     );
     expect(setupLines).toHaveLength(2);
@@ -71,21 +130,61 @@ describe("the help text and runCli list the same commands", () => {
       expect(line).toContain("--networks <base,arc>");
       expect(line).not.toContain("solana");
     }
-    expect(HELP).toContain("Solana listings remain searchable");
-    expect(HELP).toContain("unsupported_network");
+    for (const help of [HELP, HELP_ALL]) {
+      expect(help).toContain("Solana listings remain searchable");
+      expect(help).toContain("unsupported_network");
+    }
   });
 
-  it("dispatches every command the help text promises", () => {
-    const dispatched = new Set(
-      [...caseLabels(source, 6), ...PRE_SWITCH_COMMANDS].filter(
-        (command) => !(HIDDEN_ALIASES as readonly string[]).includes(command),
-      ),
+  it("dispatches every command a help text promises, and documents every dispatched command", () => {
+    expect(sorted(helpCommands)).toEqual(sorted(dispatched));
+  });
+
+  it("lists only the main commands in vapi help, and points to the other two texts", () => {
+    expect(sorted(mainCommands)).toEqual(sorted(MAIN_COMMANDS));
+    expect(HELP).toContain("vapi help all");
+    expect(HELP).toContain("vapi help experimental");
+  });
+
+  it("repeats every vapi help usage line in vapi help all", () => {
+    const allLines = new Set(usageLines(HELP_ALL).map(({ line }) => line));
+    for (const { line } of usageLines(HELP)) expect(allLines).toContain(line);
+  });
+
+  it("lists agent, swarm, send, sweep and accounts distribute only in vapi help experimental", () => {
+    expect(sorted(experimentalCommands)).toEqual(sorted(EXPERIMENTAL_COMMANDS));
+    expect(sorted(subcommandsOf(HELP_EXPERIMENTAL, "accounts", "list"))).toEqual(
+      sorted(EXPERIMENTAL_ACCOUNT_SUBCOMMANDS),
     );
-    expect([...helpCommands].sort()).toEqual([...dispatched].sort());
+    for (const help of [HELP, HELP_ALL]) {
+      const commands = commandsOf(help);
+      for (const command of EXPERIMENTAL_COMMANDS.filter((name) => name !== "accounts")) {
+        expect(commands).not.toContain(command);
+      }
+      for (const subcommand of EXPERIMENTAL_ACCOUNT_SUBCOMMANDS) {
+        expect(subcommandsOf(help, "accounts", "list")).not.toContain(subcommand);
+      }
+    }
+    expect(HELP_ALL).toContain("vapi help experimental");
   });
 
-  it("documents every accounts subcommand accountsCommand dispatches", () => {
-    expect([...helpAccountSubcommands].sort()).toEqual([...caseLabels(accountsSource, 4)].sort());
+  it("places every dispatched command in exactly one help text", () => {
+    const allOnly = [...allCommands].filter((command) => !mainCommands.has(command));
+    const experimentalOnly = [...experimentalCommands].filter(
+      (command) => !allCommands.has(command),
+    );
+    const placements = [...mainCommands, ...allOnly, ...experimentalOnly];
+    expect(sorted(placements)).toEqual(sorted(dispatched));
+    expect(new Set(placements).size).toBe(placements.length);
+  });
+
+  it("documents every accounts subcommand accountsCommand dispatches, across vapi help all and experimental", () => {
+    const listed = [
+      ...subcommandsOf(HELP_ALL, "accounts", "list"),
+      ...subcommandsOf(HELP_EXPERIMENTAL, "accounts", "list"),
+    ];
+    expect(sorted(listed)).toEqual(sorted(caseLabels(accountsSource, 4)));
+    expect(new Set(listed).size).toBe(listed.length);
   });
 
   it("lists every task subcommand TASK_HELP lists, with the dashboard flags its parser accepts", () => {
@@ -93,24 +192,38 @@ describe("the help text and runCli list the same commands", () => {
       [...taskSource.matchAll(/^ {2}vapi task ([a-z-]+)/gm)].map((match) => match[1]!),
     );
     const helpTaskVerbs = new Set(
-      usageLines()
+      usageLines(HELP)
         .filter(({ command }) => command === "task")
-        .map(({ subcommand }) => subcommand),
+        .map(({ subcommand }) => subcommand!),
     );
-    expect([...helpTaskVerbs].sort()).toEqual([...taskHelpVerbs].sort());
-    expect(HELP).toContain("vapi dashboard [--account <name>] [--no-browser] [--no-link] [--json]");
+    expect(sorted(helpTaskVerbs)).toEqual(sorted(taskHelpVerbs));
+    expect(HELP_ALL).toContain(
+      "vapi dashboard [--account <name>] [--no-browser] [--no-link] [--json]",
+    );
   });
 
   it("documents every swarm subcommand swarmCommand dispatches", () => {
-    expect([...helpSwarmSubcommands].sort()).toEqual([...caseLabels(swarmSource, 4)].sort());
+    expect(sorted(subcommandsOf(HELP_EXPERIMENTAL, "swarm", "status"))).toEqual(
+      sorted(caseLabels(swarmSource, 4)),
+    );
   });
 
-  it("finds no command in the help text that runCli rejects as unknown", async () => {
+  it("finds no command in any help text that runCli rejects as unknown", async () => {
     for (const command of helpCommands) {
       const errors: string[] = [];
       const io: CliIo = { stdout: () => {}, stderr: (message) => errors.push(message) };
       // The probe option is never valid, so a routed command fails on the
       // option while an unrouted one fails on its own name.
+      await runCli([command, UNKNOWN_OPTION], io, { interactive: false, env: {} });
+      expect(errors.join("\n")).not.toContain(`Unknown command ${JSON.stringify(command)}`);
+    }
+  });
+
+  it("keeps the hidden aliases routed", async () => {
+    for (const command of HIDDEN_ALIASES) {
+      expect(helpCommands).not.toContain(command);
+      const errors: string[] = [];
+      const io: CliIo = { stdout: () => {}, stderr: (message) => errors.push(message) };
       await runCli([command, UNKNOWN_OPTION], io, { interactive: false, env: {} });
       expect(errors.join("\n")).not.toContain(`Unknown command ${JSON.stringify(command)}`);
     }
@@ -124,5 +237,24 @@ describe("the help text and runCli list the same commands", () => {
 
     expect(code).toBe(2);
     expect(errors.join("\n")).toContain('Unknown command "nonsense"');
+  });
+});
+
+describe("the CLI reference follows the help split", () => {
+  it("lists every experimental command under its Experimental section and nowhere else", async () => {
+    const reference = await readFile(new URL("../../../docs/cli.md", import.meta.url), "utf8");
+    const [beforeExperimental, experimentalSection] = reference.split(/^## Experimental$/mu);
+    expect(experimentalSection).toBeDefined();
+    const rows = (text: string) =>
+      [...text.matchAll(/^\| `vapi ([a-z-]+)(?: ([a-z-]+))?/gmu)].map((match) =>
+        match[1] === "accounts" ? `accounts ${match[2] ?? ""}`.trim() : match[1]!,
+      );
+    const experimentalRows = new Set(rows(experimentalSection!));
+    expect(sorted(experimentalRows)).toEqual(
+      sorted(["accounts distribute", "agent", "send", "swarm", "sweep"]),
+    );
+    for (const row of rows(beforeExperimental!)) expect(experimentalRows).not.toContain(row);
+    expect(reference).toContain("vapi help all");
+    expect(reference).toContain("vapi help experimental");
   });
 });

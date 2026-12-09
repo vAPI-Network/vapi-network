@@ -7,7 +7,7 @@ import { getAddress, type Hex } from "viem";
 
 import type { DeviceLinkStart } from "../account/agent-link.js";
 import { readAgentProfile } from "./agent-profile.js";
-import { parseUsdCents } from "./allocation.js";
+import { parseUsdCents } from "../pay/movement-amounts.js";
 import { exportBackupSource, restoreFromBackup, type BackupPlaintextV2 } from "../wallet/backup.js";
 import { readMovement } from "../pay/movement.js";
 import { memorySecretStore, type SecretStore } from "../wallet/secret-store.js";

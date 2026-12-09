@@ -17,10 +17,26 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
-import { createVapiServer, toolError } from "./server.js";
+import { createVapiServer, toolError, type VapiServerOptions } from "./server.js";
 import { SERVER_ICONS } from "./tool-presentation.js";
 import { MCP_APP_VIEWS, createViewLoader } from "./views.js";
-import { VapiCallError } from "./tools/call.js";
+import { VapiCallError } from "./tools/call/call.js";
+
+const EXPERIMENTAL_TOOL_NAMES = [
+  "accounts.send",
+  "swarm.stop",
+  "swarm.setup",
+  "swarm.add",
+  "swarm.leave",
+  "swarm.fund",
+  "swarm.rebalance",
+  "swarm.status",
+  "swarm.dissolve",
+  "swarm.run",
+  "swarm.allocate",
+  "swarm.delegate",
+  "swarm.runs",
+];
 
 const PRIVATE_KEY = "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" as Hex;
 const temporaryDirectories: string[] = [];
@@ -306,7 +322,6 @@ describe("Agent Cash MCP marketplace tools", () => {
       "vapi.siblings",
       "accounts.add",
       "accounts.caps",
-      "accounts.send",
       "call.search",
       "search",
       "call.inspect",
@@ -325,20 +340,7 @@ describe("Agent Cash MCP marketplace tools", () => {
       "receipts.list",
       "receipts.stats",
       "support.report",
-      "swarm.stop",
-      "swarm.setup",
-      "swarm.add",
-      "swarm.leave",
-      "swarm.fund",
-      "swarm.rebalance",
-      "swarm.status",
-      "swarm.dissolve",
-      "swarm.run",
-      "swarm.allocate",
-      "swarm.delegate",
-      "swarm.runs",
     ]);
-    expect(names).toContain("swarm.stop");
     expect(names.some((name) => /forget/iu.test(name))).toBe(false);
     const inspect = tools.tools.find((tool) => tool.name === "call.inspect");
     expect(inspect?.description).toContain("for free");
@@ -346,6 +348,27 @@ describe("Agent Cash MCP marketplace tools", () => {
 
     await client.close();
     await server.close();
+  });
+
+  it("registers accounts.send and the swarm tools only when experimental is on", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const { server: product } = await connectedServer(fetchImpl);
+    const { server: experimental } = await connectedServer(fetchImpl, { experimental: true });
+
+    const productNames = (await product.listTools()).tools.map((tool) => tool.name);
+    const experimentalNames = (await experimental.listTools()).tools.map((tool) => tool.name);
+    expect(experimentalNames).toEqual([...productNames, ...EXPERIMENTAL_TOOL_NAMES]);
+    expect(productNames.filter((name) => EXPERIMENTAL_TOOL_NAMES.includes(name))).toEqual([]);
+    for (const name of ["swarm.status", "accounts.send"]) {
+      await expect(product.callTool({ name, arguments: {} })).resolves.toEqual({
+        isError: true,
+        content: [{ type: "text", text: `Unknown tool ${JSON.stringify(name)}.` }],
+      });
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    await product.close();
+    await experimental.close();
   });
 
   it.each(["GitBook", "Vertical Docs"])(
@@ -478,6 +501,7 @@ describe("Agent Cash MCP marketplace tools", () => {
       config: getDefaultConfig({}),
       env: {},
       fetchImpl,
+      experimental: true,
     });
 
     try {
@@ -1027,12 +1051,17 @@ describe("Agent Cash MCP marketplace tools", () => {
   });
 });
 
-async function connectedServer(fetchImpl: typeof fetch) {
+async function connectedServer(
+  fetchImpl: typeof fetch,
+  options: Pick<VapiServerOptions, "experimental"> = {},
+) {
   const directory = await mkdtemp(join(tmpdir(), "vapi-mcp-server-"));
   temporaryDirectories.push(directory);
   const server = createVapiServer({
+    ...options,
     account: privateKeyToAccount(PRIVATE_KEY),
     config: getDefaultConfig(),
+    env: { ...process.env, VAPI_HOME: directory, VAPI_EXPERIMENTAL: undefined },
     fetchImpl,
     ledgerPath: join(directory, "ledger.json"),
     receiptsPath: join(directory, "receipts.jsonl"),

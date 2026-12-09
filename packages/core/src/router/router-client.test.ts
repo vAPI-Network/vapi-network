@@ -25,7 +25,7 @@ import {
   readReceipts,
   type Receipt,
 } from "../pay/receipts.js";
-import { createRunBudget, type RunBudget } from "../experimental/run-budget.js";
+import { createRunBudget, type RunBudget } from "../pay/run-budget.js";
 import {
   DEFAULT_ROUTER_BASE_URL,
   ROUTER_KEY_REVOKED_MESSAGE,

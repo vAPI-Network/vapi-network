@@ -23,6 +23,9 @@ import {
 } from "@vapi-network/core";
 
 import {
+  HELP,
+  HELP_ALL,
+  HELP_EXPERIMENTAL,
   runCli as runCliImpl,
   verificationNotice,
   type CliDependencies,
@@ -323,6 +326,8 @@ describe("cli subpath exports", () => {
     expect(Object.keys(await import("./cli.js")).sort()).toEqual([
       "CUSTODY_NOTICE",
       "HELP",
+      "HELP_ALL",
+      "HELP_EXPERIMENTAL",
       "UsageError",
       "baseUsdcBalanceReader",
       "confirmWalletName",
@@ -360,27 +365,105 @@ describe("cli subpath exports", () => {
 });
 
 describe("help invocation", () => {
-  it("prints the usage list with its heading", async () => {
+  it("prints the main usage list with its heading", async () => {
     const captured = captureIo();
 
     expect(await runCli(["help"], captured.io)).toBe(0);
     const text = captured.stdout.join("\n");
 
+    expect(text).toBe(HELP);
     expect(text.startsWith("vAPI Network")).toBe(true);
     expect(text).not.toContain("\u2588");
     expect(text).toContain("vapi fund [--amount <usd>] [--account <name>] [--json]");
-    expect(text).toContain("vapi accounts [--all] [--json]");
+    expect(text).not.toContain("vapi accounts [--all] [--json]");
+    expect(text).not.toContain("vapi swarm create");
     expect(text).not.toContain("vapi wallet list [--json]");
+    expect(text).toContain("More commands: vapi help all");
+    expect(text).toContain("Experimental commands: vapi help experimental");
   });
 
-  it("keeps --json help output free of the mark", async () => {
+  it.each([
+    [["help", "all"], HELP_ALL],
+    [["--help", "all"], HELP_ALL],
+    [["help", "experimental"], HELP_EXPERIMENTAL],
+    [["-h", "experimental"], HELP_EXPERIMENTAL],
+  ])("prints the topic for %j", async (argv, expected) => {
+    const captured = captureIo();
+
+    expect(await runCli(argv, captured.io)).toBe(0);
+    expect(captured.stdout.join("\n")).toBe(expected);
+    expect(captured.stderr).toEqual([]);
+  });
+
+  it("lists every non-experimental command in vapi help all", async () => {
+    const captured = captureIo();
+
+    expect(await runCli(["help", "all"], captured.io)).toBe(0);
+    const text = captured.stdout.join("\n");
+
+    expect(text.startsWith("vAPI Network")).toBe(true);
+    expect(text).toContain("vapi fund [--amount <usd>] [--account <name>] [--json]");
+    expect(text).toContain("vapi accounts [--all] [--json]");
+    expect(text).toContain("vapi publish list [--json]");
+    expect(text).not.toContain("vapi accounts distribute");
+    expect(text).not.toContain("vapi agent create");
+  });
+
+  it("lists agent, swarm, send, sweep and accounts distribute in vapi help experimental", async () => {
+    const captured = captureIo();
+
+    expect(await runCli(["help", "experimental"], captured.io)).toBe(0);
+    const text = captured.stdout.join("\n");
+
+    expect(text.startsWith("vAPI Network")).toBe(true);
+    for (const usage of [
+      "vapi agent create <name>",
+      "vapi swarm create <name>",
+      "vapi send <amount>",
+      "vapi sweep [<address>]",
+      "vapi accounts distribute <amount>",
+    ]) {
+      expect(text).toContain(usage);
+    }
+    expect(text).not.toContain("vapi fund");
+  });
+
+  it("keeps --json help output free of the mark and names the topic", async () => {
     const captured = captureIo();
 
     expect(await runCli(["help", "--json"], captured.io)).toBe(0);
-    const value = JSON.parse(captured.stdout[0]!) as { command: string; help: string };
-    expect(value.command).toBe("help");
+    const value = JSON.parse(captured.stdout[0]!) as {
+      command: string;
+      topic: string;
+      help: string;
+    };
+    expect(value).toEqual({ command: "help", topic: "main", help: HELP });
     expect(value.help.startsWith("vAPI Network")).toBe(true);
     expect(captured.stdout[0]).not.toContain("\u2588");
+  });
+
+  it.each([
+    ["all", HELP_ALL],
+    ["experimental", HELP_EXPERIMENTAL],
+  ])("returns the %s topic as JSON", async (topic, help) => {
+    const captured = captureIo();
+
+    expect(await runCli(["help", topic, "--json"], captured.io)).toBe(0);
+    expect(JSON.parse(captured.stdout[0]!)).toEqual({ command: "help", topic, help });
+  });
+
+  it.each([
+    [["help", "nonsense"], 'Unknown help topic "nonsense"'],
+    [["help", "all", "extra"], "help all does not accept arguments."],
+  ])("refuses %j as a usage error", async (argv, message) => {
+    const human = captureIo();
+    expect(await runCli(argv, human.io)).toBe(2);
+    expect(human.stdout).toEqual([]);
+    expect(human.stderr.join("\n")).toContain(message);
+
+    const json = captureIo();
+    expect(await runCli([...argv, "--json"], json.io)).toBe(2);
+    expect(JSON.parse(json.stdout[0]!)).toMatchObject({ error: expect.stringContaining(message) });
   });
 });
 

@@ -7,14 +7,14 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import type { InspectToolResult } from "../tools/inspect.js";
-import { accountsSend } from "./accounts.js";
+import type { InspectToolResult } from "../tools/call/inspect.js";
+import { accountsSend } from "../tools/experimental/accounts.js";
 import { callInspect, callPay, callSearch } from "./call.js";
 import { createRunState, inspectionCacheKey, type ActionContext } from "./context.js";
 import { defineAction } from "./define.js";
 import { checkAction } from "./policy.js";
 import { ActionDeclinedError, runAction } from "./register.js";
-import { swarmAllocate, swarmDelegate } from "./swarm-agent.js";
+import { swarmAllocate, swarmDelegate } from "../tools/experimental/swarm-agent.js";
 import {
   swarmAdd,
   swarmDissolve,
@@ -22,7 +22,7 @@ import {
   swarmLeave,
   swarmRebalance,
   swarmSetup,
-} from "./swarm.js";
+} from "../tools/experimental/swarm.js";
 
 describe("action payment policy", () => {
   it.each([

@@ -91,8 +91,8 @@ Staged replacement of a committed bounty entry remains available through the hos
 Pool admission and membership need authenticated schemas and signed claim handling.
 Hosted dry-run previews and raw hosted signing-intent handover are also outside the local API.
 
-The implemented local surfaces are in [task CLI](../packages/cli/src/task.ts),
-[V2 CLI](../packages/cli/src/task-v2.ts), [jury CLI](../packages/cli/src/task-jury.ts),
+The implemented local surfaces are in [task CLI](../packages/cli/src/commands/task/task.ts),
+[V2 CLI](../packages/cli/src/commands/task/task-v2.ts), [jury CLI](../packages/cli/src/commands/task/task-jury.ts),
 [core transport](../packages/core/src/tasks/client.ts),
 [V2 writes](../packages/core/src/tasks/v2-write.ts),
 [V2 executor](../packages/core/src/tasks/v2-execution.ts),

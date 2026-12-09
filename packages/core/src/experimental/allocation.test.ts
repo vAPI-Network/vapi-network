@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { planAllocation } from "./allocation.js";
-import {
-  AllocationError,
-  RELAY_MAX_PER_TRANSFER_ATOMIC,
-  type AllocationPlan,
-} from "./allocation.js";
+import { planAllocation, type AllocationPlan } from "./allocation.js";
+import { AllocationError, RELAY_MAX_PER_TRANSFER_ATOMIC } from "../pay/movement-amounts.js";
 
 const POLICY = {
   balanceAtomic: 100_000_000n,

@@ -3,7 +3,7 @@ import { getAddress } from "viem";
 
 import { agentSecretAccounts } from "./agent-link.js";
 import type { SecretStore } from "../wallet/secret-store.js";
-import { fetchSiblings, SiblingsError, type SiblingsResult } from "../experimental/siblings.js";
+import { fetchSiblings, SiblingsError, type SiblingsResult } from "./siblings.js";
 import type { WalletName, WalletStore } from "../wallet/wallet-store.js";
 
 export type WalletLinkState = "linked" | "not_linked" | "revoked";

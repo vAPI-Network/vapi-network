@@ -1,4 +1,4 @@
-export { HELP, runCli } from "./cli.js";
+export { HELP, HELP_ALL, HELP_EXPERIMENTAL, runCli } from "./cli.js";
 export type { CliDependencies, CliIo } from "./cli-context.js";
 export { runCliWithUpdateCheck } from "./update-check.js";
 export {
@@ -7,4 +7,4 @@ export {
   resolveRuntime,
   runtimeForKind,
   type LocalRuntimeOptions,
-} from "./runtime-local.js";
+} from "./commands/experimental/index.js";

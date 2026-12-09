@@ -1,7 +1,7 @@
 import type { MarketplaceDiscoveryPage } from "@vapi-network/core";
 
-import type { CallToolResult } from "../tools/call.js";
-import type { InspectToolResult } from "../tools/inspect.js";
+import type { CallToolResult } from "../tools/call/call.js";
+import type { InspectToolResult } from "../tools/call/inspect.js";
 
 export type HintSurface = "cli" | "mcp" | "agent";
 

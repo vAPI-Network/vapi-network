@@ -7,16 +7,20 @@ export {
   type CallToolResult,
   type VapiServerOptions,
 } from "./server.js";
-export { inspectService, type InspectToolInput, type InspectToolResult } from "./tools/inspect.js";
-export { VapiCallError } from "./tools/call.js";
+export {
+  inspectService,
+  type InspectToolInput,
+  type InspectToolResult,
+} from "./tools/call/index.js";
+export { VapiCallError } from "./tools/call/index.js";
 export {
   resolveServiceEndpoint,
   resolveServiceListing,
   searchMarketplace,
   type MarketplaceSearchInput,
-} from "./tools/search.js";
-export { getWallet, type WalletAddresses, type WalletBalance } from "./tools/wallet.js";
-export { readWalletStatus, type WalletLinkStatus } from "./tools/status.js";
+} from "./tools/call/index.js";
+export { getWallet, type WalletAddresses, type WalletBalance } from "./tools/wallet/index.js";
+export { readWalletStatus, type WalletLinkStatus } from "./tools/wallet/index.js";
 export {
   WalletSession,
   type SessionWallet,
@@ -33,8 +37,8 @@ export {
   type FundingDecision,
   type PayDecision,
   type ReleaseDecision,
-} from "./agent/guards.js";
-export { createAgentRunDeps } from "./agent/deps.js";
+} from "./actions/guards.js";
+export { createAgentRunDeps } from "./tools/experimental/index.js";
 export {
   assessSwarmMembers,
   memberBudgetAtomic,
@@ -50,7 +54,7 @@ export {
   type SwarmRunMemberResult,
   type SwarmRunMode,
   type SwarmRunResult,
-} from "./agent/swarm-run.js";
+} from "./tools/experimental/index.js";
 export {
   listRunRecords,
   readRunRecord,
@@ -80,7 +84,7 @@ export {
   type RuntimeMember,
   type RuntimeRun,
   type RuntimeStatus,
-} from "./agent/runtime.js";
+} from "./tools/experimental/index.js";
 export {
   loopActionsFor,
   loopToolsForProfile,
@@ -89,13 +93,13 @@ export {
   type RunAgentDeps,
   type RunAgentResult,
   type SwarmRunContext,
-} from "./agent/run.js";
+} from "./tools/experimental/index.js";
 export {
   accountsSend,
   accountsSendInputSchema,
   accountsSendOutputSchema,
   type AccountsSendInput,
-} from "./actions/accounts.js";
+} from "./tools/experimental/index.js";
 export {
   callInspect,
   callInspectInputSchema,
@@ -122,17 +126,19 @@ export {
 export {
   createRunState,
   inspectionCacheKey,
-  type AccountsPort,
   type ActionContext,
   type ActionRunState,
   type ActionSurface,
   type CallPort,
-  type SwarmRunActionInput,
-  type SwarmRunActionResult,
-  type SwarmRunsInput,
-  type SwarmRunsResult,
   type SwarmRunScope,
 } from "./actions/context.js";
+export type {
+  AccountsPort,
+  SwarmRunActionInput,
+  SwarmRunActionResult,
+  SwarmRunsInput,
+  SwarmRunsResult,
+} from "./tools/experimental/index.js";
 export {
   defineAction,
   toLoopName,
@@ -143,12 +149,11 @@ export {
 export { checkAction, exactUsdcPrice, type PolicyDecision } from "./actions/policy.js";
 export {
   ActionDeclinedError,
-  actions,
   agentToolNames,
-  findAction,
   registeredAgentProfileSchema,
   runAction,
 } from "./actions/register.js";
+export { findAction, registeredActions as actions } from "./tools/experimental/index.js";
 export {
   attachedSwarmRunOutputSchema,
   detachedRunSummarySchema,
@@ -162,7 +167,7 @@ export {
   swarmAgentActions,
   type SwarmAllocateResult,
   type SwarmDelegateResult,
-} from "./actions/swarm-agent.js";
-export { createAccountsPort, type CreateAccountsPortOptions } from "./tools/accounts.js";
+} from "./tools/experimental/index.js";
+export { createAccountsPort, type CreateAccountsPortOptions } from "./tools/experimental/index.js";
 
 export { createHostedTasksClient } from "./tasks-client.js";
