@@ -1,0 +1,40 @@
+# Pool through local MCP
+
+These are the local MCP tool calls for the [pool steps](./README.md), run with `mcp-call.ts` from the repository root. Replace `poster` with your wallet name and `<id>` with the pool ID.
+
+On Base mainnet vAPI refuses new pools with `shape_unavailable` for now. The calls after the post work on a pool funded earlier.
+
+## Poster posts and funds
+
+Local MCP cannot grant approval. Funding 1 USDC is above the default 0.50 USD threshold, so raise it in your own terminal first with `vapi accounts caps poster --approve-above 1 --yes`.
+
+```sh
+node --experimental-strip-types examples/tasks/mcp-call.ts tasks.post \
+  '{"wallet":"poster","title":"Starter kit pool","brief":"Post a public link that says hello from the vAPI starter kit and claim the reward.","shape":"pool","rewardPerClaim":"0.25","budget":"1","gate":"open","verifier":"poster","openCheck":"vapi-id","deadline":"2d","fund":true}'
+```
+
+## Claimants claim on the website
+
+This step has no MCP call. Each claimant signs in on vapinetwork.ai with their own wallet as its own account and claims with proof.
+
+## Poster reads the claims
+
+```sh
+node --experimental-strip-types examples/tasks/mcp-call.ts tasks.pool-claims '{"id":"<id>","wallet":"poster"}'
+```
+
+## Poster pays one claim
+
+```sh
+node --experimental-strip-types examples/tasks/mcp-call.ts tasks.claim \
+  '{"id":"<id>","wallet":"poster","action":"pay","claimant":"0xClaimant"}'
+```
+
+## Poster closes the pool
+
+The unused budget goes back to the poster.
+
+```sh
+node --experimental-strip-types examples/tasks/mcp-call.ts tasks.cancel \
+  '{"id":"<id>","wallet":"poster","scope":"pool"}'
+```

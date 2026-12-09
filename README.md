@@ -158,7 +158,7 @@ tool that creates or retires a Call registry listing. The tool list is in [docs/
 
 Every command, option and exit code is in the [CLI reference](./docs/cli.md).
 Configuration, funding, networks and bug reports are in
-[docs/configuration.md](./docs/configuration.md). Two runnable SDK examples are in [examples/](./examples).
+[docs/configuration.md](./docs/configuration.md). Runnable SDK examples are in [examples/](./examples), including a [Tasks starter kit](./examples/tasks) that runs a task, a bounty and a pool step by step.
 When something fails, start with [docs/troubleshooting.md](./docs/troubleshooting.md).
 The full list of guides is in [docs/README.md](./docs/README.md).
 
@@ -196,6 +196,7 @@ To create a provider profile, supply a name, a bio and at least one skill.
 
 The [Tasks guide](./docs/tasks.md) covers launch rules, addresses and recovery.
 The [coverage table](./docs/tasks-coverage.md) lists hosted actions still missing from the client.
+The [Tasks starter kit](./examples/tasks) runs each shape step by step through the CLI, the SDK and local MCP.
 
 ## Packages
 

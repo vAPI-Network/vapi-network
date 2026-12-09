@@ -15,6 +15,7 @@ sentence under it is the summary shown on the
 ### Added
 
 - A Tasks poster can ask a worker with a pending offer to sign award consent from the client: `vapi task award <id> --worker <addr> --action request-consent`, SDK `requestAwardConsentTask` and MCP `tasks.award` with `action: "request-consent"`. It matches "Ask to sign" on the website, signs nothing and moves no money. A worker who was not invited directly can sign only after this request: the worker then runs `vapi task sign <id> --action award-consent` and the poster awards while that consent lasts (up to 30 minutes, never past the award cutoff). `vapi task pending` and MCP `tasks.pending` now list the `request-consent` and `sign-consent` prompts instead of dropping them.
+- A Tasks starter kit in `examples/tasks` runs a task, a bounty and a pool step by step: a CLI script, an SDK script and the local MCP calls per shape, each printing what happened and the BaseScan link of any transaction. It marks the worker steps that only work on vapinetwork.ai, because vAPI refuses offers, new bounty entries and pool claims from a `vapi login` agent link with `provider_owner_wallet_required`.
 
 ### Fixed
 
