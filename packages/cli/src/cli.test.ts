@@ -192,10 +192,7 @@ describe("CLI JSON output", () => {
       }),
     ).toBe(2);
     expect(captured.stdout).toEqual([]);
-    expect(captured.stderr).toEqual([
-      "vapi init is now vapi setup.",
-      "Solana keys are not part of the device vault yet.",
-    ]);
+    expect(captured.stderr).toEqual(["Solana keys are not part of the device vault yet."]);
   });
 
   it("writes the public Arc mainnet config when requested", async () => {
@@ -249,7 +246,6 @@ describe("CLI JSON output", () => {
 
     expect(await runCli(["init", "--networks", "base,foo"], captured.io)).toBe(2);
     expect(captured.stderr).toEqual([
-      "vapi init is now vapi setup.",
       "--networks supports base and arc; Solana vault setup is unavailable.",
     ]);
   });

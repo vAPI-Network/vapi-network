@@ -5,6 +5,7 @@ import {
   ARC_MAINNET_CAIP2,
   DEFAULT_WALLET_NAME,
   MAX_RESTORE_ACCOUNTS,
+  activeAgentMarker,
   chooseSecretBackend,
   enableDefaultNetwork,
   getVapiPaths,
@@ -85,7 +86,8 @@ export async function setupCommand(
     throw error;
   }
   if (parsed.positionals.length > 0) throw new UsageError(PRIVATE_KEY_ARGV_REFUSAL);
-  const interactive = !json && isInteractive(dependencies);
+  const env = getEnvironment(dependencies);
+  const interactive = !json && isInteractive(dependencies) && activeAgentMarker(env) === undefined;
   if (importing && !(interactive && isStdinInteractive(dependencies))) {
     throw new Error(
       "Importing a private key needs an interactive terminal. Run vapi setup --import.",
@@ -125,7 +127,6 @@ export async function setupCommand(
   // Check vault setup requirements before asking for a recovery phrase.
   // Device-key creation also uses this core chooser for any home without a pin.
   if (!(await fileExists(vaultPath))) {
-    const env = getEnvironment(dependencies);
     const os =
       dependencies.secretBackendProbe ??
       (dependencies.secretStore === undefined ? osSecretStore({ env }) : undefined);

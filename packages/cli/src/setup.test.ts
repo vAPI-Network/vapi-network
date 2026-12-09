@@ -163,12 +163,13 @@ describe("vapi setup", () => {
       const env = { VAPI_VAULT_PASSWORD: "correct horse battery", CLAUDECODE: "1" };
       process.env.VAPI_VAULT_PASSWORD = env.VAPI_VAULT_PASSWORD;
       const captured = captureIo();
-      const prompts = scriptedPrompts({ [SETUP_CHOICE]: "new", [LINK_CHOICE]: "n" });
+      const prompts = scriptedPrompts({});
+      const link = linkMocks();
 
       expect(
         await runCliWithDependencies(["setup", "--no-cloud-backup"], captured.io, {
           ...baseDependencies(),
-          agentLink: linkMocks().operations,
+          agentLink: link.operations,
           prompts: prompts.prompts,
           secretBackendProbe: brokenLinuxStore(),
           interactive,
@@ -181,7 +182,8 @@ describe("vapi setup", () => {
         "Recovery phrase: run vapi backup yourself in a terminal to see it.",
       );
       expect(captured.stdout.join("\n")).not.toContain("These 12 words restore this wallet");
-      expect(prompts.prompted).toEqual(interactive ? [SETUP_CHOICE, LINK_CHOICE] : []);
+      expect(prompts.prompted).toEqual([]);
+      expect(link.start).not.toHaveBeenCalled();
       expectNoSecretLeak(captured);
     },
     15_000,

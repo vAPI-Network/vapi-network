@@ -126,8 +126,9 @@ vapi setup --import
 ```
 
 Linking to your vAPI account is optional. Choose no or pass `--no-link` to keep
-the wallet local. Setup skips all prompts with `--json` or without a terminal.
-It attempts to link in those modes only when you pass `--yes` without `--no-link`.
+the wallet local. Setup skips prompts in JSON mode, without a terminal, or when
+it detects an agent. It links in these cases only when you pass `--yes` without
+`--no-link`.
 You can link later if you skip the link or the service is unreachable.
 
 ```sh

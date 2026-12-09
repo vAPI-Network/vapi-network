@@ -438,8 +438,8 @@ export async function runCli(
         break;
       case "init":
       case "setup":
-        if (command === "init") io.stderr("vapi init is now vapi setup.");
         await setupCommand(args.slice(1), json, io, dependencies);
+        if (command === "init") io.stderr("vapi init is now vapi setup.");
         exitCode = 0;
         break;
       case "wallet":

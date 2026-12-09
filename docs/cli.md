@@ -199,9 +199,9 @@ vapi sweep <your-address> --asset eth
 
 Setup asks whether to create or restore a wallet when no vault exists.
 Use `--import` to type a private key at a hidden prompt in your terminal.
-Use `--no-link` to keep the wallet local. With `--json` or without a terminal,
-setup prompts for nothing and tries to link only if you pass `--yes` without
-`--no-link`.
+Use `--no-link` to keep the wallet local. Setup skips prompts in JSON mode,
+without a terminal, or when it detects an agent. In these cases it tries to link
+only if you pass `--yes` without `--no-link`.
 
 ```sh
 vapi setup --yes --no-link --json
