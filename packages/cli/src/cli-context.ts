@@ -94,12 +94,20 @@ type CodeProcessSignals = {
   removeListener(signal: NodeJS.Signals, listener: () => void): unknown;
 };
 
+export type LoginFlowOptions = {
+  routerAllowanceUsd?: number;
+  home?: string;
+  apiBase?: string;
+  allowUnavailableService?: boolean;
+};
+
 /** The device-link flow `vapi code install` runs when the account is not linked yet. */
 type LoginFlow = (
   argv: string[],
   json: boolean,
   io: CliIo,
   dependencies: CliDependencies,
+  options?: LoginFlowOptions,
 ) => Promise<void>;
 
 export type McpInstallProcessResult = {

@@ -2,11 +2,17 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import { assertPublicUrl, createPublicFetch, getDefaultConfig } from "@vapi-network/core";
 
-import { commandFetch, loadCommandFetch } from "./cli-context.js";
+import {
+  commandFetch,
+  loadCommandFetch,
+  type CliDependencies,
+  type LoginFlowOptions,
+} from "./cli-context.js";
+import { runLoginFlow } from "./commands/login/index.js";
 
 // The helper's only seam is the options it gives the guard; the guard then runs
 // with a lookup that answers like a local proxy's fake-IP DNS, so no socket opens.
@@ -93,5 +99,13 @@ describe("loadCommandFetch", () => {
 
     expect(await loadCommandFetch({ fetchImpl }, "/nonexistent/vapi/config.json")).toBe(fetchImpl);
     expect(createPublicFetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("injected login flow", () => {
+  it("accepts the same options as runLoginFlow", () => {
+    type InjectedLogin = NonNullable<NonNullable<CliDependencies["code"]>["login"]>;
+    const login: InjectedLogin = runLoginFlow;
+    expectTypeOf(login).parameter(4).toEqualTypeOf<LoginFlowOptions | undefined>();
   });
 });

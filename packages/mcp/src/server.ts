@@ -377,7 +377,8 @@ function appViewResource({ view, uri }: { view: ViewName; uri: string }, origin:
   };
 }
 
-class VapiMcpServer implements ToolRegistrar {
+/** @public Named in emitted declarations of createVapiServer callers. */
+export class VapiMcpServer implements ToolRegistrar {
   readonly #tools = new Map<string, StoredTool>();
   readonly #onClose: (() => void) | undefined;
   #stdio: Interface | undefined;

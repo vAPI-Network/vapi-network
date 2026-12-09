@@ -26,6 +26,7 @@ import {
   loadCommandFetch,
   type CliDependencies,
   type CliIo,
+  type LoginFlowOptions,
 } from "../../cli-context.js";
 import { fetchWalletIdentity, formatIdentityLines } from "./identity.js";
 import { openInBrowser } from "../../platform.js";
@@ -47,12 +48,7 @@ export async function runLoginFlow(
   json: boolean,
   io: CliIo,
   dependencies: CliDependencies,
-  options: {
-    routerAllowanceUsd?: number;
-    home?: string;
-    apiBase?: string;
-    allowUnavailableService?: boolean;
-  } = {},
+  options: LoginFlowOptions = {},
 ): Promise<void> {
   const parsed = parseArguments(argv, {
     valueOptions: new Set([WALLET_OPTION, "--label"]),
