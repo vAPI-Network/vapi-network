@@ -19,7 +19,7 @@ import {
   withAgentCredentialLock,
 } from "@vapi-network/core/agent-link";
 
-import { parseArguments } from "../../args.js";
+import { parseArguments, WALLET_OPTION } from "../../args.js";
 import {
   commandFetch,
   getEnvironment,
@@ -31,8 +31,6 @@ import { fetchWalletIdentity, formatIdentityLines } from "./identity.js";
 import { openInBrowser } from "../../platform.js";
 import { registryBaseUrl } from "../../registry.js";
 import { getSecretStore, targetWallet, unlockTarget } from "../../wallet-session.js";
-
-const WALLET_OPTION = "--wallet";
 
 export async function loginCommand(
   argv: string[],

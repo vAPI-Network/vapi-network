@@ -46,7 +46,14 @@ import {
   type TaskPolicy,
 } from "@vapi-network/core/tasks";
 
-import { parseArguments, parseInitNetworks, requiredPositional, UsageError } from "../../args.js";
+import {
+  ACCOUNT_OPTION,
+  parseArguments,
+  parseInitNetworks,
+  requiredPositional,
+  UsageError,
+  WALLET_OPTION,
+} from "../../args.js";
 import { baseUsdcBalanceReader } from "../../balance-reader.js";
 import {
   getEnvironment,
@@ -54,6 +61,7 @@ import {
   isInteractive,
   isStdinInteractive,
   loadCommandFetch,
+  output,
   type CliDependencies,
   type CliIo,
 } from "../../cli-context.js";
@@ -66,14 +74,15 @@ import {
   confirmWalletName,
   getSecretStore,
   openWalletStore,
+  outputForWallet,
   recordAudit,
+  SOLANA_VAULT_UNAVAILABLE,
   targetWallet,
   unlockTarget,
+  walletHeader,
 } from "../../wallet-session.js";
 import { CUSTODY_NOTICE, showRecoveryPhrase } from "./recovery-phrase.js";
 
-const ACCOUNT_OPTION = "--account";
-const WALLET_OPTION = "--wallet";
 const ACCOUNTS_USAGE =
   "Usage: vapi accounts [list|add|import|rename|use|remove|restore|caps|distribute] …";
 const ADD_USAGE = "Usage: vapi accounts add <name> [--label <text>] [--no-link] [--json]";
@@ -83,7 +92,6 @@ export const PRIVATE_KEY_ARGV_REFUSAL =
   "Private keys never go in argv. Use the private-key prompt, --key-file, or --keystore.";
 const WALLET_ALIAS_NOTICE = "vapi wallet is now vapi accounts.";
 const LEGACY_NOTICE = "vapi accounts --enable is a legacy form and will move in a later release.";
-const SOLANA_VAULT_UNAVAILABLE = "Solana keys are not part of the device vault yet.";
 const REMOVE_NEEDS_TERMINAL =
   "Removing an account needs a terminal, so a person can type its name. Run vapi accounts remove yourself, or pass --force.";
 const SIBLINGS_LOGIN_HINT = "Link an account to see accounts on other devices: vapi login";
@@ -1213,35 +1221,6 @@ function printCancellation(movement: Movement, json: boolean, io: CliIo): void {
     }
   }
   io.stdout(`Check current balances before moving funds again: ${balanceCheck}.`);
-}
-
-function output(io: CliIo, json: boolean, value: unknown, human: string): void {
-  io.stdout(json ? JSON.stringify(value) : human);
-}
-
-function outputForWallet(
-  io: CliIo,
-  json: boolean,
-  target: { name: string; address?: string },
-  value: Record<string, unknown>,
-  human: string,
-): void {
-  if (json) {
-    io.stdout(JSON.stringify({ wallet: target.name, ...value }));
-    return;
-  }
-  io.stdout(
-    target.address === undefined
-      ? `Wallet: ${target.name}`
-      : `Wallet: ${target.name} (${target.address})`,
-  );
-  io.stdout(human);
-}
-
-function walletHeader(target: { name: string; address?: string }): string {
-  return target.address === undefined
-    ? `Wallet: ${target.name}`
-    : `Wallet: ${target.name} (${target.address})`;
 }
 
 function formatNetworkAccounts(accounts: readonly AccountInfo[]): string {

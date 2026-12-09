@@ -106,7 +106,14 @@ export const CORE_REEXPORT_BARRELS = [
 
 export default tseslint.config(
   {
-    ignores: ["**/coverage/**", "**/dist/**", "**/node_modules/**", "**/publish/**", "_import/**"],
+    ignores: [
+      ".context/**",
+      "**/coverage/**",
+      "**/dist/**",
+      "**/node_modules/**",
+      "**/publish/**",
+      "_import/**",
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.strict,

@@ -565,7 +565,7 @@ export async function runCli(
         throw new UsageError(`Unknown command ${JSON.stringify(command)}. Run vapi help.`);
     }
     if ((exitCode === 0 || shouldAutoUploadAfterFailure(args)) && shouldAutoUploadBackup(args)) {
-      await autoUploadBackup(io, json, dependencies);
+      await autoUploadBackup(io, dependencies);
     }
     return exitCode;
   } catch (error) {
@@ -645,7 +645,7 @@ export async function runCli(
       }
     }
     if (shouldAutoUploadAfterFailure(argv.filter((argument) => argument !== "--json"))) {
-      await autoUploadBackup(io, json, dependencies);
+      await autoUploadBackup(io, dependencies);
     }
     return code;
   }
