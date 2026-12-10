@@ -37,12 +37,17 @@ export const supportReportTool = {
   outputSchema: supportReportResultSchema,
 };
 
-/** `support.report`: writes the report locally and uploads it only when `send` is true. */
+/**
+ * `support.report`: writes the report locally and uploads it only when `send`
+ * is true. `paths` is read on every call.
+ */
 export function createSupportReportTool(options: {
   fetchImpl: typeof fetch;
   allowPrivateNetwork?: boolean | undefined;
-  receiptsPath?: string | undefined;
-  reportsDirectory?: string | undefined;
+  paths: {
+    readonly receiptsPath?: string | undefined;
+    readonly reportsDirectory?: string | undefined;
+  };
 }): (input: {
   message: string;
   includeAddresses?: boolean | undefined;
@@ -54,8 +59,10 @@ export function createSupportReportTool(options: {
         message: input.message,
         includeAddresses: input.includeAddresses,
         send: input.send,
-        receiptsPath: options.receiptsPath ?? getVapiPaths().receipts,
-        ...(options.reportsDirectory ? { reportsDirectory: options.reportsDirectory } : {}),
+        receiptsPath: options.paths.receiptsPath ?? getVapiPaths().receipts,
+        ...(options.paths.reportsDirectory
+          ? { reportsDirectory: options.paths.reportsDirectory }
+          : {}),
         fetchImpl: options.fetchImpl,
         allowPrivateNetwork: options.allowPrivateNetwork,
       }),

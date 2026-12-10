@@ -96,19 +96,18 @@ export const receiptsStatsTool = {
 
 type LedgerInput = { wallet?: string | undefined; allWallets?: boolean | undefined };
 
-/**
- * Read-only views over the local receipt and search ledgers. Paths default to
- * the vAPI home at call time, so a changed `VAPI_HOME` is picked up.
- */
-export function createReceiptsTools(options: {
-  session: WalletSession;
-  receiptsPath?: string | undefined;
-  searchesPath?: string | undefined;
-}): {
+/** Ledger path overrides, read on every call; unset paths fall back to the vAPI home at call time. */
+type LedgerPaths = {
+  readonly receiptsPath?: string | undefined;
+  readonly searchesPath?: string | undefined;
+};
+
+/** Read-only views over the local receipt and search ledgers. */
+export function createReceiptsTools(options: { session: WalletSession; paths: LedgerPaths }): {
   list(input: LedgerInput & { limit?: number | undefined }): Promise<ToolResult>;
   stats(input: LedgerInput & { range?: StatsRange | undefined }): Promise<ToolResult>;
 } {
-  const { session } = options;
+  const { session, paths: overrides } = options;
   /** The wallet a ledger view is filtered by, or null for every wallet. */
   const ledgerWallet = async (input: LedgerInput): Promise<string | null> =>
     input.allWallets === true ? null : (await session.resolveLatest(input.wallet)).name;
@@ -119,7 +118,7 @@ export function createReceiptsTools(options: {
         const wallet = await ledgerWallet(input);
         return {
           wallet,
-          receipts: await readReceipts(options.receiptsPath ?? getVapiPaths().receipts, {
+          receipts: await readReceipts(overrides.receiptsPath ?? getVapiPaths().receipts, {
             ...(input.limit === undefined ? {} : { limit: input.limit }),
             ...(wallet === null ? {} : { wallet }),
           }),
@@ -132,10 +131,10 @@ export function createReceiptsTools(options: {
         return {
           wallet,
           ...aggregateStats({
-            receipts: await readReceipts(options.receiptsPath ?? paths.receipts, {
+            receipts: await readReceipts(overrides.receiptsPath ?? paths.receipts, {
               ...(wallet === null ? {} : { wallet }),
             }),
-            searches: await readSearchEvents(options.searchesPath ?? paths.searches),
+            searches: await readSearchEvents(overrides.searchesPath ?? paths.searches),
             range: input.range ?? "24h",
           }),
         };

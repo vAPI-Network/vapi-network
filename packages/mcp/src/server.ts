@@ -731,11 +731,7 @@ export function createVapiServer(options: VapiServerOptions = {}) {
     accountsView.balance,
   );
 
-  const receipts = createReceiptsTools({
-    session,
-    receiptsPath: options.receiptsPath,
-    searchesPath: options.searchesPath,
-  });
+  const receipts = createReceiptsTools({ session, paths: options });
   server.registerTool("receipts.list", receiptsListTool, receipts.list);
   server.registerTool("receipts.stats", receiptsStatsTool, receipts.stats);
   server.registerTool(
@@ -744,8 +740,7 @@ export function createVapiServer(options: VapiServerOptions = {}) {
     createSupportReportTool({
       fetchImpl: guardedFetch,
       allowPrivateNetwork: config.allowPrivateNetwork,
-      receiptsPath: options.receiptsPath,
-      reportsDirectory: options.reportsDirectory,
+      paths: options,
     }),
   );
 
