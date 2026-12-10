@@ -18,7 +18,7 @@ import {
 } from "@solana-program/token";
 
 import type { LookupFn } from "../pay/net-guard.js";
-import { discardBody } from "../http-response.js";
+import { discardBody, readBoundedBytes } from "../http-response.js";
 import { createPublicFetch } from "../pay/net-guard.js";
 import type { ConfiguredNetwork } from "../pay/networks.js";
 import { requireRpcUrl, SOLANA_MAINNET_USDC, USDC_DECIMALS } from "../pay/networks.js";
@@ -280,26 +280,10 @@ async function solanaRpcCall<T>(
 }
 
 async function readBoundedRpcJson(response: Response): Promise<unknown> {
-  if (!response.body) throw new Error("Solana RPC response body is empty.");
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  while (true) {
-    const next = await reader.read();
-    if (next.done) break;
-    length += next.value.byteLength;
-    if (length > MAX_RPC_RESPONSE_BYTES) {
-      await reader.cancel();
-      throw new Error(`Solana RPC response exceeds ${MAX_RPC_RESPONSE_BYTES} bytes.`);
-    }
-    chunks.push(next.value);
-  }
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
+  const bytes = await readBoundedBytes(response, MAX_RPC_RESPONSE_BYTES, {
+    tooLarge: () => new Error(`Solana RPC response exceeds ${MAX_RPC_RESPONSE_BYTES} bytes.`),
+  });
+  if (bytes === null) throw new Error("Solana RPC response body is empty.");
   try {
     return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
   } catch {

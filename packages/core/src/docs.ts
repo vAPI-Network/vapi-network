@@ -1,3 +1,4 @@
+import { readBoundedBytes } from "./http-response.js";
 import { createPublicFetch } from "./pay/net-guard.js";
 
 export const DEFAULT_DOCS_ORIGIN = "https://docs.vapinetwork.ai";
@@ -340,31 +341,10 @@ async function readCappedText(response: Response): Promise<string> {
   if (contentLength !== null && Number(contentLength) > DOCS_RESPONSE_MAX_BYTES) {
     throw responseTooLarge();
   }
-  if (response.body === null) return "";
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > DOCS_RESPONSE_MAX_BYTES) {
-        await reader.cancel();
-        throw responseTooLarge();
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(bytes);
+  const bytes = await readBoundedBytes(response, DOCS_RESPONSE_MAX_BYTES, {
+    tooLarge: responseTooLarge,
+  });
+  return bytes === null ? "" : new TextDecoder().decode(bytes);
 }
 
 function responseTooLarge(): DocsError {

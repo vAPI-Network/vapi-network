@@ -24,6 +24,7 @@ sentence under it is the summary shown on the
 - A Tasks poster can ask a worker with a pending offer to sign award consent from the client: `vapi task award <id> --worker <addr> --action request-consent`, SDK `requestAwardConsentTask` and MCP `tasks.award` with `action: "request-consent"`. It matches "Ask to sign" on the website, signs nothing and moves no money. A worker who was not invited directly can sign only after this request: the worker then runs `vapi task sign <id> --action award-consent` and the poster awards while that consent lasts (up to 30 minutes, never past the award cutoff). `vapi task pending` and MCP `tasks.pending` now list the `request-consent` and `sign-consent` prompts instead of dropping them.
 - A Tasks starter kit in `examples/tasks` runs a task, a bounty and a pool step by step: a CLI script, an SDK script and the local MCP calls per shape, each printing what happened and the BaseScan link of any transaction. It marks the worker steps that only work on vapinetwork.ai, because vAPI refuses offers, new bounty entries and pool claims from a `vapi login` agent link with `provider_owner_wallet_required`.
 
+- Core exports `readBoundedBytes` and `ResponseTooLargeError`. They read a response body up to a byte limit and cancel the stream past it. The x402 challenge, SIWX, Solana RPC and docs readers, MCP `call.pay`/`call.read` and `vapi call check` now share them instead of seven copies of the same loop.
 - `vapi setup` accepts `--yes` to accept defaults, `--no-link` to keep the wallet local, and `--import` to import the first wallet through a hidden private-key prompt.
 - MCP `wallet.status` reads the active wallet's address, link state and Base USDC balance when available.
 - SDK `client.wallet.status()` reads the selected wallet's current address and link state.
@@ -42,6 +43,7 @@ sentence under it is the summary shown on the
 
 - `vapi task submit --duration <dur>` and the MCP `tasks.submit` `durationSeconds` field sign a duration for a task or bounty posted without one. Before, every submission to such a task failed with `not_available` (#143). When the task has a duration, that duration is signed and a different one is refused.
 - `vapi swarm create` and MCP swarm setup no longer fail with "Unable to decrypt the vault with this device key." when a link approval reloads the wallet store during account creation. Wallet operations keep their vault key until they finish using it, and evicted keys are wiped as soon as their last user finishes.
+- An x402 challenge body over the 1 MiB limit no longer hangs the payment when the client keeps a clone of the response. The shared body reader cancels the stream without waiting for the other branch.
 - The `vapi status` Router hint and MCP `wallet.status` `next` now read `vapi router chat --model <id> "hello"`. The old hint failed with `Missing --model <id>.` The `next` command column is wider, so every hint keeps two spaces before its description.
 - The bundled client types `call.search` as `MarketplaceHit[]` instead of `unknown[]`, so SDK code no longer casts the hits.
 

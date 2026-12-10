@@ -1,5 +1,6 @@
 import { getAddress, type Address, type Hex } from "viem";
 
+import { readBoundedBytes } from "../http-response.js";
 import type { X402NetworkConfig } from "../pay/x402-networks.js";
 
 export const SIGN_IN_WITH_X = "sign-in-with-x";
@@ -374,26 +375,10 @@ function readOptionalString(
 }
 
 async function readBoundedJson(response: Response): Promise<unknown> {
-  if (!response.body) throw new Error("x402 SIWX response body is empty.");
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const next = await reader.read();
-    if (next.done) break;
-    total += next.value.byteLength;
-    if (total > MAX_CHALLENGE_BYTES) {
-      await reader.cancel();
-      throw new Error(`x402 SIWX response exceeds ${MAX_CHALLENGE_BYTES} bytes.`);
-    }
-    chunks.push(next.value);
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
+  const bytes = await readBoundedBytes(response, MAX_CHALLENGE_BYTES, {
+    tooLarge: () => new Error(`x402 SIWX response exceeds ${MAX_CHALLENGE_BYTES} bytes.`),
+  });
+  if (bytes === null) throw new Error("x402 SIWX response body is empty.");
   return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
 }
 
