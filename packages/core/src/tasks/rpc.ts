@@ -1,6 +1,6 @@
 import { createPublicClient, type PublicClient } from "viem";
 
-import type { AgentCashConfig } from "../config.js";
+import type { VapiConfig } from "../config.js";
 import {
   createChain,
   createNetworkHttpTransport,
@@ -10,7 +10,7 @@ import { TasksChainError } from "./chain-port.js";
 
 /** Resolve the server-selected Tasks deployment through guarded JSON-RPC. */
 export function createTasksRpcFor(
-  config: AgentCashConfig,
+  config: VapiConfig,
   options: NetworkTransportOptions & { env?: NodeJS.ProcessEnv } = {},
 ): (chainId: number) => PublicClient {
   const clients = new Map<number, PublicClient>();
