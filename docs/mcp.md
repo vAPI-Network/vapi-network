@@ -251,6 +251,45 @@ without changing the blocking limit. For account caps, `command` is the terminal
 For maximum price and run-budget caps, it is the `--max` or `--budget` flag to
 apply to the relevant command. The internal maximum-amount cap returns null.
 
+#### A call.search answer
+
+A live run on 10 December 2026, shortened to the first hit. The request:
+
+```json
+{ "name": "call.search", "arguments": { "query": "weather", "limit": 2 } }
+```
+
+The answer:
+
+```json
+{
+  "protocol": "vapi.marketplace.discovery/1",
+  "items": [
+    {
+      "ref": "https://agent-data-tools.revmesh2074.workers.dev/weather/forecast",
+      "card": {
+        "title": "agent-data-tools.revmesh2074.workers.dev/weather/forecast",
+        "byline": "x402 Bazaar",
+        "facts": [
+          { "label": "Price", "value": "$0.002" },
+          { "label": "Method", "value": "GET" }
+        ]
+      },
+      "kind": "api",
+      "execution": {
+        "mode": "direct",
+        "method": "GET",
+        "network": "eip155:8453",
+        "payable": true
+      }
+    }
+  ],
+  "hints": [
+    "Inspect before paying: call.inspect {\"id\":\"https://agent-data-tools.revmesh2074.workers.dev/weather/forecast\"}"
+  ]
+}
+```
+
 #### Experimental tools
 
 These tools are registered only when the MCP server starts with `VAPI_EXPERIMENTAL=1` in its environment, or when the vAPI home already holds agent or swarm state: a swarm file under `swarms/` or an agent profile under `agents/`. The check reads file names only and needs no passphrase. A server that cannot read that state registers them anyway, so an existing swarm keeps its tools. Without them, a call to one of these names returns the usual unknown-tool error.
@@ -297,45 +336,6 @@ Attached runs reload a member's local caps before each Call payment. Lowering
 caps through `accounts.caps` applies to the next payment in the active run.
 
 `accounts.send` moves USDC only to the owner or one of the owner's active accounts. It always applies the sending account's caps before signing, and vAPI pays the gas. An unknown result keeps the spend reserved and names the terminal command that continues the same authorization.
-
-#### A call.search answer
-
-A live run on 10 December 2026, shortened to the first hit. The request:
-
-```json
-{ "name": "call.search", "arguments": { "query": "weather", "limit": 2 } }
-```
-
-The answer:
-
-```json
-{
-  "protocol": "vapi.marketplace.discovery/1",
-  "items": [
-    {
-      "ref": "https://agent-data-tools.revmesh2074.workers.dev/weather/forecast",
-      "card": {
-        "title": "agent-data-tools.revmesh2074.workers.dev/weather/forecast",
-        "byline": "x402 Bazaar",
-        "facts": [
-          { "label": "Price", "value": "$0.002" },
-          { "label": "Method", "value": "GET" }
-        ]
-      },
-      "kind": "api",
-      "execution": {
-        "mode": "direct",
-        "method": "GET",
-        "network": "eip155:8453",
-        "payable": true
-      }
-    }
-  ],
-  "hints": [
-    "Inspect before paying: call.inspect {\"id\":\"https://agent-data-tools.revmesh2074.workers.dev/weather/forecast\"}"
-  ]
-}
-```
 
 ### Pool results and funding recovery
 
