@@ -410,9 +410,9 @@ function twoAccountLines(fixture: TwoAccountFixture): string[] {
     `  ${"researcher".padEnd(width)}  ${shortAddress(fixture.researcherAddress)}   ${"0.50 USDC".padEnd(10)}   Router today $0.00 of $1.00   caps $0.10 / $1.00 per day   ceiling 5 USDC   paused`,
     "",
     "Next",
-    `  ${"vapi pay <ref> --max 0.02".padEnd(34)}pay an API from main`,
-    `  ${'vapi router chat "hello"'.padEnd(34)}talk to a model on main's allowance`,
-    `  ${"vapi accounts add <name>".padEnd(34)}add an account`,
+    `  ${"vapi pay <ref> --max 0.02".padEnd(37)}  pay an API from main`,
+    `  ${'vapi router chat --model <id> "hello"'.padEnd(37)}  talk to a model on main's allowance`,
+    `  ${"vapi accounts add <name>".padEnd(37)}  add an account`,
   ];
 }
 

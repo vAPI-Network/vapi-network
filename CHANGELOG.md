@@ -42,6 +42,8 @@ sentence under it is the summary shown on the
 
 - `vapi task submit --duration <dur>` and the MCP `tasks.submit` `durationSeconds` field sign a duration for a task or bounty posted without one. Before, every submission to such a task failed with `not_available` (#143). When the task has a duration, that duration is signed and a different one is refused.
 - `vapi swarm create` and MCP swarm setup no longer fail with "Unable to decrypt the vault with this device key." when a link approval reloads the wallet store during account creation. Wallet operations keep their vault key until they finish using it, and evicted keys are wiped as soon as their last user finishes.
+- The `vapi status` Router hint and MCP `wallet.status` `next` now read `vapi router chat --model <id> "hello"`. The old hint failed with `Missing --model <id>.` The `next` command column is wider, so every hint keeps two spaces before its description.
+- The bundled client types `call.search` as `MarketplaceHit[]` instead of `unknown[]`, so SDK code no longer casts the hits.
 
 ### Removed
 

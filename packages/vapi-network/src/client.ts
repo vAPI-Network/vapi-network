@@ -24,6 +24,7 @@ import {
   type DocsAskResponse,
   type DocsReadResponse,
   type DocsSearchResponse,
+  type MarketplaceHit,
   type RouterPurchaseResult,
   type RouterModel,
   type ResolvedWallet,
@@ -84,7 +85,7 @@ export type VapiClient = {
     search(
       query: string,
       opts?: { network?: string; includeUnverified?: boolean },
-    ): Promise<unknown[]>;
+    ): Promise<MarketplaceHit[]>;
     inspect(ref: string): Promise<InspectToolResult>;
     pay(input: CallToolInput): Promise<CallToolResult>;
   };

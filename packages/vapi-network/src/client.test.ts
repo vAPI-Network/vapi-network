@@ -16,13 +16,14 @@ import {
   unlockProtectedVault,
   writeAgentProfile,
   type AgentLink,
+  type MarketplaceHit,
   type SecretStore,
   type SpendCaps,
 } from "@vapi-network/core";
 import { agentSecretAccounts } from "@vapi-network/core/agent-link";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
-import { createVapiClient } from "./client.js";
+import { createVapiClient, type VapiClient } from "./client.js";
 
 const PRIVATE_KEY = "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const PASSPHRASE = "test-only-passphrase";
@@ -50,6 +51,12 @@ afterEach(async () => {
 });
 
 describe("createVapiClient", () => {
+  it("types call.search hits as marketplace hits", () => {
+    expectTypeOf<Awaited<ReturnType<VapiClient["call"]["search"]>>>().toEqualTypeOf<
+      MarketplaceHit[]
+    >();
+  });
+
   it("documents wallet removal at the next major release", async () => {
     const source = await readFile(new URL("./client.ts", import.meta.url), "utf8");
     expect(source).toMatch(
