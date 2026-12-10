@@ -52,7 +52,8 @@ export class AgentLinkError extends Error {
       | "invalid_agent_signature"
       | "invalid_scope"
       | "not_linked"
-      | "http",
+      | "http"
+      | "invalid_response",
     message: string,
   ) {
     super(message);
@@ -103,7 +104,9 @@ export async function startDeviceLink(args: {
   if (!nonceResponse.ok) throw httpError("The vAPI sign-in nonce request failed.");
   const noncePayload = await responseRecord(nonceResponse);
   const nonce = stringField(noncePayload, "nonce");
-  if (nonce === undefined) throw httpError("The vAPI sign-in nonce response was invalid.");
+  if (nonce === undefined) {
+    throw new AgentLinkError("invalid_response", "The vAPI sign-in nonce response was invalid.");
+  }
 
   const message = createSiweMessage({
     domain: api.host,
@@ -920,6 +923,15 @@ function httpError(message: string): AgentLinkError {
   return new AgentLinkError("http", message);
 }
 
+/**
+ * The service answered with success but the body breaks the link protocol.
+ * Kept apart from `http` (unreachable or refused) because after the owner
+ * approves, a broken success must fail loudly instead of passing for an outage.
+ */
+function invalidResponseError(): AgentLinkError {
+  return new AgentLinkError("invalid_response", "The vAPI agent link response was invalid.");
+}
+
 function apiEndpoint(apiBase: string, path: string): string {
   return new URL(path, new URL(apiBase).origin).toString();
 }
@@ -935,11 +947,11 @@ async function responseRecord(response: Response): Promise<Record<string, unknow
     payload = await response.json();
   } catch {
     if (!response.ok) return {};
-    throw httpError("The vAPI agent link response was invalid.");
+    throw invalidResponseError();
   }
   if (!isRecord(payload)) {
     if (!response.ok) return {};
-    throw httpError("The vAPI agent link response was invalid.");
+    throw invalidResponseError();
   }
   return payload;
 }
@@ -960,19 +972,19 @@ function numberField(record: Record<string, unknown>, key: string): number | und
 
 function requiredString(record: Record<string, unknown>, key: string): string {
   const value = stringField(record, key);
-  if (value === undefined) throw httpError("The vAPI agent link response was invalid.");
+  if (value === undefined) throw invalidResponseError();
   return value;
 }
 
 function requiredNumber(record: Record<string, unknown>, key: string): number {
   const value = numberField(record, key);
-  if (value === undefined) throw httpError("The vAPI agent link response was invalid.");
+  if (value === undefined) throw invalidResponseError();
   return value;
 }
 
 function requiredOwner(record: Record<string, unknown>, key: string): `0x${string}` {
   const value = requiredString(record, key);
-  if (!value.startsWith("0x")) throw httpError("The vAPI agent link response was invalid.");
+  if (!value.startsWith("0x")) throw invalidResponseError();
   return value as `0x${string}`;
 }
 

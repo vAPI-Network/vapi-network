@@ -772,6 +772,49 @@ describe("vapi setup", () => {
     },
   );
 
+  it("keeps setup local when the link start answers with an invalid response", async () => {
+    const home = await temporaryHome("vapi-setup-link-invalid-start-");
+    const link = linkMocks();
+    link.start.mockRejectedValueOnce(
+      new AgentLinkError("invalid_response", "The vAPI agent link response was invalid."),
+    );
+    const captured = captureIo();
+
+    expect(
+      await runCli(["setup", "--yes", "--json"], captured.io, {
+        ...baseDependencies(),
+        agentLink: link.operations,
+      }),
+    ).toBe(0);
+
+    expect(JSON.parse(captured.stdout[0]!)).toMatchObject({ linked: false });
+    const store = await WalletStore.open(home, { secrets: testSecretStore(home) });
+    expect(store.entry("main")?.link).toBeUndefined();
+  });
+
+  it("fails setup when the token response after approval is invalid", async () => {
+    const home = await temporaryHome("vapi-setup-link-invalid-token-");
+    const link = linkMocks();
+    link.poll.mockRejectedValueOnce(
+      new AgentLinkError("invalid_response", "The vAPI agent link response was invalid."),
+    );
+    const captured = captureIo();
+
+    expect(
+      await runCli(["setup", "--yes", "--json"], captured.io, {
+        ...baseDependencies(),
+        agentLink: link.operations,
+      }),
+    ).toBe(1);
+
+    expect(JSON.parse(captured.stdout[0]!)).toEqual({
+      error: "The vAPI agent link response was invalid.",
+      exitCode: 1,
+    });
+    expect(await fileExists(join(home, "vault.json"))).toBe(true);
+    expectNoSecretLeak(captured);
+  });
+
   it("surfaces an HTTP-coded storage failure after device approval", async () => {
     const home = await temporaryHome("vapi-setup-link-storage-");
     const store = testSecretStore(home);

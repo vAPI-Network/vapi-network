@@ -512,8 +512,33 @@ describe("pollDeviceLink", () => {
           sleep: async () => undefined,
           now: () => 1_000,
         }),
-      ).rejects.toThrow("The vAPI agent link response was invalid.");
+      ).rejects.toMatchObject({
+        code: "invalid_response",
+        message: "The vAPI agent link response was invalid.",
+      });
     }
+  });
+
+  it("codes a successful token response without a refresh token as invalid_response", async () => {
+    const error = await pollDeviceLink({
+      apiBase: API_BASE,
+      start: deviceStart(),
+      fetchImpl: (async () =>
+        Response.json({
+          access_token: ACCESS_TOKEN,
+          expires_in: 3600,
+          scope: "mcp:call router.use",
+          owner_wallet: OWNER,
+        })) as typeof fetch,
+      sleep: async () => undefined,
+      now: () => 1_000,
+    }).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(AgentLinkError);
+    expect(error).toMatchObject({
+      code: "invalid_response",
+      message: "The vAPI agent link response was invalid.",
+    });
   });
 
   it("polls immediately without sleeping first when requested", async () => {
