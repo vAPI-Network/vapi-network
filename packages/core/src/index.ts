@@ -100,6 +100,7 @@ export {
   type MovementTransfer,
 } from "./pay/movement.js";
 export { ResponseTooLargeError, readBoundedBytes } from "./http-response.js";
+export { assertRouterTierWithinCaps } from "./router/router-tier.js";
 export * from "./pay/net-guard.js";
 export * from "./pay/networks.js";
 export * from "./pay/onramp.js";

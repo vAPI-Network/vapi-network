@@ -548,7 +548,7 @@ describe("vAPI Router MCP tools", () => {
       expect(JSON.parse(result.content[0]!.text)).toMatchObject({
         code: "spend_cap_exceeded",
         cap: "per_day",
-        command: `vapi accounts caps main --per-day ${usd}`,
+        command: "vapi accounts caps main --per-day 50",
       });
       expect(fetchImpl).not.toHaveBeenCalled();
       expectPublicValue(result);
@@ -556,9 +556,10 @@ describe("vAPI Router MCP tools", () => {
     },
   );
 
-  it("refuses a tier above the per-call cap without paying or fetching", async () => {
+  it("refuses a tier above the per-call cap without unlocking, paying or fetching", async () => {
     const { server, store, fetchImpl } = await routerServer();
     await store.setSpendCaps("main", { perCallAtomic: "1000000", perDayAtomic: "50000000" });
+    const unlock = vi.spyOn(store, "unlock");
 
     const result = await server.callTool({ name: "router.buy", arguments: { usd: 5 } });
 
@@ -568,6 +569,7 @@ describe("vAPI Router MCP tools", () => {
       cap: "per_call",
       command: "vapi accounts caps main --per-call 5",
     });
+    expect(unlock).not.toHaveBeenCalled();
     expect(fetchImpl).not.toHaveBeenCalled();
     await server.close();
   });

@@ -1,6 +1,7 @@
 import type { SecretStore, VapiConfig, VapiPaymentAccount, WalletStore } from "@vapi-network/core";
 import {
   ROUTER_TOPUP_TIERS,
+  assertRouterTierWithinCaps,
   spendCapsForWallet,
   swarmRunRefillSchema,
   walletNameSchema,
@@ -222,6 +223,14 @@ export function createRouterTools(options: RouterToolsOptions): {
       // Reload so the purchase sees caps changed by another process; core checks the tier against them.
       await options.wallets.reload();
       const wallet = options.session.resolve(parsed.wallet);
+      // Refuse before unlocking, unless a pending purchase must be recovered first.
+      if (options.wallets.entry(wallet.name)?.routerPendingPurchase === undefined) {
+        assertRouterTierWithinCaps(
+          parsed.usd,
+          await spendCapsForWallet(options.wallets, wallet.name),
+          wallet.name,
+        );
+      }
       const selected = await options.session.payment(wallet.name);
       if (selected.spendCaps === undefined) {
         throw new Error(

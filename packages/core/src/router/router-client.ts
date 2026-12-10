@@ -31,6 +31,7 @@ import type { PaymentWarning } from "../pay/payment-warning.js";
 import type { RunBudget } from "../pay/run-budget.js";
 import type { SecretStore } from "../wallet/secret-store.js";
 import { SpendCapExceededError } from "../pay/spend-cap-exceeded.js";
+import { assertRouterTierWithinCaps } from "./router-tier.js";
 import { SpendCapError } from "../pay/spend-policy.js";
 import { swarmParentResolver } from "../wallet/swarm-file.js";
 import {
@@ -348,39 +349,6 @@ export async function buyRouterBalance(
   return (await purchaseRouterBalance(deps, tierUsd))!;
 }
 
-/**
- * Refuses a tier the wallet's caps can never allow, before any request,
- * reservation or signature. The spend reservation still enforces today's
- * remaining budget when the purchase is paid.
- */
-function assertTierWithinCaps(tierUsd: RouterTopupTier, caps: SpendCaps, wallet: WalletName): void {
-  const amountAtomic = BigInt(tierUsd) * 1_000_000n;
-  const perCallAtomic = BigInt(caps.perCallAtomic);
-  const perDayAtomic = BigInt(caps.perDayAtomic);
-  const amountUsd = String(tierUsd);
-  if (amountAtomic > perCallAtomic) {
-    throw new SpendCapExceededError({
-      cap: "per_call",
-      amountUsd,
-      limitUsd: formatUsdc(perCallAtomic),
-      perDayLimitUsd: formatUsdc(perDayAtomic),
-      wallet,
-    });
-  }
-  if (amountAtomic > perDayAtomic) {
-    const limitUsd = formatUsdc(perDayAtomic);
-    const command = `vapi accounts caps ${wallet} --per-day ${amountUsd}`;
-    throw new SpendCapExceededError({
-      cap: "per_day",
-      amountUsd,
-      limitUsd,
-      wallet,
-      command,
-      message: `Blocked by the per-day spend cap of account ${wallet}: the $${amountUsd} Router tier exceeds the daily limit of $${limitUsd}. Nothing was signed. Raise it with: ${command}`,
-    });
-  }
-}
-
 async function withPurchaseLock<T>(
   deps: Pick<RouterClientDeps, "wallets" | "wallet">,
   operation: () => Promise<T>,
@@ -423,7 +391,7 @@ async function purchaseRouterBalanceLocked(
     return previous.purchase;
   }
   // A manual buy fails fast; an automatic refill keeps its own handling of a refused reservation.
-  if (decision === undefined) assertTierWithinCaps(tierUsd, deps.caps, deps.wallet);
+  if (decision === undefined) assertRouterTierWithinCaps(tierUsd, deps.caps, deps.wallet);
   const { link, accessToken } = await purchaseCredentialSnapshot(deps);
   const prepared: RouterPendingPurchase = {
     receiptId: randomUUID(),
