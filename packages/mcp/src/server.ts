@@ -1,35 +1,22 @@
 import { createInterface, type Interface } from "node:readline";
 import {
-  ONRAMP_NETWORK,
-  STATS_RANGES,
   VAPI_CLIENT_VERSION,
-  aggregateStats,
   createPublicFetch,
-  createSupportReport,
-  formatUsdc,
-  fundingPageUrl,
   getVapiPaths,
   loadConfig,
-  listAccounts,
-  readReceipts,
-  readSearchEvents,
   registryUrlFromDiscovery,
-  resolveRegistryUrl,
   secretStore,
   sweepAboveCeiling,
   swarmParentResolver,
-  walletNameSchema,
   type SecretStore,
-  type SpendCaps,
   type SwarmCapitalDeps,
-  type StatsRange,
   type VapiPaymentAccount,
   type VapiConfig,
   type WalletStore,
 } from "@vapi-network/core";
 import { z } from "zod";
 
-import { createCallPort, walletArgument } from "./actions/call.js";
+import { createCallPort } from "./actions/call.js";
 import type { ActionContext } from "./actions/context.js";
 import type { Action } from "./actions/define.js";
 import { actions, runAction } from "./actions/register.js";
@@ -100,24 +87,34 @@ import {
   authLinkTool,
   authStatusTool,
   createAccountsTools,
+  createAccountsViewTools,
   createAuthTools,
+  createReceiptsTools,
   createSiblingsTool,
   createStatusTools,
-  getWallet,
+  createSupportReportTool,
   noStoreResult,
+  receiptsListTool,
+  receiptsStatsTool,
+  supportReportTool,
   vapiAccountsTool,
   vapiSiblingsTool,
   vapiStatusTool,
+  walletAccountsTool,
+  walletAddressTool,
+  walletBalanceTool,
+  walletFundTool,
+  walletListTool,
   walletStatusTool,
+  walletUseTool,
   type AccountsToolOverrides,
   type AccountsToolsOptions,
   type AuthAgentLinkOverrides,
   type StatusCoreOverrides,
-  type WalletBalance,
 } from "./tools/wallet/index.js";
 import { SERVER_ICONS, withPresentation, type ToolPresentation } from "./tool-presentation.js";
 import type { ToolDefinition, ToolRegistrar, ToolResult } from "./tool-registrar.js";
-import { WalletSession, type SessionWalletInfo } from "./wallet-session.js";
+import { WalletSession } from "./wallet-session.js";
 import {
   MCP_APP_VIEWS,
   VIEW_RESOURCE_META,
@@ -166,160 +163,6 @@ export type VapiServerOptions = {
   /** Registers `accounts.send` and the `swarm.*` tools. Unset: on with VAPI_EXPERIMENTAL=1 or swarm/agent state in the home. */
   experimental?: boolean | undefined;
 };
-
-const allWalletsArgument = {
-  allWallets: z
-    .boolean()
-    .optional()
-    .describe("Read every account's rows instead of one account's."),
-};
-
-const balanceSchema = z.object({
-  network: z.string(),
-  name: z.string(),
-  usdcAtomic: z.string().nullable(),
-  usdc: z.string().nullable(),
-  error: z.string().optional(),
-});
-
-const walletToolResultSchema = z.object({
-  wallet: z.string(),
-  address: z.string(),
-  balances: z.array(balanceSchema),
-});
-
-const walletListToolResultSchema = z.object({
-  wallet: z.string().nullable(),
-  default: z.string().nullable(),
-  wallets: z.array(
-    z.object({
-      name: z.string(),
-      address: z.string().optional(),
-      solanaAddress: z.string().optional(),
-      label: z.string().optional(),
-      isDefault: z.boolean(),
-      isActive: z.boolean(),
-      spendCaps: z.object({
-        perCallAtomic: z.string(),
-        perDayAtomic: z.string(),
-        perCallUsd: z.string(),
-        perDayUsd: z.string(),
-      }),
-      balances: z.array(balanceSchema),
-      balanceError: z.string().optional(),
-    }),
-  ),
-});
-
-const walletUseToolResultSchema = z.object({
-  wallet: z.string(),
-  active: z.string(),
-  address: z.string().optional(),
-  previous: z.string().nullable(),
-  scope: z.literal("session"),
-});
-
-const fundingToolResultSchema = z.object({
-  wallet: z.string(),
-  address: z.string(),
-  network: z.string(),
-  url: z.url(),
-  instructions: z.string(),
-});
-
-/** What an agent should do with the funding link: only a human can finish the payment. */
-const FUNDING_PAGE_INSTRUCTIONS =
-  "Give this link to your human; only they can complete the payment. USDC lands on Base at the address above, usually within a few minutes.";
-
-const accountInfoSchema = z.object({
-  caip2: z.string(),
-  name: z.string(),
-  address: z.string(),
-  usdcBalance: z.object({ atomic: z.string(), formatted: z.string() }).nullable(),
-  gasTokenBalance: z
-    .object({ symbol: z.string(), atomic: z.string(), formatted: z.string() })
-    .nullable()
-    .optional(),
-  depositUrl: z.string().optional(),
-  depositInstructions: z.string().optional(),
-  error: z.string().optional(),
-});
-
-const supportReportResultSchema = z.object({
-  path: z.string(),
-  issueUrl: z.string(),
-  responseCode: z.number().int().optional(),
-  report: z.object({
-    message: z.string(),
-    clientVersion: z.string(),
-    os: z.object({ platform: z.string(), release: z.string(), arch: z.string() }),
-    node: z.string(),
-    receiptIds: z.array(z.string()),
-    receiptAddresses: z
-      .array(
-        z.object({
-          receiptId: z.string(),
-          payer: z.string().optional(),
-          payTo: z.string().optional(),
-        }),
-      )
-      .optional(),
-  }),
-});
-
-const latencyPercentilesSchema = z.object({
-  p50Ms: z.number().nullable(),
-  p95Ms: z.number().nullable(),
-});
-const outcomeValueSchema = z.object({ count: z.number().int(), rate: z.number() });
-const serviceStatsSchema = z.object({
-  name: z.string(),
-  resourceUrl: z.string(),
-  providerHost: z.string().optional(),
-  spendUsd: z.string(),
-  calls: z.number().int(),
-});
-const statsToolResultSchema = z.object({
-  wallet: z.string().nullable(),
-  range: z.enum(STATS_RANGES),
-  generatedAt: z.string(),
-  totals: z.object({
-    spendUsd: z.string(),
-    calls: z.number().int(),
-    uniqueApis: z.number().int(),
-    policyDeclines: z.number().int(),
-  }),
-  outcomes: z.object({
-    paid: outcomeValueSchema,
-    signed_in: outcomeValueSchema,
-    declined_policy: outcomeValueSchema,
-    failed_request: outcomeValueSchema,
-    settlement_rejected: outcomeValueSchema,
-    settlement_unknown: outcomeValueSchema,
-  }),
-  latency: z.object({
-    total: latencyPercentilesSchema,
-    phases: z.object({
-      discover: latencyPercentilesSchema,
-      quote: latencyPercentilesSchema,
-      sign: latencyPercentilesSchema,
-      request: latencyPercentilesSchema,
-      settle: latencyPercentilesSchema,
-    }),
-  }),
-  topServices: z.object({
-    bySpend: z.array(serviceStatsSchema),
-    byCalls: z.array(serviceStatsSchema),
-  }),
-  search: z.object({
-    count: z.number().int(),
-    zeroResultRate: z.number(),
-    sources: z.record(
-      z.string(),
-      z.object({ count: z.number().int(), p95Ms: z.number().nullable() }),
-    ),
-  }),
-});
 
 type StoredTool = {
   title: string;
@@ -869,230 +712,41 @@ export function createVapiServer(options: VapiServerOptions = {}) {
     if (alias) server.registerTool(alias, deprecatedTool(tool, action.name), handler);
   }
 
-  const balance = async (input: { wallet?: string }) =>
-    asStructuredToolResult(async () => {
-      const { wallet, ...addresses } = await session.addressesFor(input.wallet);
-      return {
-        wallet: wallet.name,
-        ...(await getWallet(addresses, config, {
-          fetchImpl: guardedFetch,
-        })),
-      };
-    });
   server.registerTool("wallet.status", walletStatusTool, async () =>
     status.walletStatus(
       session.activeName,
       session.store === undefined ? account.address : undefined,
     ),
   );
-  server.registerTool(
-    "wallet.address",
-    {
-      description: "Show the address of a local non-custodial account.",
-      inputSchema: { ...walletArgument },
-      outputSchema: z.object({ wallet: z.string(), address: z.string() }),
-    },
-    async (input) =>
-      asStructuredToolResult(async () => {
-        const { wallet, address } = await session.addressesFor(input.wallet);
-        return { wallet: wallet.name, address };
-      }),
-  );
-  server.registerTool(
-    "wallet.balance",
-    {
-      description: "Show a local account's address and USDC balances on configured networks.",
-      inputSchema: { ...walletArgument },
-      outputSchema: walletToolResultSchema,
-    },
-    balance,
-  );
-  server.registerTool(
-    "wallet.accounts",
-    {
-      description:
-        "List configured network accounts, USDC and gas balances, and local deposit instructions for one local account.",
-      inputSchema: { ...walletArgument },
-      outputSchema: z.object({ wallet: z.string(), accounts: z.array(accountInfoSchema) }),
-    },
-    async (input) =>
-      asStructuredToolResult(async () => {
-        const { wallet, address, solana } = await session.addressesFor(input.wallet);
-        return {
-          wallet: wallet.name,
-          accounts: await listAccounts({
-            address,
-            ...(solana ? { solanaAddress: solana.address } : {}),
-            config,
-            fetchImpl: guardedFetch,
-          }),
-        };
-      }),
-  );
-  server.registerTool(
-    "wallet.list",
-    {
-      description:
-        "List every account on this machine with its address, spend caps and USDC balances, and say which one this session pays from. Read-only and never needs a passphrase or an unlocked vault.",
-      inputSchema: {},
-      outputSchema: walletListToolResultSchema,
-    },
-    async () =>
-      asStructuredToolResult(async () => {
-        // list() re-reads wallets.json, so read the default after it.
-        const accounts = await session.list();
-        return {
-          wallet: session.activeName ?? null,
-          default: session.store?.defaultName ?? session.activeName ?? null,
-          wallets: await Promise.all(
-            accounts.map((info) => describeWallet(info, config, guardedFetch)),
-          ),
-        };
-      }),
-  );
-  server.registerTool(
-    "wallet.use",
-    {
-      description:
-        "Point this MCP session at another account for the rest of the process. Session-only: it never writes wallets.json and never changes the default your human set, so their terminal keeps using their own account. Renaming, removing, backing up and restoring accounts stay with a human at the CLI.",
-      inputSchema: {
-        name: walletNameSchema.describe("Name of an existing account, as shown by wallet.list."),
-      },
-      outputSchema: walletUseToolResultSchema,
-    },
-    async (input) =>
-      asStructuredToolResult(async () => {
-        const used = await session.use(input.name);
-        return { wallet: used.active, scope: "session" as const, ...used };
-      }),
-  );
-  server.registerTool(
-    "wallet.fund",
-    {
-      description:
-        "Return the hosted funding page for a local account so you can hand the link to your human. The page takes a card via Coinbase (needs a Coinbase account; US guest checkout), a transfer from MetaMask/Coinbase Wallet/WalletConnect, or a bridge from another chain. No network call, no expiring link, and vAPI never holds the funds.",
-      inputSchema: {
-        ...walletArgument,
-        amountUsd: z
-          .number()
-          .positive()
-          .max(100_000)
-          .optional()
-          .describe("Fiat amount in USD to prefill on the funding page."),
-      },
-      outputSchema: fundingToolResultSchema,
-    },
-    async (input) =>
-      asStructuredToolResult(async () => {
-        const { wallet, address } = await session.addressesFor(input.wallet);
-        return {
-          wallet: wallet.name,
-          address,
-          network: ONRAMP_NETWORK,
-          url: fundingPageUrl(
-            resolveRegistryUrl(),
-            address,
-            input.amountUsd === undefined ? {} : { amount: input.amountUsd },
-          ),
-          instructions: FUNDING_PAGE_INSTRUCTIONS,
-        };
-      }),
-  );
+  const accountsView = createAccountsViewTools({ session, config, fetchImpl: guardedFetch });
+  server.registerTool("wallet.address", walletAddressTool, accountsView.address);
+  server.registerTool("wallet.balance", walletBalanceTool, accountsView.balance);
+  server.registerTool("wallet.accounts", walletAccountsTool, accountsView.accounts);
+  server.registerTool("wallet.list", walletListTool, accountsView.list);
+  server.registerTool("wallet.use", walletUseTool, accountsView.use);
+  server.registerTool("wallet.fund", walletFundTool, accountsView.fund);
   server.registerTool(
     "wallet",
-    deprecatedTool(
-      {
-        description: "Show a local account's address and USDC balances on configured networks.",
-        inputSchema: { ...walletArgument },
-        outputSchema: walletToolResultSchema,
-      },
-      "wallet.balance",
-    ),
-    balance,
+    deprecatedTool(walletBalanceTool, "wallet.balance"),
+    accountsView.balance,
   );
 
-  /** The wallet a ledger view is filtered by, or null for every wallet. */
-  const ledgerWallet = async (input: {
-    wallet?: string;
-    allWallets?: boolean;
-  }): Promise<string | null> =>
-    input.allWallets === true ? null : (await session.resolveLatest(input.wallet)).name;
-
-  server.registerTool(
-    "receipts.list",
-    {
-      description:
-        "List local append-only x402 call receipts for one account, newest entries last.",
-      inputSchema: {
-        ...walletArgument,
-        ...allWalletsArgument,
-        limit: z.number().int().min(0).max(1_000).optional(),
-      },
-      outputSchema: z.object({ wallet: z.string().nullable(), receipts: z.array(z.unknown()) }),
-    },
-    async (input) =>
-      asStructuredToolResult(async () => {
-        const wallet = await ledgerWallet(input);
-        return {
-          wallet,
-          receipts: await readReceipts(options.receiptsPath ?? getVapiPaths().receipts, {
-            ...(input.limit === undefined ? {} : { limit: input.limit }),
-            ...(wallet === null ? {} : { wallet }),
-          }),
-        };
-      }),
-  );
-  server.registerTool(
-    "receipts.stats",
-    {
-      description: "Aggregate local call and search metrics for one account. No data is uploaded.",
-      inputSchema: {
-        ...walletArgument,
-        ...allWalletsArgument,
-        range: z.enum(STATS_RANGES).optional(),
-      },
-      outputSchema: statsToolResultSchema,
-    },
-    async (input) =>
-      asStructuredToolResult(async () => {
-        const paths = getVapiPaths();
-        const wallet = await ledgerWallet(input);
-        return {
-          wallet,
-          ...aggregateStats({
-            receipts: await readReceipts(options.receiptsPath ?? paths.receipts, {
-              ...(wallet === null ? {} : { wallet }),
-            }),
-            searches: await readSearchEvents(options.searchesPath ?? paths.searches),
-            range: (input.range ?? "24h") as StatsRange,
-          }),
-        };
-      }),
-  );
+  const receipts = createReceiptsTools({
+    session,
+    receiptsPath: options.receiptsPath,
+    searchesPath: options.searchesPath,
+  });
+  server.registerTool("receipts.list", receiptsListTool, receipts.list);
+  server.registerTool("receipts.stats", receiptsStatsTool, receipts.stats);
   server.registerTool(
     "support.report",
-    {
-      description:
-        "Write a privacy-preserving bug report locally. Upload only when send is explicitly true.",
-      inputSchema: {
-        message: z.string().trim().min(1).max(10_000),
-        includeAddresses: z.boolean().optional(),
-        send: z.boolean().optional(),
-      },
-      outputSchema: supportReportResultSchema,
-    },
-    async (input) =>
-      asStructuredToolResult(() =>
-        createSupportReport({
-          message: input.message,
-          includeAddresses: input.includeAddresses,
-          send: input.send,
-          receiptsPath: options.receiptsPath ?? getVapiPaths().receipts,
-          ...(options.reportsDirectory ? { reportsDirectory: options.reportsDirectory } : {}),
-          fetchImpl: guardedFetch,
-          allowPrivateNetwork: config.allowPrivateNetwork,
-        }),
-      ),
+    supportReportTool,
+    createSupportReportTool({
+      fetchImpl: guardedFetch,
+      allowPrivateNetwork: config.allowPrivateNetwork,
+      receiptsPath: options.receiptsPath,
+      reportsDirectory: options.reportsDirectory,
+    }),
   );
 
   const env = options.env ?? process.env;
@@ -1122,90 +776,6 @@ export function createVapiServer(options: VapiServerOptions = {}) {
 /** Derive the API origin from the same configured discovery endpoint the CLI uses. */
 function agentApiBase(config: VapiConfig, env: NodeJS.ProcessEnv | undefined): string {
   return registryUrlFromDiscovery(config.marketplaceDiscoveryUrl, env);
-}
-
-/**
- * One `wallet.list` row: what the registry knows, the caps in both atomic USDC
- * and US dollars, and the balances. A wallet whose RPC call fails reports it in
- * `balanceError` and does not take the rest of the list down with it.
- */
-async function describeWallet(
-  info: SessionWalletInfo,
-  config: VapiConfig,
-  fetchImpl: typeof fetch,
-): Promise<{
-  name: string;
-  address?: string;
-  solanaAddress?: string;
-  label?: string;
-  isDefault: boolean;
-  isActive: boolean;
-  spendCaps: {
-    perCallAtomic: string;
-    perDayAtomic: string;
-    perCallUsd: string;
-    perDayUsd: string;
-  };
-  balances: WalletBalance[];
-  balanceError?: string;
-}> {
-  const caps = info.spendCaps ?? config.spendCaps;
-  const row = {
-    name: info.name,
-    ...(info.address === undefined ? {} : { address: info.address }),
-    ...(info.solanaAddress === undefined ? {} : { solanaAddress: info.solanaAddress }),
-    ...(info.label === undefined ? {} : { label: info.label }),
-    isDefault: info.isDefault,
-    isActive: info.isActive,
-    spendCaps: capsInBothUnits(caps),
-  };
-  if (info.address === undefined) {
-    return {
-      ...row,
-      balances: [],
-      balanceError: `Account ${info.name} records no address; its legacy keystore is missing or unreadable.`,
-    };
-  }
-  try {
-    const wallet = await getWallet(
-      {
-        address: info.address as `0x${string}`,
-        ...(info.solanaAddress ? { solana: { address: info.solanaAddress } } : {}),
-      },
-      config,
-      { fetchImpl },
-    );
-    // One wallet's unreachable RPC must not take the whole list down, so the
-    // failure is reported on its row and the other wallets still answer.
-    const failed = wallet.balances.filter((entry) => entry.error !== undefined);
-    return {
-      ...row,
-      balances: wallet.balances,
-      ...(failed.length > 0 && failed.length === wallet.balances.length
-        ? { balanceError: failed[0]?.error ?? "No balance could be read." }
-        : {}),
-    };
-  } catch (error) {
-    return {
-      ...row,
-      balances: [],
-      balanceError: error instanceof Error ? error.message : String(error),
-    };
-  }
-}
-
-function capsInBothUnits(caps: SpendCaps): {
-  perCallAtomic: string;
-  perDayAtomic: string;
-  perCallUsd: string;
-  perDayUsd: string;
-} {
-  return {
-    perCallAtomic: caps.perCallAtomic,
-    perDayAtomic: caps.perDayAtomic,
-    perCallUsd: formatUsdc(BigInt(caps.perCallAtomic)),
-    perDayUsd: formatUsdc(BigInt(caps.perDayAtomic)),
-  };
 }
 
 function deprecatedTool<T extends { description?: string }>(

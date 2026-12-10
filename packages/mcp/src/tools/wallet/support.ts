@@ -1,0 +1,63 @@
+import { createSupportReport, getVapiPaths } from "@vapi-network/core";
+import { z } from "zod";
+
+import { asStructuredToolResult } from "../../tool-result.js";
+import type { ToolResult } from "../../tool-registrar.js";
+
+const supportReportResultSchema = z.object({
+  path: z.string(),
+  issueUrl: z.string(),
+  responseCode: z.number().int().optional(),
+  report: z.object({
+    message: z.string(),
+    clientVersion: z.string(),
+    os: z.object({ platform: z.string(), release: z.string(), arch: z.string() }),
+    node: z.string(),
+    receiptIds: z.array(z.string()),
+    receiptAddresses: z
+      .array(
+        z.object({
+          receiptId: z.string(),
+          payer: z.string().optional(),
+          payTo: z.string().optional(),
+        }),
+      )
+      .optional(),
+  }),
+});
+
+export const supportReportTool = {
+  description:
+    "Write a privacy-preserving bug report locally. Upload only when send is explicitly true.",
+  inputSchema: {
+    message: z.string().trim().min(1).max(10_000),
+    includeAddresses: z.boolean().optional(),
+    send: z.boolean().optional(),
+  },
+  outputSchema: supportReportResultSchema,
+};
+
+/** `support.report`: writes the report locally and uploads it only when `send` is true. */
+export function createSupportReportTool(options: {
+  fetchImpl: typeof fetch;
+  allowPrivateNetwork?: boolean | undefined;
+  receiptsPath?: string | undefined;
+  reportsDirectory?: string | undefined;
+}): (input: {
+  message: string;
+  includeAddresses?: boolean | undefined;
+  send?: boolean | undefined;
+}) => Promise<ToolResult> {
+  return async (input) =>
+    asStructuredToolResult(() =>
+      createSupportReport({
+        message: input.message,
+        includeAddresses: input.includeAddresses,
+        send: input.send,
+        receiptsPath: options.receiptsPath ?? getVapiPaths().receipts,
+        ...(options.reportsDirectory ? { reportsDirectory: options.reportsDirectory } : {}),
+        fetchImpl: options.fetchImpl,
+        allowPrivateNetwork: options.allowPrivateNetwork,
+      }),
+    );
+}
