@@ -1545,7 +1545,9 @@ describe("wallet store", () => {
       await store.importKey("agent", PASSPHRASE, PRIVATE_KEY, { label: "Claude" });
       const entry = store.entry("agent");
 
-      await expect(store.remove("main")).rejects.toThrow(/default wallet/);
+      await expect(store.remove("main")).rejects.toThrow(
+        "Wallet main is the default wallet. Choose another default first with vapi accounts use <name>.",
+      );
       await expect(
         store.remove("agent", { balanceReader: async () => 2_500_000n }),
       ).rejects.toThrow(/still holds 2500000 atomic USDC/);

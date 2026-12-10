@@ -614,27 +614,17 @@ export async function accountsRemoveCommand(
 
   const config = await loadConfig(getVapiPaths().config, process.env, { notice: io.stderr });
   const readBalance = baseUsdcBalanceReader(config, dependencies);
-  let trashed: Awaited<ReturnType<typeof store.remove>>;
-  try {
-    trashed = await store.remove(account.name, {
-      balanceReader: async (walletAddress) => {
-        const balance = await readBalance(walletAddress);
-        if (balance > 0n) {
-          throw new KeystoreError(
-            `Account ${account.name} still holds ${formatUsdc(balance)} USDC. Move it out with vapi sweep --account ${account.name} first.`,
-          );
-        }
-        return balance;
-      },
-    });
-  } catch (error) {
-    if (error instanceof KeystoreError && error.message.includes("vapi wallet use")) {
-      throw new KeystoreError(error.message.replace("vapi wallet use", "vapi accounts use"), {
-        cause: error,
-      });
-    }
-    throw error;
-  }
+  const trashed = await store.remove(account.name, {
+    balanceReader: async (walletAddress) => {
+      const balance = await readBalance(walletAddress);
+      if (balance > 0n) {
+        throw new KeystoreError(
+          `Account ${account.name} still holds ${formatUsdc(balance)} USDC. Move it out with vapi sweep --account ${account.name} first.`,
+        );
+      }
+      return balance;
+    },
+  });
   await recordAudit(dependencies, "wallet.remove", { wallet: trashed.name });
   const message = `Account ${trashed.name} removed. Bring it back with vapi accounts restore ${trashed.name}.`;
   output(

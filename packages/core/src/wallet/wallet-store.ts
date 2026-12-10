@@ -1118,7 +1118,7 @@ export class WalletStore {
    *
    * `allowDefault` exists for one caller: `vapi import --replace`, which puts a
    * new wallet under the same name back in place immediately afterwards, so the
-   * machine is never left without a default. `vapi wallet remove` never sets it.
+   * machine is never left without a default. `vapi accounts remove` never sets it.
    */
   async remove(name: string, options: WalletRemoveOptions = {}): Promise<TrashedWallet> {
     const account = assertWalletName(name.trim());
@@ -1145,7 +1145,7 @@ export class WalletStore {
     const wallet = this.resolve({ name: account });
     if (options.allowDefault !== true && wallet.name === this.registry.default) {
       throw new KeystoreError(
-        `Wallet ${wallet.name} is the default wallet. Choose another default first with vapi wallet use <name>.`,
+        `Wallet ${wallet.name} is the default wallet. Choose another default first with vapi accounts use <name>.`,
       );
     }
     await assertAccountNameUnreferenced(this.home, wallet.name, "remove");
@@ -1515,7 +1515,7 @@ export class WalletStore {
       return registry;
     } catch (error) {
       throw new KeystoreError(
-        `The wallet registry at ${this.registryPath} could not be read. Fix or move the file, then run vapi wallet list again.`,
+        `The wallet registry at ${this.registryPath} could not be read. Fix or move the file, then run vapi accounts list again.`,
         { cause: error },
       );
     }
@@ -1850,7 +1850,7 @@ async function readEntrySidecar(path: string): Promise<WalletEntry | undefined> 
 
 /**
  * The addresses a keystore names, without its passphrase. Only the encrypted
- * key material needs the passphrase, so `vapi wallet list` stays instant.
+ * key material needs the passphrase, so `vapi accounts list` stays instant.
  */
 async function readKeystoreSummary(
   path: string,
