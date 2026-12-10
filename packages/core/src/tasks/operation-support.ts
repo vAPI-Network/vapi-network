@@ -266,6 +266,19 @@ export const TASK_LIMITS = {
   watchIntervalMinMs: 1000,
 } as const;
 
+/**
+ * The whole seconds a proposal or submission duration signs, or undefined when
+ * the duration is not whole seconds from 10 minutes to 90 days.
+ */
+export function proposalDurationSeconds(durationMs: number): number | undefined {
+  const seconds = durationMs / TASK_LIMITS.proposalDurationUnitMs;
+  return Number.isInteger(seconds) &&
+    durationMs >= TASK_LIMITS.proposalDurationMinMs &&
+    durationMs <= TASK_LIMITS.proposalDurationMaxMs
+    ? seconds
+    : undefined;
+}
+
 export function parseTaskDuration(text: string, now: Date): number {
   const match = /^(\d+)(s|m|h|d)$/u.exec(text);
   const units: Record<string, number> = { s: 1000, m: 60000, h: 3600000, d: 86400000 };

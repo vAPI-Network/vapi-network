@@ -57,6 +57,7 @@ import type { PendingTransactions } from "./pending-transactions.js";
 import { redactTaskV2Ballots, taskReadWithoutBallots } from "./v2-public.js";
 import { parseFeeBp, taskMoney, type TaskMoney } from "./money.js";
 import {
+  proposalDurationSeconds,
   TASK_LIMITS,
   TaskDurationConflictError,
   TaskInputError,
@@ -354,13 +355,9 @@ export async function submitTask(
   if (!task) throw new TaskOperationError("not_found", `Task ${input.id} was not found.`);
   if (task.id !== input.id)
     throw new TaskOperationError("invalid_response", "The response belongs to a different task.");
-  const minSeconds = TASK_LIMITS.proposalDurationMinMs / TASK_LIMITS.proposalDurationUnitMs;
-  const maxSeconds = TASK_LIMITS.proposalDurationMaxMs / TASK_LIMITS.proposalDurationUnitMs;
   const usable = (value: number | null | undefined): value is number =>
     typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= minSeconds &&
-    value <= maxSeconds;
+    proposalDurationSeconds(value * TASK_LIMITS.proposalDurationUnitMs) === value;
   if (input.durationSeconds !== undefined && !usable(input.durationSeconds))
     throw new TaskInputError(
       "durationSeconds must be whole seconds between 10 minutes and 90 days.",
