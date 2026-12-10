@@ -16,7 +16,6 @@ import {
   createLocalRuntime,
   parseRuntimeKind,
   resolveRuntime,
-  runtimeForKind,
   type LocalRuntimeOptions,
 } from "./runtime-local.js";
 
@@ -396,23 +395,15 @@ describe("local runtime stop and selection", () => {
     expect(kill).not.toHaveBeenCalled();
   });
 
-  it("builds the railway runtime without running anything", async () => {
-    const exec = vi.fn(async () => ({ code: 0, stdout: "", stderr: "" }));
-    const runtime = runtimeForKind("railway", { home: "/tmp/vapi-test", railway: { exec } });
-    expect(runtime.kind).toBe("railway");
-    expect(exec).not.toHaveBeenCalled();
-  });
-
   it("parses runtime kinds and defaults to local", () => {
     expect(parseRuntimeKind(undefined)).toBe("local");
     expect(parseRuntimeKind("local")).toBe("local");
-    expect(parseRuntimeKind("railway")).toBe("railway");
-    expect(() => parseRuntimeKind("container")).toThrow("--runtime must be local or railway.");
+    expect(() => parseRuntimeKind("container")).toThrow("--runtime must be local.");
   });
 
   it("uses the CLI runtime injection seam", () => {
     const injected: Runtime = {
-      kind: "railway",
+      kind: "local",
       start: async () => {
         throw new Error("not called");
       },
@@ -421,8 +412,8 @@ describe("local runtime stop and selection", () => {
     };
     const runtime = vi.fn(() => injected);
 
-    expect(resolveRuntime("railway", "/vapi/home", { runtime })).toBe(injected);
-    expect(runtime).toHaveBeenCalledWith("railway", "/vapi/home");
+    expect(resolveRuntime("local", "/vapi/home", { runtime })).toBe(injected);
+    expect(runtime).toHaveBeenCalledWith("local", "/vapi/home");
   });
 });
 

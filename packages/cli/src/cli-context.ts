@@ -55,15 +55,6 @@ type AgentCommandDependencies = {
   getWallet?: typeof getWallet;
 };
 
-/** What one start asks of a remote runtime. Status, list and stop need none of it. */
-export type RuntimeRequest = {
-  checkpoint?: string;
-  allowRemoteKey?: boolean;
-  keepSandbox?: boolean;
-  /** The member accounts the owner confirmed; a railway start refuses any other. */
-  confirmedMembers?: readonly string[];
-};
-
 type TasksCommandDependencies = {
   client?: TasksClient | ((options: TasksClientOptions) => TasksClient);
   chain?: TasksChain;
@@ -72,10 +63,6 @@ type TasksCommandDependencies = {
   /** Read-only RPC for reviewer-status; defaults to the configured Tasks RPC. */
   rpcFor?: (chainId: number) => import("viem").PublicClient;
 };
-
-export type RailwayExecResult = { code: number | null; stdout: string; stderr: string };
-
-export type RailwayExec = (file: string, args: readonly string[]) => Promise<RailwayExecResult>;
 
 export type CliIo = {
   stdout(message: string): void;
@@ -143,11 +130,8 @@ export type CliDependencies = {
   env?: NodeJS.ProcessEnv;
   /**
    * Runtime adapter selection, injected so CLI tests never spawn real children.
-   * A `vapi swarm run --runtime railway` start passes its request as well.
    */
-  runtime?: (kind: RuntimeKind, home: string, request?: RuntimeRequest) => Runtime;
-  /** The `railway` CLI executor, injected so tests never run the real binary. */
-  railwayExec?: RailwayExec;
+  runtime?: (kind: RuntimeKind, home: string) => Runtime;
   /** The OS secret store `vapi unlock` and `vapi lock` act on. */
   secretStore?: SecretStore;
   /** The OS store setup probes before it makes a new vault; injected so tests never touch a real keychain. */

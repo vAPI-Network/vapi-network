@@ -37,7 +37,6 @@ export function createAgentRunDeps(input: {
   ceilingSweep?: CeilingSweepHook | false;
   budget?: RunBudget;
   now?: () => Date;
-  allowanceExpiresAt?: Date;
   runId?: string;
   runMeta?: { swarm?: string; member?: string; parentRunId?: string };
 }): RunAgentDeps {
@@ -45,14 +44,6 @@ export function createAgentRunDeps(input: {
   const forRun = (run: ReturnType<typeof createRunState>): RunAgentDeps => {
     const resolvePayment: CreateCallPortOptions["resolvePayment"] = async () => {
       const now = input.now?.() ?? new Date();
-      if (
-        input.allowanceExpiresAt !== undefined &&
-        now.getTime() >= input.allowanceExpiresAt.getTime()
-      ) {
-        throw new Error(
-          `Remote allowance expired at ${input.allowanceExpiresAt.toISOString()}. Start a new Railway run before paying.`,
-        );
-      }
       const spendCaps =
         input.currentSpendCaps === undefined ? input.spendCaps : await input.currentSpendCaps();
       return {
@@ -65,9 +56,6 @@ export function createAgentRunDeps(input: {
         ...(input.ceilingSweep === undefined ? {} : { ceilingSweep: input.ceilingSweep }),
         ...(input.budget === undefined ? {} : { runBudget: input.budget }),
         ...(input.now === undefined ? {} : { now }),
-        ...(input.allowanceExpiresAt === undefined
-          ? {}
-          : { allowanceExpiresAt: input.allowanceExpiresAt }),
         ...(run.ref === undefined ? {} : { run: run.ref }),
       };
     };

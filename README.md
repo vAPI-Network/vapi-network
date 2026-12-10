@@ -98,10 +98,9 @@ Payments are in USDC on Base by default; Arc is opt-in. See
 
 ## Safety model
 
-- In the default local flow, keys never leave the machine. The vault is
+- Keys never leave the machine. The vault is
   encrypted with a device key in the OS secret store, or with
-  `VAPI_VAULT_PASSWORD`. The experimental Railway runtime exports a member key
-  to its sandbox only after a warning and `--allow-remote-key`.
+  `VAPI_VAULT_PASSWORD`.
 - Spend policy runs before a payment or send is signed. A call over your
   per-call or per-day cap stops with `spend_cap_exceeded`, and nothing is
   signed. Automatic ceiling sweeps back to your owner wallet are not capped.

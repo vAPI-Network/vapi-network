@@ -1,7 +1,7 @@
 import { SWARM_NAME_PATTERN, swarmRunRefillSchema, walletNameSchema } from "@vapi-network/core";
 import { z } from "zod";
 
-import type { DetachedRunSummary } from "./agent/run-types.js";
+import { detachedRunSummarySchema } from "./agent/run-types.js";
 import type {
   SwarmRunActionInput,
   SwarmRunActionResult,
@@ -69,37 +69,11 @@ export const attachedSwarmRunOutputSchema = z.object({
   netError: z.string().optional(),
 });
 
-export const detachedRunSummarySchema: z.ZodType<DetachedRunSummary> = z.object({
-  member: z.string(),
-  role: z.string().optional(),
-  swarm: z.string().optional(),
-  runId: z.string(),
-  kind: z.enum(["local", "railway"]),
-  mode: z.enum(["agent", "lead"]),
-  state: z.enum([
-    "starting",
-    "running",
-    "finished",
-    "failed",
-    "stopped",
-    "unknown",
-    "orphaned",
-    "forgotten",
-  ]),
-  forgottenAt: z.iso.datetime().optional(),
-  confirmedBy: z.literal("cli").optional(),
-  startedAt: z.string(),
-  endedAt: z.string().optional(),
-  exitCode: z.number().int().optional(),
-  parentRunId: z.string().optional(),
-  detail: z.string().optional(),
-});
-
 export const detachedSwarmRunOutputSchema = z.object({
   detached: z.literal(true),
   runId: z.string(),
   mode: z.enum(["lead", "each"]),
-  kind: z.enum(["local", "railway"]),
+  kind: z.literal("local"),
   runs: z.array(detachedRunSummarySchema),
   skipped: z.array(
     z.object({

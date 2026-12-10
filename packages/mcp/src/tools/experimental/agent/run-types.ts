@@ -1,27 +1,39 @@
 import type { routerPurchaseView } from "@vapi-network/core/router-client";
+import { z } from "zod";
 
-export type RuntimeKind = "local" | "railway";
+export type RuntimeKind = "local";
 
 export type RuntimeState = "running" | "finished" | "failed" | "stopped" | "unknown";
 
-export type RunState = RuntimeState | "starting" | "orphaned" | "forgotten";
+export type RunState = RuntimeState | "starting";
 
-export type DetachedRunSummary = {
-  member: string;
-  role?: string;
-  swarm?: string;
-  runId: string;
-  kind: RuntimeKind;
-  mode: "agent" | "lead";
-  state: RunState;
-  startedAt: string;
-  endedAt?: string;
-  exitCode?: number;
-  parentRunId?: string;
-  detail?: string;
-  forgottenAt?: string;
-  confirmedBy?: "cli";
-};
+const runSummarySchema = z.object({
+  member: z.string(),
+  role: z.string().optional(),
+  swarm: z.string().optional(),
+  runId: z.string(),
+  mode: z.enum(["agent", "lead"]),
+  endedAt: z.string().optional(),
+  parentRunId: z.string().optional(),
+});
+
+export const detachedRunSummarySchema = z.discriminatedUnion("kind", [
+  runSummarySchema.extend({
+    kind: z.literal("local"),
+    state: z.enum(["starting", "running", "finished", "failed", "stopped", "unknown"]),
+    startedAt: z.string(),
+    exitCode: z.number().int().optional(),
+    detail: z.string().optional(),
+  }),
+  runSummarySchema.extend({
+    kind: z.literal("railway"),
+    state: z.literal("ended"),
+    startedAt: z.string().optional(),
+    detail: z.string(),
+  }),
+]);
+
+export type DetachedRunSummary = z.infer<typeof detachedRunSummarySchema>;
 
 export type DetachedSwarmRunResult = {
   detached: true;

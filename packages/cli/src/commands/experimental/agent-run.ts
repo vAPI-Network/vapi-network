@@ -68,7 +68,6 @@ export async function buildAgentRunDeps(input: {
   profile: AgentProfile;
   runId: string;
   budget?: RunBudget;
-  allowanceExpiresAt?: Date;
   runMeta?: { swarm?: string; member?: string; parentRunId?: string };
   approvals: "tty" | "decline";
   onEvent?: (event: AgentEvent) => void;
@@ -101,9 +100,6 @@ export async function buildAgentRunDeps(input: {
           run: { id: runId, ...(runMeta ?? {}) },
           ...(budget === undefined ? {} : { runBudget: budget }),
           ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
-          ...(input.allowanceExpiresAt === undefined
-            ? {}
-            : { allowanceExpiresAt: input.allowanceExpiresAt }),
         },
       },
       request,
@@ -149,9 +145,6 @@ export async function buildAgentRunDeps(input: {
     runId,
     ...(budget === undefined ? {} : { budget }),
     ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
-    ...(input.allowanceExpiresAt === undefined
-      ? {}
-      : { allowanceExpiresAt: input.allowanceExpiresAt }),
     ...(runMeta === undefined ? {} : { runMeta }),
     ...(dependencies.fetchImpl === undefined ? {} : { fetchImpl: dependencies.fetchImpl }),
     ledgerPath: paths.ledger,

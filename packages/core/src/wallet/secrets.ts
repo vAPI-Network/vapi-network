@@ -19,21 +19,4 @@ export {
 } from "./keystore.js";
 
 // Recovery phrases and private keys stay on the human-only secrets entry point.
-export { exportMemberKey, exportVaultAccountKey, exportVaultPhrase } from "./vault.js";
-// A member bundle carries one member account's own private key to a sandbox.
-export {
-  createMemberBundle,
-  headlessConfigFromBundle,
-  MEMBER_BUNDLE_MAX_BYTES,
-  MemberBundleError,
-  memberBundleConfig,
-  memberBundleConfigSchema,
-  memberBundleSchema,
-  openMemberBundle,
-  readMemberCredentials,
-  type MemberBundle,
-  type MemberBundleConfig,
-  type MemberBundleErrorCode,
-  type MemberBundleNetwork,
-  type MemberCredentials,
-} from "../experimental/member-bundle.js";
+export { exportVaultAccountKey, exportVaultPhrase } from "./vault.js";

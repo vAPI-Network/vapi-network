@@ -85,7 +85,7 @@ vapi_cloud_row 'L2: self-check secrets' 'not required' 'All seven CI commands ru
 vapi_cloud_optional_env VAPI_API_KEY 'manual publishing only'
 vapi_cloud_optional_env VAPI_VAULT_PASSWORD 'existing vault only'
 vapi_cloud_optional_env ARC_TESTNET_RPC_URL 'Arc testnet only'
-vapi_cloud_row 'L2: live smoke tests' 'excluded from CI' 'Leave VAPI_RUNTIME_SMOKE and VAPI_RAILWAY_SMOKE unset; never run Railway writes from cloud.'
+vapi_cloud_row 'L2: live smoke tests' 'excluded from CI' 'Leave VAPI_RUNTIME_SMOKE unset.'
 
 if (( vapi_cloud_strict && vapi_cloud_failed )); then
   exit 1

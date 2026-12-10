@@ -1,7 +1,6 @@
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inspect } from "node:util";
 
 import {
   BASE_MAINNET_CAIP2,
@@ -11,6 +10,7 @@ import {
   readSwarm,
   swarmFilePath,
   writeSwarm,
+  writeJsonAtomic,
   type AgentProfile,
   type SwarmFile,
   type WalletStore,
@@ -18,6 +18,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  LEGACY_RAILWAY_RUN_MESSAGE,
   listRunRecords,
   readRunRecord,
   redactRunText,
@@ -105,6 +106,36 @@ describe("run registry", () => {
     );
   });
 
+  it("refuses to refresh, stop, or reuse a legacy run id and preserves its record", async () => {
+    const home = await temporaryHome();
+    const runtime = new FakeRuntime();
+    const status = vi.spyOn(runtime, "status");
+    const record = sampleRecord(runId(98));
+    const legacy = {
+      ...record,
+      kind: "railway",
+      handle: { ...record.handle, kind: "railway", railwayScope: { projectId: "old-project" } },
+    };
+    const path = runRecordPath(home, record.runId);
+    await writeJsonAtomic(path, legacy);
+
+    const failure = { code: "runtime_unavailable", message: LEGACY_RAILWAY_RUN_MESSAGE };
+    await expect(readRunRecord(home, record.runId)).resolves.toMatchObject({
+      state: "ended",
+      detail: LEGACY_RAILWAY_RUN_MESSAGE,
+    });
+    await expect(refreshRunRecord(home, record, runtime)).rejects.toMatchObject(failure);
+    await expect(stopRun({ home, runtime, record })).rejects.toMatchObject(failure);
+    await expect(
+      startDetachedRun({ home, runtime, member: record.member, run: record.run }),
+    ).rejects.toMatchObject(failure);
+    expect(runRecordSchema.safeParse(legacy).success).toBe(false);
+    expect(status).not.toHaveBeenCalled();
+    expect(runtime.stops).toEqual([]);
+    expect(runtime.starts).toEqual([]);
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual(legacy);
+  });
+
   it("rejects invalid run ids before constructing any registry path", () => {
     for (const pathFor of [runRecordPath, runLogPath, runResultPath]) {
       expect(() => pathFor("/tmp/vapi-test", "../escape")).toThrow(
@@ -152,7 +183,7 @@ describe("run registry", () => {
     expect(await readRunRecord(home, record.runId)).toBeUndefined();
   });
 
-  it.each(["unknown", "stopped", "forgotten"] as const)(
+  it.each(["unknown", "stopped"] as const)(
     "keeps a fresh %s state when a caller holds an old running snapshot",
     async (state) => {
       const home = await temporaryHome();
@@ -161,7 +192,6 @@ describe("run registry", () => {
       const current = {
         ...stale,
         state,
-        ...(state === "forgotten" ? { forgottenAt: ENDED_AT, confirmedBy: "cli" as const } : {}),
       };
       await writeRunRecord(home, current);
       const status = vi.spyOn(runtime, "status").mockResolvedValue({ state: "finished" });
@@ -284,7 +314,8 @@ describe("run registry", () => {
           if (!path.endsWith(".member-team-lead-1.lock") || ++locks !== 2) return;
           if (outcome === "lock-failed") throw new FileLockedError();
           if (outcome === "io-error") throw new Error("lock unavailable");
-          const reservation = (await readRunRecord(home, id))!;
+          const reservation = await readRunRecord(home, id);
+          if (reservation?.kind !== "local") throw new Error("Missing local reservation.");
           if (outcome === "removed") await rm(runRecordPath(home, id));
           else await writeRunRecord(home, { ...reservation, state: "stopped" });
         },
@@ -315,7 +346,7 @@ describe("run registry", () => {
     const runtime = new FakeRuntime();
     const originalStart = runtime.start.bind(runtime);
     const id = runId(59);
-    let reservation: RunRecord | undefined;
+    let reservation: Awaited<ReturnType<typeof readRunRecord>>;
     runtime.start = async (member, run) => {
       reservation = await readRunRecord(home, id);
       await expect(readFile(join(home, "swarms", ".team.lock"), "utf8")).rejects.toMatchObject({
@@ -331,14 +362,14 @@ describe("run registry", () => {
       run: sampleRun(id),
     });
 
-    expect(reservation).toMatchObject({ runId: id, state: "starting" });
+    expect(reservation).toMatchObject({ kind: "local", runId: id, state: "starting" });
   });
 
   it("persists the adapter launch reference before start returns", async () => {
     const home = await temporaryHome();
     const runtime = new FakeRuntime();
     const id = runId(57);
-    let launchedReservation: RunRecord | undefined;
+    let launchedReservation: Awaited<ReturnType<typeof readRunRecord>>;
     runtime.start = async (
       member,
       run,
@@ -365,6 +396,7 @@ describe("run registry", () => {
     });
 
     expect(launchedReservation).toMatchObject({
+      kind: "local",
       state: "starting",
       handle: { ref: "pid-4242" },
     });
@@ -445,9 +477,7 @@ describe("run registry", () => {
         member: expect.objectContaining({ account: "team-lead-1" }),
       }),
     ]);
-    expect(stop).toHaveBeenCalledWith(expect.objectContaining({ runId: id }), {
-      requireSuccessfulExit: true,
-    });
+    expect(stop).toHaveBeenCalledWith(expect.objectContaining({ runId: id }));
   });
 
   it("hands the runtime the exact task and stores only a scrubbed copy", async () => {
@@ -495,25 +525,25 @@ describe("run registry", () => {
     );
   });
 
-  it("persists sanitized detail when a cleanup failure leaves a run running", async () => {
+  it("persists sanitized status detail for a running worker", async () => {
     const home = await temporaryHome();
     const runtime = new FakeRuntime();
     const record = sampleRecord(runId(65));
     await writeRunRecord(home, record);
     runtime.statuses.set(record.runId, {
       state: "running",
-      detail: `finished; sandbox destroy failed near ${PRIVATE_KEY}`,
+      detail: `worker status reported ${PRIVATE_KEY}`,
     });
 
     const refreshed = await refreshRunRecord(home, record, runtime);
 
     expect(refreshed).toMatchObject({
       state: "running",
-      detail: "finished; sandbox destroy failed near [redacted private key]",
+      detail: "worker status reported [redacted private key]",
     });
     expect(summarizeRunRecord(refreshed)).toMatchObject({
       state: "running",
-      detail: "finished; sandbox destroy failed near [redacted private key]",
+      detail: "worker status reported [redacted private key]",
     });
     await expect(readRunRecord(home, record.runId)).resolves.toEqual(refreshed);
   });
@@ -556,67 +586,6 @@ describe("run registry", () => {
       }
       expect(stop).toHaveBeenCalledOnce();
       expect(stop).toHaveBeenCalledWith(record.handle);
-    },
-  );
-
-  it.each([
-    { kind: "railway", state: "running", fails: true },
-    { kind: "railway", state: "running", fails: false },
-    { kind: "railway", state: "starting", fails: true },
-    { kind: "railway", state: "unknown", fails: true },
-    { kind: "local", state: "running", fails: false },
-    { kind: "local", state: "running", fails: true },
-  ] as const)(
-    "requires strict Railway stops and preserves local behavior ($kind, $state, fails=$fails)",
-    async ({ kind, state, fails }) => {
-      const home = await temporaryHome();
-      const sample = sampleRecord(runId(58));
-      const record: RunRecord = {
-        ...sample,
-        kind,
-        state,
-        handle: { ...sample.handle, kind, ref: kind === "railway" ? "sbx_9" : sample.handle.ref },
-      };
-      await writeRunRecord(home, record);
-      const stop = vi.fn<Runtime["stop"]>(async () => {
-        if (fails) throw new Error(`sandbox destroy failed near ${PRIVATE_KEY}`);
-      });
-      const runtime: Runtime = {
-        kind,
-        start: vi.fn(),
-        status: async () => ({ state: "running" }),
-        stop,
-      };
-      const operation = stopRun({ home, runtime, record, now: () => new Date(ENDED_AT) });
-      if (fails) {
-        const error = await operation.catch((error: unknown) => error);
-        expect(error).toBeInstanceOf(Error);
-        if (kind === "railway") {
-          expect(inspect(error)).not.toContain(PRIVATE_KEY);
-          expect(inspect(error)).toContain("[redacted private key]");
-        }
-        const stored = await readRunRecord(home, record.runId);
-        if (kind === "railway" && state !== "unknown") {
-          expect(stored).toMatchObject({
-            state: "unknown",
-            endedAt: ENDED_AT,
-            detail: "sandbox destroy failed near [redacted private key]",
-          });
-          expect((error as Error).message).toContain(
-            `vapi swarm forget-run team ${record.runId} --confirm-destroyed`,
-          );
-          expect((error as Error).message).not.toContain(PRIVATE_KEY);
-        } else {
-          expect(stored).toEqual(record);
-        }
-      } else {
-        await expect(operation).resolves.toMatchObject({ state: "stopped", endedAt: ENDED_AT });
-        expect((await readRunRecord(home, record.runId))?.state).toBe("stopped");
-      }
-      expect(stop).toHaveBeenCalledOnce();
-      if (kind === "railway")
-        expect(stop).toHaveBeenCalledWith(record.handle, { requireSuccessfulExit: true });
-      else expect(stop).toHaveBeenCalledWith(record.handle);
     },
   );
 
@@ -780,98 +749,9 @@ describe("detached swarm orchestration", () => {
 });
 
 describe("detached each-mode start failures", () => {
-  it("on railway, stops every member this run already started, then names the failure", async () => {
-    const fixture = await detachedSwarmFixture();
-    const runtime = new FailingRuntime("railway", 2);
-    let next = 90;
-
-    const failure = (await startDetachedSwarmRun(
-      { name: "team", task: "Work independently", mode: "each", budgetUsd: "0.50" },
-      { ...fixture.deps, runtime, newRunId: () => runId(next++) },
-    ).catch((error: unknown) => error)) as Error;
-
-    expect(failure).toBeInstanceOf(Error);
-    expect(failure.message).toContain("team-helper-1");
-    expect(failure.message).toContain("sandbox create failed: quota exceeded");
-    expect(failure.message).toContain("Stopped team-lead-1");
-    expect(runtime.starts.map(({ member }) => member.account)).toEqual([
-      "team-lead-1",
-      "team-helper-1",
-    ]);
-    expect(runtime.stops.map(({ runId: stopped }) => stopped)).toEqual([runId(91)]);
-    await expect(readRunRecord(fixture.home, runId(91))).resolves.toMatchObject({
-      state: "stopped",
-      endedAt: STARTED_AT,
-    });
-    await expect(readRunRecord(fixture.home, runId(92))).resolves.toBeUndefined();
-  });
-
-  it("on railway, names a run it could not stop with the command that stops it", async () => {
-    const fixture = await detachedSwarmFixture();
-    const runtime = new FailingRuntime("railway", 2);
-    runtime.stopError = new Error("railway sandbox destroy pid-1 failed (exit 1): timed out");
-    let next = 100;
-
-    const failure = (await startDetachedSwarmRun(
-      { name: "team", task: "Work independently", mode: "each", budgetUsd: "0.50" },
-      { ...fixture.deps, runtime, newRunId: () => runId(next++) },
-    ).catch((error: unknown) => error)) as Error;
-
-    expect(failure.message).toContain("team-helper-1");
-    expect(failure.message).toContain("sandbox create failed: quota exceeded");
-    expect(failure.message).toContain(`Could not stop team-lead-1 (run ${runId(101)})`);
-    expect(failure.message).toContain("timed out");
-    expect(failure.message).toContain(`vapi swarm stop team ${runId(101)}`);
-    expect(failure.message).not.toContain("Stopped team-lead-1");
-    expect(failure.message).toContain(
-      `vapi swarm forget-run team ${runId(101)} --confirm-destroyed`,
-    );
-    await expect(readRunRecord(fixture.home, runId(101))).resolves.toMatchObject({
-      state: "unknown",
-      endedAt: STARTED_AT,
-      detail: "railway sandbox destroy pid-1 failed (exit 1): timed out",
-    });
-  });
-
-  it("on railway, rethrows the first member's failure as thrown when nothing was started", async () => {
-    const fixture = await detachedSwarmFixture();
-    const runtime = new FailingRuntime("railway", 1);
-    runtime.startError = new RuntimeError(
-      "runtime_unavailable",
-      "The railway CLI is not installed or not on PATH.",
-    );
-
-    const failure = await startDetachedSwarmRun(
-      { name: "team", task: "Work independently", mode: "each", budgetUsd: "0.50" },
-      { ...fixture.deps, runtime, newRunId: () => runId(120) },
-    ).catch((error: unknown) => error);
-
-    expect(failure).toBe(runtime.startError);
-    expect(runtime.stops).toEqual([]);
-  });
-
-  it("on railway, keeps the failure's class and code after stopping the started members", async () => {
-    const fixture = await detachedSwarmFixture();
-    const runtime = new FailingRuntime("railway", 2);
-    runtime.startError = new RuntimeError("runtime_unavailable", "railway went away");
-    let next = 130;
-
-    const failure = (await startDetachedSwarmRun(
-      { name: "team", task: "Work independently", mode: "each", budgetUsd: "0.50" },
-      { ...fixture.deps, runtime, newRunId: () => runId(next++) },
-    ).catch((error: unknown) => error)) as RuntimeError;
-
-    expect(failure).toBeInstanceOf(RuntimeError);
-    expect(failure.code).toBe("runtime_unavailable");
-    expect(failure.message).toContain(
-      "Starting team-helper-1 on railway failed: railway went away",
-    );
-    expect(failure.message).toContain("Stopped team-lead-1");
-  });
-
   it("on the local runtime, keeps today's behaviour: the error as thrown, nothing stopped", async () => {
     const fixture = await detachedSwarmFixture();
-    const runtime = new FailingRuntime("local", 2);
+    const runtime = new FailingRuntime(2);
     let next = 110;
 
     const failure = (await startDetachedSwarmRun(
@@ -887,17 +767,14 @@ describe("detached each-mode start failures", () => {
   });
 });
 
-/** A runtime whose start number `failAt` throws; stop can be made to throw too. */
+/** A runtime whose start number `failAt` throws. */
 class FailingRuntime implements Runtime {
   readonly starts: Array<{ member: RuntimeMember; run: RuntimeRun }> = [];
   readonly stops: RuntimeHandle[] = [];
-  startError: Error = new Error("sandbox create failed: quota exceeded");
-  stopError: Error | undefined;
+  readonly kind = "local" as const;
+  readonly startError = new Error("worker launch failed");
 
-  constructor(
-    readonly kind: "local" | "railway",
-    private readonly failAt: number,
-  ) {}
+  constructor(private readonly failAt: number) {}
 
   async start(member: RuntimeMember, run: RuntimeRun): Promise<RuntimeHandle> {
     this.starts.push({ member: structuredClone(member), run: structuredClone(run) });
@@ -913,7 +790,6 @@ class FailingRuntime implements Runtime {
 
   async stop(handle: RuntimeHandle): Promise<void> {
     this.stops.push(structuredClone(handle));
-    if (this.stopError !== undefined) throw this.stopError;
   }
 
   async status(): Promise<RuntimeStatus> {

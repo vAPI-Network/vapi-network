@@ -37,5 +37,4 @@ export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=8192}"
 pnpm install --frozen-lockfile
 
 # CI uses injected services, with no Docker images to pull or daemons to start.
-# In particular, do not install or invoke Railway for its opt-in smoke test.
 bash scripts/cloud-preflight.sh --strict

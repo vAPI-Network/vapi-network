@@ -2,14 +2,7 @@ import { execFileSync, spawn as nodeSpawn, type ChildProcess } from "node:child_
 import { closeSync, mkdirSync, openSync, realpathSync } from "node:fs";
 import { readFile as nodeReadFile } from "node:fs/promises";
 
-import {
-  getDefaultConfig,
-  getVapiPaths,
-  hasErrorCode,
-  isMissingFile,
-  loadConfig,
-  type VapiConfig,
-} from "@vapi-network/core";
+import { hasErrorCode, isMissingFile } from "@vapi-network/core";
 import {
   runLogPath,
   runResultPath,
@@ -23,18 +16,7 @@ import {
 } from "@vapi-network/mcp";
 
 import { UsageError } from "../../args.js";
-import {
-  getEnvironment,
-  isInteractive,
-  type CliDependencies,
-  type RuntimeRequest,
-} from "../../cli-context.js";
-import {
-  createRailwayRuntime,
-  isResultEnvelope,
-  type RailwayRuntimeOptions,
-} from "./runtime-railway.js";
-import { deviceVaultKey, getSecretStore } from "../../wallet-session.js";
+import type { CliDependencies } from "../../cli-context.js";
 
 type Spawn = (
   command: string,
@@ -172,76 +154,17 @@ export function createLocalRuntime(options: LocalRuntimeOptions): Runtime {
   };
 }
 
-export type RuntimeOptions = LocalRuntimeOptions & {
-  railway?: Omit<RailwayRuntimeOptions, "home">;
-};
-
-export function runtimeForKind(kind: RuntimeKind, options: RuntimeOptions): Runtime {
-  if (kind === "local") return createLocalRuntime(options);
-  return createRailwayRuntime({ ...options.railway, home: options.home });
-}
-
 export function resolveRuntime(
   kind: RuntimeKind,
   home: string,
   dependencies: CliDependencies,
-  request?: RuntimeRequest,
 ): Runtime {
-  const injected =
-    request === undefined
-      ? dependencies.runtime?.(kind, home)
-      : dependencies.runtime?.(kind, home, request);
-  if (injected !== undefined) return injected;
-  if (kind === "local") return runtimeForKind(kind, { home });
-  return runtimeForKind(kind, { home, railway: railwayOptions(home, dependencies, request) });
-}
-
-/**
- * The railway adapter built from CLI dependencies: the CLI's secret store, its
- * swarm balance reader and fetch, and the device vault key read exactly as
- * `vapi export-key` reads it. A start without a request exports nothing: the
- * adapter refuses without a checkpoint and without `allowRemoteKey`.
- */
-function railwayOptions(
-  home: string,
-  dependencies: CliDependencies,
-  request: RuntimeRequest = {},
-): Omit<RailwayRuntimeOptions, "home"> {
-  const environment = getEnvironment(dependencies);
-  return {
-    secrets: getSecretStore(dependencies),
-    vaultKey: async () => await deviceVaultKey({ home }, dependencies),
-    config: async () => await loadRuntimeConfig(home, environment),
-    tty: isInteractive(dependencies),
-    env: environment,
-    ...(request.checkpoint === undefined ? {} : { checkpoint: request.checkpoint }),
-    ...(request.allowRemoteKey === undefined ? {} : { allowRemoteKey: request.allowRemoteKey }),
-    ...(request.keepSandbox === undefined ? {} : { keepSandbox: request.keepSandbox }),
-    ...(request.confirmedMembers === undefined
-      ? {}
-      : { confirmedMembers: request.confirmedMembers }),
-    ...(dependencies.railwayExec === undefined ? {} : { exec: dependencies.railwayExec }),
-    ...(dependencies.swarm?.balanceReader === undefined
-      ? {}
-      : { balanceReader: dependencies.swarm.balanceReader }),
-    ...(dependencies.fetchImpl === undefined ? {} : { fetchImpl: dependencies.fetchImpl }),
-    ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
-  };
-}
-
-async function loadRuntimeConfig(home: string, env: NodeJS.ProcessEnv): Promise<VapiConfig> {
-  try {
-    return await loadConfig(getVapiPaths(home).config, env);
-  } catch (error) {
-    if (!isMissingFile(error)) throw error;
-    return getDefaultConfig(env);
-  }
+  return dependencies.runtime?.(kind, home) ?? createLocalRuntime({ home });
 }
 
 export function parseRuntimeKind(value: string | undefined): RuntimeKind {
-  if (value === undefined) return "local";
-  if (value === "local" || value === "railway") return value;
-  throw new UsageError("--runtime must be local or railway.");
+  if (value === undefined || value === "local") return "local";
+  throw new UsageError("--runtime must be local.");
 }
 
 function childArguments(member: RuntimeMember, run: RuntimeRun): string[] {
@@ -320,4 +243,31 @@ function withoutInheritedRunVariables(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
   delete rest.VAPI_RUN_ID;
   delete rest.VAPI_PARENT_RUN_ID;
   return rest;
+}
+
+type ResultEnvelope = {
+  v: 1;
+  exitCode: number;
+  result?: unknown;
+  error?: { message: string; code?: string };
+};
+
+function isResultEnvelope(value: unknown): value is ResultEnvelope {
+  if (typeof value !== "object" || value === null) return false;
+  const envelope = value as Partial<ResultEnvelope>;
+  if (
+    envelope.v !== 1 ||
+    !Number.isSafeInteger(envelope.exitCode) ||
+    (envelope.exitCode as number) < 0
+  ) {
+    return false;
+  }
+  const hasResult = Object.hasOwn(envelope, "result");
+  const hasError =
+    typeof envelope.error === "object" &&
+    envelope.error !== null &&
+    typeof envelope.error.message === "string" &&
+    (envelope.error.code === undefined || typeof envelope.error.code === "string");
+  if (envelope.exitCode === 0) return hasResult && envelope.error === undefined;
+  return hasResult || hasError;
 }

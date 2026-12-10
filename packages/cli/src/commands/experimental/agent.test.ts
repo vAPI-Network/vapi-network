@@ -1385,7 +1385,18 @@ describe("vapi agent run", () => {
 
     expect(
       await runCli(
-        ["agent", "run", "researcher", "Research", "--budget", "0.25", "--detach", "--json"],
+        [
+          "agent",
+          "run",
+          "researcher",
+          "Research",
+          "--budget",
+          "0.25",
+          "--detach",
+          "--runtime",
+          "local",
+          "--json",
+        ],
         captured.io,
         createDependencies({
           env: { VAPI_RUN_ID: runId },
@@ -1639,27 +1650,21 @@ describe("vapi agent run", () => {
     expect(JSON.parse(onlyStdout(conflict))).toMatchObject({ exitCode: 2 });
   });
 
-  it("refuses a detached railway run for a standalone account and points to swarm run", async () => {
-    const home = await homeWithAgent();
-    const runtime = vi.fn<NonNullable<CliDependencies["runtime"]>>();
-    const railwayExec = vi.fn<NonNullable<CliDependencies["railwayExec"]>>();
+  it.each([
+    ["--bundle-env", "TEST_BUNDLE"],
+    ["--task-base64url", "dGFzaw"],
+  ])("rejects the removed %s option before reading a profile", async (option, value) => {
     const captured = captureIo();
-
+    const profile = vi.fn();
     expect(
       await runCli(
-        ["agent", "run", "researcher", "Do work", "--detach", "--runtime", "railway", "--json"],
+        ["agent", "run", "researcher", "Do work", option, value, "--json"],
         captured.io,
-        createDependencies({ runtime, railwayExec }),
+        { env: {}, agent: { readAgentProfile: profile } },
       ),
     ).toBe(2);
-    const printed = JSON.parse(onlyStdout(captured)) as { error: string; exitCode: number };
-    expect(printed.exitCode).toBe(2);
-    expect(printed.error).toContain(
-      'vapi swarm run <swarm> "<task>" --mode each --runtime railway',
-    );
-    expect(runtime).not.toHaveBeenCalled();
-    expect(railwayExec).not.toHaveBeenCalled();
-    await expect(readdir(join(home, "runs"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(JSON.parse(onlyStdout(captured))).toMatchObject({ error: `Unknown option ${option}.` });
+    expect(profile).not.toHaveBeenCalled();
   });
 });
 

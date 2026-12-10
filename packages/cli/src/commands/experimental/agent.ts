@@ -57,7 +57,6 @@ import {
   usdOption,
   visibleLine,
 } from "./agent-run.js";
-import { runHeadlessAgent } from "./headless.js";
 import { runLoginFlow } from "../login/index.js";
 import { accountsCapsCommand, walletCreateCommand } from "../wallet/index.js";
 import { redactDetachedRunText } from "./run-redaction.js";
@@ -68,23 +67,8 @@ const AGENT_USAGE = "Usage: vapi agent create|run|list|show|pause|resume|revoke"
 const CREATE_USAGE =
   "Usage: vapi agent create <name> --model <id> --instructions <file> [--call-budget <usd>] [--max-per-call <usd>] [--router-budget <usd>] [--approve-above <usd>] [--max-per-task <usd>] [--auto-release-below <usd>] [--include-unverified] [--max-steps <n>] [--yes]";
 const RUN_USAGE =
-  'Usage: vapi agent run <name> "<task>" [--budget <usd>] [--detach] [--runtime local] [--result-file <path>]\n       vapi agent run --bundle-env <VAR> ("<task>" | --task-base64url <text>) [--budget <usd>] [--result-file <path>]';
-const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/u;
+  'Usage: vapi agent run <name> "<task>" [--budget <usd>] [--detach] [--runtime local] [--result-file <path>]';
 const agentProfileOptions = { schema: registeredAgentProfileSchema };
-
-/**
- * The task a railway sandbox receives as one base64url argument, which reads
- * the same whether `railway sandbox exec` passes argv or a shell string.
- */
-function decodeTask(encoded: string): string {
-  const task = BASE64URL_PATTERN.test(encoded)
-    ? Buffer.from(encoded, "base64url").toString("utf8")
-    : "";
-  if (task.trim() === "" || Buffer.from(task, "utf8").toString("base64url") !== encoded) {
-    throw new UsageError(`--task-base64url must be a base64url-encoded task.\n${RUN_USAGE}`);
-  }
-  return task;
-}
 
 export async function agentCommand(
   argv: string[],
@@ -307,46 +291,10 @@ async function runCommand(
   dependencies: CliDependencies,
 ): Promise<number> {
   const parsed = parseArguments(argv, {
-    valueOptions: new Set([
-      "--budget",
-      "--runtime",
-      "--result-file",
-      "--bundle-env",
-      "--task-base64url",
-    ]),
+    valueOptions: new Set(["--budget", "--runtime", "--result-file"]),
     booleanOptions: new Set(["--detach"]),
     maximumPositionals: 2,
   });
-  const bundleVariable = parsed.one("--bundle-env");
-  const encodedTask = parsed.one("--task-base64url");
-  if (encodedTask !== undefined && bundleVariable === undefined) {
-    throw new UsageError(`--task-base64url needs --bundle-env.\n${RUN_USAGE}`);
-  }
-  if (bundleVariable !== undefined) {
-    // Headless: the account and profile come from the member bundle, never from argv.
-    if (parsed.has("--detach") || parsed.one("--runtime") !== undefined) {
-      throw new UsageError(`--bundle-env cannot be used with --detach or --runtime.\n${RUN_USAGE}`);
-    }
-    if (parsed.positionals.length !== (encodedTask === undefined ? 1 : 0)) {
-      throw new UsageError(
-        `--bundle-env takes exactly one task: one argument or --task-base64url.\n${RUN_USAGE}`,
-      );
-    }
-    const headlessBudget = parsed.one("--budget");
-    const headlessResultFile = parsed.one("--result-file");
-    return await runHeadlessAgent({
-      variable: bundleVariable,
-      task:
-        encodedTask === undefined
-          ? required(parsed.positionals[0], "<task>", RUN_USAGE)
-          : decodeTask(encodedTask),
-      ...(headlessBudget === undefined ? {} : { budgetUsd: headlessBudget }),
-      ...(headlessResultFile === undefined ? {} : { resultFile: headlessResultFile }),
-      json,
-      io,
-      dependencies,
-    });
-  }
   const name = assertWalletName(required(parsed.positionals[0], "<name>", RUN_USAGE));
   const task = required(parsed.positionals[1], "<task>", RUN_USAGE);
   const budgetValue = parsed.one("--budget");
@@ -358,12 +306,7 @@ async function runCommand(
   if (runtimeValue !== undefined && !detached) {
     throw new UsageError(`--runtime requires --detach.\n${RUN_USAGE}`);
   }
-  if (runtimeValue !== undefined && parseRuntimeKind(runtimeValue) === "railway") {
-    // Only a swarm member's key may leave this machine; a standalone account is outside a swarm.
-    throw new UsageError(
-      `The railway runtime runs swarm members only. Use: vapi swarm run <swarm> "<task>" --mode each --runtime railway --checkpoint <name> --allow-remote-key\n${RUN_USAGE}`,
-    );
-  }
+  const kind = parseRuntimeKind(runtimeValue);
   if (detached && resultFile !== undefined) {
     throw new UsageError(`--detach and --result-file cannot be used together.\n${RUN_USAGE}`);
   }
@@ -393,7 +336,7 @@ async function runCommand(
 
   const runId = configuredRunId ?? createRunId();
   if (detached) {
-    const runtime = resolveRuntime(parseRuntimeKind(runtimeValue), paths.directory, dependencies);
+    const runtime = resolveRuntime(kind, paths.directory, dependencies);
     const record = await startDetachedRun({
       home: paths.directory,
       runtime,

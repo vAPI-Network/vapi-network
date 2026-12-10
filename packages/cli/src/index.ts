@@ -5,6 +5,5 @@ export {
   createLocalRuntime,
   parseRuntimeKind,
   resolveRuntime,
-  runtimeForKind,
   type LocalRuntimeOptions,
 } from "./commands/experimental/index.js";

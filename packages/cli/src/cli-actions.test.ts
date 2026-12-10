@@ -204,10 +204,7 @@ describe("CLI action register", () => {
       stop: async () => undefined,
       status: async () => ({ state: "unknown" }),
     };
-    const railway: Runtime = { ...runtime, kind: "railway" };
-    const resolveRuntime = vi.fn((kind: Runtime["kind"]) =>
-      kind === "railway" ? railway : runtime,
-    );
+    const resolveRuntime = vi.fn(() => runtime);
 
     expect(
       await runCli(["mcp"], captureIo().io, { ...dependencies, runtime: resolveRuntime }),
@@ -218,8 +215,8 @@ describe("CLI action register", () => {
       expect.objectContaining({ runtime, runtimeForStop: expect.any(Function) }),
     );
     const [options] = startStdioServer.mock.calls[0] as unknown as [VapiServerOptions];
-    expect(options.runtimeForStop?.("railway")).toBe(railway);
-    expect(resolveRuntime).toHaveBeenCalledWith("railway", process.env.VAPI_HOME);
+    expect(options.runtimeForStop?.("local")).toBe(runtime);
+    expect(resolveRuntime).toHaveBeenCalledWith("local", process.env.VAPI_HOME);
   });
 });
 
