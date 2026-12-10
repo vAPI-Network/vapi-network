@@ -60,7 +60,10 @@ describe("Agent Cash MCP marketplace tools", () => {
       wallet: "researcher",
     });
 
-    expect(JSON.parse(toolError(error).content[0]!.text)).toEqual({
+    const bundledCopy = Object.assign(new Error(error.message), error.toJSON(), {
+      retryable: false,
+    });
+    expect(JSON.parse(toolError(bundledCopy).content[0]!.text)).toEqual({
       error: error.message,
       code: "spend_cap_exceeded",
       cap: "per_day",
