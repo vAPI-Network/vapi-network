@@ -175,6 +175,7 @@ describe("payRequest", () => {
     await expect(
       payRequest({
         url: "https://vendor.example/paid",
+        init: {},
         account: privateKeyToAccount(PRIVATE_KEY),
         wallet: "main",
         caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
