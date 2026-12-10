@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -11,6 +11,7 @@ import { readAuditLog } from "../audit.js";
 import { getVapiPaths, type SpendCaps } from "../config.js";
 import { __setReceiptTestHooks, readReceipts } from "./receipts.js";
 import type { SecretStore } from "../wallet/secret-store.js";
+import { readVaultFileUnlocked, writeVaultFile } from "../wallet/vault.js";
 import { readSpendLedger, reserveSpend } from "./spend-policy.js";
 import {
   parseTransferAmount,
@@ -911,6 +912,8 @@ describe("transferBetweenAccounts", () => {
       caps: { perCallAtomic: "0", perDayAtomic: "0" },
     });
     const ownerTransport = fakeTransport(ownerFixture);
+    const ownerLedger = getVapiPaths(ownerFixture.home).ledger;
+    const beforeOwnerSweep = await fileContentsOrMissing(ownerLedger);
 
     await expect(
       runTransfer(ownerFixture, ownerTransport.fetchImpl, {
@@ -918,16 +921,82 @@ describe("transferBetweenAccounts", () => {
         amountUsd: "2",
         purpose: "sweep",
       }),
-    ).resolves.toMatchObject({ status: "sent", to: OWNER, toKind: "owner" });
-    expect(await fileContentsOrMissing(getVapiPaths(ownerFixture.home).ledger)).toBe("<missing>");
+    ).resolves.toMatchObject({
+      status: "sent",
+      to: OWNER,
+      toKind: "owner",
+      amountAtomic: "2000000",
+    });
+    expect(await fileContentsOrMissing(ownerLedger)).toBe(beforeOwnerSweep);
 
-    const siblingFixture = await linkedFixture();
+    const siblingFixture = await linkedFixture({
+      caps: { perCallAtomic: "0", perDayAtomic: "0" },
+    });
     const siblingTransport = fakeTransport(siblingFixture);
+    const siblingLedger = getVapiPaths(siblingFixture.home).ledger;
+    const beforeSend = await fileContentsOrMissing(siblingLedger);
+    await expect(
+      runTransfer(siblingFixture, siblingTransport.fetchImpl, { amountUsd: "2", purpose: "send" }),
+    ).rejects.toMatchObject({ code: "per_call_cap_exceeded", moneyMoved: false });
+    expect(await fileContentsOrMissing(siblingLedger)).toBe(beforeSend);
     await expect(
       runTransfer(siblingFixture, siblingTransport.fetchImpl, { purpose: "sweep" }),
     ).rejects.toMatchObject({ code: "sweep_not_owner", moneyMoved: false });
     expect(siblingFixture.unlock).not.toHaveBeenCalled();
     expect(relayCalls(siblingTransport.calls)).toHaveLength(0);
+  });
+
+  it("refuses a sweep to an owner reported by the server that differs from the locally linked owner", async () => {
+    const fixture = await linkedFixture();
+    const transport = fakeTransport(fixture, { owner: OUTSIDER });
+    const ledger = getVapiPaths(fixture.home).ledger;
+    const before = await fileContentsOrMissing(ledger);
+
+    await expect(
+      runTransfer(fixture, transport.fetchImpl, { to: "owner", purpose: "sweep" }),
+    ).rejects.toMatchObject({ code: "sweep_not_owner", moneyMoved: false });
+    expect(await fileContentsOrMissing(ledger)).toBe(before);
+    expect(fixture.unlock).not.toHaveBeenCalled();
+    expect(fixture.signTypedData).not.toHaveBeenCalled();
+    expect(relayCalls(transport.calls)).toHaveLength(0);
+  });
+
+  it("refuses an owner sweep when the locally linked owner is invalid", async () => {
+    const fixture = await linkedFixture({ owner: "0xinvalid" });
+    const transport = fakeTransport(fixture);
+
+    await expect(
+      runTransfer(fixture, transport.fetchImpl, { to: "owner", purpose: "sweep" }),
+    ).rejects.toMatchObject({ code: "sweep_not_owner", moneyMoved: false });
+    expect(fixture.unlock).not.toHaveBeenCalled();
+    expect(relayCalls(transport.calls)).toHaveLength(0);
+  });
+
+  it("refuses to resume an owner sweep after the account is linked to a different owner", async () => {
+    const fixture = await linkedFixture({ owner: OUTSIDER });
+    const transport = fakeTransport(fixture, {
+      owner: OUTSIDER,
+      relay: async () => Response.json({ error: "in_progress" }, { status: 409 }),
+    });
+    await expect(
+      runTransfer(fixture, transport.fetchImpl, { to: "owner", purpose: "sweep" }),
+    ).resolves.toMatchObject({ status: "unknown", nonce: NONCE });
+    await fixture.store.setLink("research", {
+      ...fixture.store.entry("research")!.link!,
+      owner: OWNER,
+    });
+    const resumeTransport = fakeTransport(fixture, { owner: OUTSIDER });
+    fixture.unlock.mockClear();
+
+    await expect(
+      runTransfer(fixture, resumeTransport.fetchImpl, {
+        to: "owner",
+        purpose: "sweep",
+        resume: NONCE,
+      }),
+    ).rejects.toMatchObject({ code: "sweep_not_owner", moneyMoved: false });
+    expect(fixture.unlock).not.toHaveBeenCalled();
+    expect(relayCalls(resumeTransport.calls)).toHaveLength(0);
   });
 
   it("7. matches the checked-in Base and Arc EIP-3009 typed-data vectors", async () => {
@@ -1199,6 +1268,10 @@ describe("transferBetweenAccounts", () => {
 
   it("classifies a local account at the owner address as an owner sweep", async () => {
     const fixture = await linkedFixture({ caps: { perCallAtomic: "0", perDayAtomic: "0" } });
+    await fixture.store.setLink("research", {
+      ...fixture.store.entry("research")!.link!,
+      owner: fixture.writerAddress.toLowerCase() as Hex,
+    });
     const transport = fakeTransport(fixture, {
       owner: fixture.writerAddress,
       includeWriter: false,
@@ -1273,9 +1346,74 @@ describe("transferBetweenAccounts", () => {
       }),
     ).resolves.toMatchObject({ status: "sent", to: OWNER, toKind: "owner" });
   });
+
+  it("refuses a sweep parent listed by the server that is absent from the local vault", async () => {
+    const fixture = await linkedFixture();
+    const transport = fakeTransport(fixture, {
+      extraSiblings: [sibling("remote-parent", OUTSIDER)],
+    });
+    const ledger = getVapiPaths(fixture.home).ledger;
+    const before = await fileContentsOrMissing(ledger);
+
+    await expect(
+      runTransfer(fixture, transport.fetchImpl, {
+        to: "remote-parent",
+        purpose: "sweep",
+        sweepParent: OUTSIDER,
+      }),
+    ).rejects.toMatchObject({ code: "sweep_not_owner", moneyMoved: false });
+    expect(await fileContentsOrMissing(ledger)).toBe(before);
+    expect(fixture.unlock).not.toHaveBeenCalled();
+    expect(fixture.signTypedData).not.toHaveBeenCalled();
+    expect(relayCalls(transport.calls)).toHaveLength(0);
+  });
+
+  it("refuses a sweep parent whose address is present only in a legacy keystore", async () => {
+    const fixture = await linkedFixture();
+    const vaultPath = join(fixture.home, "vault.json");
+    const vault = await readVaultFileUnlocked(vaultPath);
+    await writeVaultFile(vaultPath, {
+      ...vault,
+      accounts: vault.accounts.filter((account) => account.name !== "writer"),
+    });
+    await mkdir(fixture.store.walletsDirectory, { recursive: true });
+    await writeFile(
+      fixture.store.pathFor("writer"),
+      JSON.stringify({ address: fixture.writerAddress }),
+    );
+    const transport = fakeTransport(fixture);
+
+    await expect(
+      runTransfer(fixture, transport.fetchImpl, {
+        purpose: "sweep",
+        sweepParent: fixture.writerAddress,
+      }),
+    ).rejects.toMatchObject({ code: "sweep_not_owner", moneyMoved: false });
+    expect(fixture.unlock).not.toHaveBeenCalled();
+    expect(relayCalls(transport.calls)).toHaveLength(0);
+  });
+
+  it("refuses the sending account as a sweep parent even under a different server-listed name", async () => {
+    const fixture = await linkedFixture();
+    const transport = fakeTransport(fixture, {
+      extraSiblings: [sibling("server-alias", fixture.fromAddress)],
+    });
+
+    await expect(
+      runTransfer(fixture, transport.fetchImpl, {
+        to: "server-alias",
+        purpose: "sweep",
+        sweepParent: fixture.fromAddress,
+      }),
+    ).rejects.toMatchObject({ code: "sweep_not_owner", moneyMoved: false });
+    expect(fixture.unlock).not.toHaveBeenCalled();
+    expect(relayCalls(transport.calls)).toHaveLength(0);
+  });
 });
 
-async function linkedFixture(options: { caps?: SpendCaps } = {}): Promise<TestFixture> {
+async function linkedFixture(
+  options: { caps?: SpendCaps; owner?: Hex } = {},
+): Promise<TestFixture> {
   const home = await mkdtemp(join(tmpdir(), "vapi-transfer-"));
   temporaryDirectories.push(home);
   const secrets = memorySecretStore();
@@ -1288,7 +1426,7 @@ async function linkedFixture(options: { caps?: SpendCaps } = {}): Promise<TestFi
   await store.setLink("research", {
     apiBase: API_BASE,
     clientId: "agent_research",
-    owner: OWNER,
+    owner: options.owner ?? OWNER,
     label: "research",
     scopes: ["mcp:call", "router.use"],
     linkedAt: "2026-09-29T09:00:00.000Z",

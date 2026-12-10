@@ -73,7 +73,10 @@ Never run Railway/infra writes or enable `VAPI_RAILWAY_SMOKE` in cloud workspace
   machine. Never introduce a payment proxy or server-side signer into the
   default flow.
 - Apply spend policy before signing. A failed policy check must not mutate spend
-  state or create a payment authorization.
+  state or create a payment authorization. Ceiling, swarm and movement sweeps
+  skip spend caps only because `transferBetweenAccounts` locks a sweep to the
+  sending account's locally linked owner or to a sweep parent in the same
+  vault, so any change that loosens this lock must restore the caps.
 - No telemetry leaves the machine by default. Any future exporter requires an
   explicit user opt-in and must never include secrets.
 - The configuration home is `~/.vapi/`, overridable with `VAPI_HOME`. Its stable
