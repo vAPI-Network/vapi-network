@@ -66,9 +66,8 @@ pnpm pack:check
 There is no separate CI integration job or required daemon, Docker image,
 credential, wallet or live network for tests. `pack:check` builds again and
 verifies staged tarballs without publishing. The two `VAPI_RUNTIME_SMOKE=1`
-tests spawn local processes; `VAPI_RAILWAY_SMOKE=1` creates and destroys remote
-infrastructure. All three are opt-in and excluded from the canonical self-check.
-Never enable the Railway smoke test, deploy, or touch production from cloud.
+tests spawn local processes and are opt-in. They are excluded from the canonical self-check.
+Never deploy or touch production from cloud.
 
 Level 2 rows are optional environment inputs for specific app operations:
 

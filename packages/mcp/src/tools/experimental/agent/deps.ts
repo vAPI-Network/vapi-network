@@ -45,12 +45,9 @@ export function createAgentRunDeps(input: {
   const forRun = (run: ReturnType<typeof createRunState>): RunAgentDeps => {
     const resolvePayment: CreateCallPortOptions["resolvePayment"] = async () => {
       const now = input.now?.() ?? new Date();
-      if (
-        input.allowanceExpiresAt !== undefined &&
-        now.getTime() >= input.allowanceExpiresAt.getTime()
-      ) {
+      if (input.allowanceExpiresAt !== undefined && now >= input.allowanceExpiresAt) {
         throw new Error(
-          `Remote allowance expired at ${input.allowanceExpiresAt.toISOString()}. Start a new Railway run before paying.`,
+          `Allowance expired at ${input.allowanceExpiresAt.toISOString()}. Start a new run before paying.`,
         );
       }
       const spendCaps =

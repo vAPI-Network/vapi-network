@@ -143,6 +143,37 @@ describe("createAgentRunDeps", () => {
     );
   });
 
+  it("refuses payment when the allowance reaches its deadline", async () => {
+    mocks.callService.mockResolvedValue({ status: 200, body: {}, payment: null });
+    const allowanceExpiresAt = new Date("2026-09-23T00:00:00.000Z");
+    const deps = createAgentRunDeps({
+      ...input(),
+      now: () => allowanceExpiresAt,
+      allowanceExpiresAt,
+    });
+
+    await expect(deps.pay({ ref: "weather", maxPriceUsd: 0.01 })).rejects.toThrow(
+      new Error(
+        `Allowance expired at ${allowanceExpiresAt.toISOString()}. Start a new run before paying.`,
+      ),
+    );
+    expect(mocks.callService).not.toHaveBeenCalled();
+  });
+
+  it("forwards a future allowance deadline to the payment call", async () => {
+    mocks.callService.mockResolvedValue({ status: 200, body: {}, payment: null });
+    const allowanceExpiresAt = new Date("2026-09-24T00:00:00.000Z");
+    const deps = createAgentRunDeps({
+      ...input(),
+      now: () => new Date("2026-09-23T00:00:00.000Z"),
+      allowanceExpiresAt,
+    });
+
+    await deps.pay({ ref: "weather", maxPriceUsd: 0.01 });
+
+    expect(mocks.callService).toHaveBeenCalledWith(expect.objectContaining({ allowanceExpiresAt }));
+  });
+
   it("forwards settled-call ceiling enforcement into agent-loop payments", async () => {
     mocks.callService.mockResolvedValue({ status: 200, body: {}, payment: null });
     const ceilingSweep = {

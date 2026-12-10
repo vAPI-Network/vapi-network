@@ -1,7 +1,4 @@
-import { rm } from "node:fs/promises";
-
 import {
-  activeAgentMarker,
   addSwarmMember,
   ARC_MAINNET_CAIP2,
   assertWalletName,
@@ -34,9 +31,7 @@ import {
   type VapiConfig,
 } from "@vapi-network/core";
 import {
-  assessSwarmMembers,
   listRunRecords,
-  readRunRecord,
   redactRunText,
   refreshRunRecord,
   runSwarm,
@@ -44,8 +39,6 @@ import {
   startDetachedSwarmRun,
   stopRun,
   summarizeRunRecord,
-  withMemberRunLock,
-  writeRunRecord,
   type AgentEvent,
   type DetachedRunSummary,
   type RunRecord,
@@ -56,38 +49,14 @@ import {
 
 import { buildAgentRunDeps } from "./agent-run.js";
 import { parseArguments, requiredPositional, UsageError } from "../../args.js";
-import {
-  getEnvironment,
-  isStdinInteractive,
-  type CliDependencies,
-  type CliIo,
-} from "../../cli-context.js";
+import { getEnvironment, type CliDependencies, type CliIo } from "../../cli-context.js";
 import { registryBaseUrl } from "../../registry.js";
 import { redactDetachedRunValue } from "./run-redaction.js";
 import { parseRuntimeKind, resolveRuntime } from "./runtime-local.js";
-import {
-  agentMarkerRefusal,
-  assertRemoteBalance,
-  assertRemoteSafeMember,
-  destroyRailwaySidecar,
-  listRailwaySidecars,
-  ownerBalanceReader,
-  RAILWAY_CHECKPOINT_PATTERN,
-  RAILWAY_CHECKPOINT_RULE,
-  railwaySidecarPath,
-  RemoteKeyRefusedError,
-  type RailwaySidecar,
-} from "./runtime-railway.js";
-import {
-  confirmWalletName,
-  getSecretStore,
-  openWalletStore,
-  recordAudit,
-  unlockTarget,
-} from "../../wallet-session.js";
+import { getSecretStore, openWalletStore, unlockTarget } from "../../wallet-session.js";
 
 const SWARM_USAGE =
-  "Usage: vapi swarm [create|add|remove|fund|rebalance|status|dissolve|run|runs|stop|forget-run] …";
+  "Usage: vapi swarm [create|add|remove|fund|rebalance|status|dissolve|run|runs|stop] …";
 const CREATE_USAGE =
   "Usage: vapi swarm create <name> [--agents <n>|--roles <a,b,c>] [--fund <usd> --from <account>] [--strategy <targets|even|weights>] [--targets <role=usd,...>] [--caps <perCall>/<perDay>] [--treasury-caps <perCall>/<perDay>] [--network <base|arc>] [--model <id>] [--no-wait] [--json]";
 const ADD_USAGE = "Usage: vapi swarm add <name> <role> [--json]";
@@ -97,14 +66,10 @@ const REBALANCE_USAGE = "Usage: vapi swarm rebalance <name> [--targets <role=usd
 const STATUS_USAGE = "Usage: vapi swarm status <name> [--json]";
 const DISSOLVE_USAGE = "Usage: vapi swarm dissolve <name> [--json]";
 const RUN_USAGE =
-  'Usage: vapi swarm run <name> "<task>" [--mode lead|each] [--lead <member>] [--budget <usd>] [--draw <usd>] [--detach] [--runtime local|railway] [--result-file <path>] [--json]\n       vapi swarm run <name> "<task>" --mode each --runtime railway --checkpoint <name> --allow-remote-key [--budget <usd>] [--keep-sandbox] [--json]';
-/** Told to the owner, in these words, before any member key leaves this machine. */
-const REMOTE_KEY_WARNING =
-  "A leaked member key can spend that member's whole balance. Revoking the link stops Router and relays, but not x402 payments the key signs itself.";
+  'Usage: vapi swarm run <name> "<task>" [--mode lead|each] [--lead <member>] [--budget <usd>] [--draw <usd>] [--detach] [--runtime local] [--result-file <path>] [--json]';
 const RUNS_USAGE = "Usage: vapi swarm runs <name> [--json]";
 const STOP_USAGE =
   "Usage: vapi swarm stop <name> [<runId>|--all] [--confirm-worker-stopped] [--json]";
-const FORGET_USAGE = "Usage: vapi swarm forget-run <name> <runId> --confirm-destroyed [--json]";
 
 export async function swarmCommand(
   argv: string[],
@@ -135,8 +100,6 @@ export async function swarmCommand(
       return await runsCommand(rest, json, io, dependencies);
     case "stop":
       return await stopCommand(rest, json, io, dependencies);
-    case "forget-run":
-      return await forgetRunCommand(rest, json, io, dependencies);
     default:
       throw new UsageError(
         subcommand === undefined
@@ -370,7 +333,7 @@ async function statusCommand(
       : { balanceReader: dependencies.swarm.balanceReader }),
     ...(context.fetchImpl === undefined ? {} : { fetchImpl: context.fetchImpl }),
   });
-  const runs = await runningSwarmRuns(context.store.home, name, dependencies);
+  const runs = await swarmStatusRuns(context.store.home, name, dependencies);
   if (json) io.stdout(JSON.stringify({ ...result, runs }));
   else printStatus(result, io, runs);
   return 0;
@@ -390,11 +353,6 @@ async function dissolveCommand(
   return result.status === "dissolved" ? 0 : 1;
 }
 
-/**
- * `swarm runs` and `swarm stop` need a known swarm, or one whose file is gone
- * while its runs or railway sandboxes are still tracked here, so a sandbox
- * holding a member key stays reachable after the swarm file is.
- */
 async function assertSwarmReachable(home: string, name: string): Promise<void> {
   try {
     await readSwarm(home, name);
@@ -402,8 +360,6 @@ async function assertSwarmReachable(home: string, name: string): Promise<void> {
     if (!(error instanceof SwarmError && error.code === "swarm_not_found")) throw error;
     const records = await listRunRecords(home, { swarm: name });
     if (records.length > 0) return;
-    const sidecars = await listRailwaySidecars(home);
-    if (sidecars.some((sidecar) => sidecar.swarm === name)) return;
     throw error;
   }
 }
@@ -415,16 +371,8 @@ async function runCommand(
   dependencies: CliDependencies,
 ): Promise<number> {
   const parsed = parseArguments(argv, {
-    valueOptions: new Set([
-      "--mode",
-      "--lead",
-      "--budget",
-      "--draw",
-      "--runtime",
-      "--result-file",
-      "--checkpoint",
-    ]),
-    booleanOptions: new Set(["--detach", "--allow-remote-key", "--keep-sandbox"]),
+    valueOptions: new Set(["--mode", "--lead", "--budget", "--draw", "--runtime", "--result-file"]),
+    booleanOptions: new Set(["--detach"]),
     maximumPositionals: 2,
   });
   const name = requiredPositional(parsed.positionals[0], "<name>", RUN_USAGE);
@@ -435,56 +383,12 @@ async function runCommand(
   const drawUsd = parsed.one("--draw");
   const runtimeValue = parsed.one("--runtime");
   const resultFile = parsed.one("--result-file");
-  const railway = runtimeValue !== undefined && parseRuntimeKind(runtimeValue) === "railway";
-  // A railway run is always a background run.
-  const detached = parsed.has("--detach") || railway;
-  const allowRemoteKey = parsed.has("--allow-remote-key");
-  const keepSandbox = parsed.has("--keep-sandbox");
-  const checkpointValue = parsed.one("--checkpoint");
+  const detached = parsed.has("--detach");
+  const kind = parseRuntimeKind(runtimeValue);
   if (budgetUsd !== undefined) assertPositiveCents(budgetUsd, "--budget", RUN_USAGE);
   if (drawUsd !== undefined) assertPositiveCents(drawUsd, "--draw", RUN_USAGE);
   if (runtimeValue !== undefined && !detached) {
     throw new UsageError(`--runtime requires --detach.\n${RUN_USAGE}`);
-  }
-  if (!railway && (checkpointValue !== undefined || allowRemoteKey || keepSandbox)) {
-    throw new UsageError(
-      `--checkpoint, --allow-remote-key and --keep-sandbox need --runtime railway.\n${RUN_USAGE}`,
-    );
-  }
-  let checkpoint: RailwayCheckpoint | undefined;
-  if (railway) {
-    // Refused before any file, key or sandbox is touched.
-    if (!allowRemoteKey) {
-      throw new RemoteKeyRefusedError(
-        "remote_key_not_allowed",
-        `The railway runtime sends each member's own private key into its sandbox. ${REMOTE_KEY_WARNING} Pass --allow-remote-key to allow it.`,
-      );
-    }
-    if (mode !== "each") {
-      throw new UsageError(`the railway runtime only runs --mode each.\n${RUN_USAGE}`);
-    }
-    // The export-key kill switch: VAPI_NO_SECRETS or an agent/CI marker refuses
-    // every remote key export, even with --allow-remote-key off a terminal.
-    const marker = activeAgentMarker(getEnvironment(dependencies));
-    if (marker !== undefined) {
-      await recordAudit(dependencies, "agent.remote_key_refused", {
-        detail: `refused: swarm=${name} ${marker} is set.`,
-      });
-      throw agentMarkerRefusal(marker);
-    }
-    const source = checkpointValue === undefined ? "VAPI_RAILWAY_CHECKPOINT" : "--checkpoint";
-    const checkpointName = (
-      checkpointValue ?? getEnvironment(dependencies).VAPI_RAILWAY_CHECKPOINT
-    )?.trim();
-    if (checkpointName === undefined || checkpointName === "") {
-      throw new UsageError(
-        `The railway runtime needs a sandbox checkpoint: pass --checkpoint <name> or set VAPI_RAILWAY_CHECKPOINT.\n${RUN_USAGE}`,
-      );
-    }
-    if (!RAILWAY_CHECKPOINT_PATTERN.test(checkpointName)) {
-      throw new UsageError(`${source} must be ${RAILWAY_CHECKPOINT_RULE}.\n${RUN_USAGE}`);
-    }
-    checkpoint = { name: checkpointName, source };
   }
   if (detached && resultFile !== undefined) {
     throw new UsageError(`--detach and --result-file cannot be used together.\n${RUN_USAGE}`);
@@ -496,18 +400,7 @@ async function runCommand(
   }
   const context = await commandContext(dependencies, io);
   if (detached) {
-    const confirmedMembers =
-      railway && checkpoint !== undefined
-        ? await confirmRemoteMembers(name, checkpoint, context, io, dependencies)
-        : undefined;
-    const runtime = railway
-      ? resolveRuntime("railway", context.store.home, dependencies, {
-          ...(checkpoint === undefined ? {} : { checkpoint: checkpoint.name }),
-          allowRemoteKey,
-          keepSandbox,
-          confirmedMembers: confirmedMembers ?? [],
-        })
-      : resolveRuntime(parseRuntimeKind(runtimeValue), context.store.home, dependencies);
+    const runtime = resolveRuntime(kind, context.store.home, dependencies);
     let useEnvironmentRunId = environmentRunId !== undefined;
     const result = await startDetachedSwarmRun(
       {
@@ -598,98 +491,6 @@ async function runCommand(
   return exitCode;
 }
 
-type RailwayCheckpoint = { name: string; source: "--checkpoint" | "VAPI_RAILWAY_CHECKPOINT" };
-
-/**
- * The gate in front of a railway start. Every member the run would start must
- * be remote-safe, policy and live balance both, or nothing starts and no key
- * is read. Then the owner is told what a leaked member key can do and which
- * checkpoint the sandboxes boot, and on a terminal types the swarm name.
- * Returns the confirmed member accounts; the runtime refuses any other, and
- * checks each balance again right before that member's key leaves.
- */
-async function confirmRemoteMembers(
-  name: string,
-  checkpoint: RailwayCheckpoint,
-  context: CommandContext,
-  io: CliIo,
-  dependencies: CliDependencies,
-): Promise<string[]> {
-  const { store } = context;
-  const home = store.home;
-  const swarm = await readSwarm(home, name);
-  const eligible = (await assessSwarmMembers(swarm, { home, store })).flatMap((assessment) =>
-    assessment.eligible ? [assessment.target] : [],
-  );
-  // With no eligible member the start itself reports it, before any key is read.
-  if (eligible.length === 0) return [];
-
-  const readBalance =
-    dependencies.swarm?.balanceReader ?? ownerBalanceReader(context.config, context.fetchImpl);
-  const refusals: RemoteKeyRefusedError[] = [];
-  const lines: string[] = [];
-  for (const target of eligible) {
-    try {
-      await assertRemoteSafeMember({
-        home,
-        member: {
-          swarm: swarm.name,
-          account: target.account,
-          profile: target.account,
-          role: target.role,
-        },
-        mode: "agent",
-        store,
-        allowRemoteKey: true,
-      });
-      const address = await store.readAddress(target.account);
-      if (address === undefined) throw new Error(`${target.account} has no address in the vault.`);
-      await assertRemoteBalance({
-        account: target.account,
-        address,
-        network: swarm.network,
-        swarm: swarm.name,
-        readBalance,
-      });
-    } catch (error) {
-      if (!(error instanceof RemoteKeyRefusedError)) throw error;
-      refusals.push(error);
-      lines.push(`${target.account}: ${error.message}`);
-      await recordAudit(dependencies, "agent.remote_key_refused", {
-        wallet: target.account,
-        detail: `refused: ${error.code} swarm=${name}`,
-      });
-    }
-  }
-  if (refusals.length > 0) {
-    throw new RemoteKeyRefusedError(
-      refusals[0]!.code,
-      [
-        `Swarm ${name} cannot run on Railway. Nothing was started and no key left this machine.`,
-        ...lines,
-      ].join("\n"),
-    );
-  }
-
-  io.stderr(
-    [
-      `Running swarm ${name} on Railway sends each member's own private key into its own sandbox: ${eligible.map((target) => target.account).join(", ")}.`,
-      "The recovery phrase and the treasury key stay on this machine.",
-      REMOTE_KEY_WARNING,
-      `Checkpoint: ${checkpoint.name} (from ${checkpoint.source})`,
-    ].join("\n"),
-  );
-  if (isStdinInteractive(dependencies)) {
-    await confirmWalletName(
-      name,
-      `Type ${name} to send these member keys to Railway: `,
-      "That is not the swarm name. Nothing was started and no key left this machine.",
-      dependencies,
-    );
-  }
-  return eligible.map((target) => target.account);
-}
-
 async function runsCommand(
   argv: string[],
   json: boolean,
@@ -702,21 +503,20 @@ async function runsCommand(
   await assertSwarmReachable(context.store.home, name);
   const records = await refreshedSwarmRecords(context.store.home, name, dependencies);
   const runs = records.map(summarizeRunRecord);
-  const sandboxes = (await strandedSandboxes(context.store.home, name, records)).map(
-    summarizeSandbox,
-  );
   const warnings = runs.filter(
     (run) => (run.state === "starting" || run.state === "running") && run.detail !== undefined,
   );
-  if (json) io.stdout(JSON.stringify({ swarm: name, runs, sandboxes }));
+  if (json) io.stdout(JSON.stringify({ swarm: name, runs }));
   else {
     printRunTable(runs, io);
-    if (sandboxes.length > 0) printSandboxTable(sandboxes, io);
+    for (const run of runs) {
+      if (run.state === "ended") io.stdout(`${run.runId}: ${run.detail}`);
+    }
     for (const run of warnings) {
       io.stderr(
         run.state === "starting"
           ? `WARNING: ${run.runId} could not finish starting: ${run.detail}`
-          : `WARNING: ${run.runId} is still running because cleanup failed: ${run.detail}. Stop it with: vapi swarm stop ${name} ${run.runId}`,
+          : `WARNING: ${run.runId} is still running: ${run.detail}. Stop it with: vapi swarm stop ${name} ${run.runId}`,
       );
     }
   }
@@ -749,22 +549,15 @@ async function stopCommand(
   const home = context.store.home;
   await assertSwarmReachable(home, name);
   const records = await listRunRecords(home, { swarm: name });
-  let targets: RunRecord[];
+  let targets: typeof records;
   if (all) {
     targets = records;
   } else {
-    const target = isRunId(runId!) ? records.find((record) => record.runId === runId) : undefined;
-    // A run with only a sidecar left (its sandbox orphaned) is still stoppable.
-    const sidecar =
-      target === undefined && isRunId(runId!)
-        ? (await listRailwaySidecars(home)).find(
-            (candidate) => candidate.runId === runId && candidate.swarm === name,
-          )
-        : undefined;
-    if (target === undefined && sidecar === undefined) {
+    const target = records.find((record) => record.runId === runId);
+    if (target === undefined) {
       throw new RuntimeError("run_not_found", `Run ${runId} was not found for swarm ${name}.`);
     }
-    targets = target === undefined ? [] : [target];
+    targets = [target];
   }
 
   const environment = getEnvironment(dependencies);
@@ -791,237 +584,20 @@ async function stopCommand(
       failed.push({
         runId: record.runId,
         member: record.member.account,
-        error: redactRunText(
-          [
-            error instanceof Error ? error.message : String(error),
-            ...(record.kind === "railway" &&
-            record.handle.ref !== "" &&
-            (record.state === "starting" || record.state === "unknown") &&
-            !(
-              error instanceof Error &&
-              error.message.includes(
-                `vapi swarm forget-run ${name} ${record.runId} --confirm-destroyed`,
-              )
-            )
-              ? [
-                  `Destroy it yourself with: railway sandbox destroy ${record.handle.ref}`,
-                  `Verify destruction in the original Railway project/environment, then run vapi swarm forget-run ${name} ${record.runId} --confirm-destroyed.`,
-                ]
-              : []),
-          ].join("\n"),
-          environment,
-        ),
+        error: redactRunText(error instanceof Error ? error.message : String(error), environment),
       });
       continue;
     }
     (updated.state === "stopped" ? stopped : unchanged).push(summarizeRunRecord(updated));
   }
 
-  // Sandboxes no running record tracks: orphaned, still creating, or kept.
-  const stranded = (
-    await strandedSandboxes(home, name, await listRunRecords(home, { swarm: name }))
-  ).filter((sidecar) => all || sidecar.runId === runId);
-  const sandboxes: SandboxDestroyResult[] = [];
-  for (const sidecar of stranded) {
-    const outcome = await destroyRailwaySidecar(home, sidecar.runId, {
-      ...(dependencies.railwayExec === undefined ? {} : { exec: dependencies.railwayExec }),
-    });
-    sandboxes.push(
-      outcome.error === undefined
-        ? outcome
-        : {
-            ...outcome,
-            error: redactRunText(
-              `${outcome.error}${sidecar.sandboxId === undefined ? "" : `\nVerify destruction in the original Railway project/environment, then run vapi swarm forget-run ${name} ${sidecar.runId} --confirm-destroyed.`}`,
-              environment,
-            ),
-          },
-    );
-  }
-
-  const result = { swarm: name, stopped, unchanged, failed, sandboxes };
+  const result = { swarm: name, stopped, unchanged, failed };
   if (json) io.stdout(JSON.stringify(result));
   else printStopResult(result, io);
-  return failed.length > 0 || sandboxes.some((sandbox) => !sandbox.destroyed) ? 1 : 0;
-}
-
-/** Explicit owner confirmation lives in the CLI; no MCP tool exposes this transition. */
-async function forgetRunCommand(
-  argv: string[],
-  json: boolean,
-  io: CliIo,
-  dependencies: CliDependencies,
-): Promise<number> {
-  const parsed = parseArguments(argv, {
-    valueOptions: new Set(),
-    booleanOptions: new Set(["--confirm-destroyed"]),
-    maximumPositionals: 2,
-  });
-  const name = requiredPositional(parsed.positionals[0], "<name>", FORGET_USAGE);
-  const runId = requiredPositional(parsed.positionals[1], "<runId>", FORGET_USAGE);
-  if (!parsed.has("--confirm-destroyed"))
-    throw new UsageError(
-      `Verify destruction in the original Railway project/environment, then supply --confirm-destroyed.\n${FORGET_USAGE}`,
-    );
-  if (!isRunId(runId)) throw new RuntimeError("invalid_run_id", `Invalid run id: ${runId}.`);
-  const { store } = await commandContext(dependencies, io);
-  const home = store.home;
-  await assertSwarmReachable(home, name);
-  const candidate = await readRunRecord(home, runId);
-  const orphan = (await listRailwaySidecars(home)).find((sidecar) => sidecar.runId === runId);
-  const account = candidate?.member.account ?? orphan?.account;
-  if (account === undefined || account === "")
-    throw new RuntimeError("run_not_found", `Run ${runId} was not found for swarm ${name}.`);
-  assertWalletName(account);
-  return await withMemberRunLock(home, account, async () => {
-    let record = await readRunRecord(home, runId);
-    const recoveredOrphan = record === undefined;
-    const sidecar = (await listRailwaySidecars(home)).find((item) => item.runId === runId);
-    if (record !== undefined && (record.member.account !== account || record.member.swarm !== name))
-      throw new RuntimeError("run_not_found", `Run ${runId} was not found for swarm ${name}.`);
-    if (
-      sidecar !== undefined &&
-      ((sidecar.account !== "" && sidecar.account !== account) ||
-        (sidecar.swarm !== "" && sidecar.swarm !== name) ||
-        (record?.handle.ref &&
-          sidecar.sandboxId !== undefined &&
-          record.handle.ref !== sidecar.sandboxId))
-    )
-      throw new RuntimeError(
-        "runtime_unavailable",
-        `Run ${runId} has a mismatched Railway sidecar; nothing was forgotten.`,
-      );
-    if (sidecar !== undefined && !sidecar.sandboxId)
-      throw new RuntimeError(
-        "runtime_unavailable",
-        "An id-less Railway sidecar cannot be forgotten. Confirm a stale starting reservation with swarm stop --confirm-worker-stopped instead.",
-      );
-    if (record === undefined) {
-      if (sidecar?.state !== "orphaned")
-        throw new RuntimeError(
-          "runtime_unavailable",
-          "Only an unknown or orphaned Railway run can be forgotten.",
-        );
-      const recoveredAt = (dependencies.now?.() ?? new Date()).toISOString();
-      const member = { swarm: name, account, profile: account };
-      record = {
-        v: 1,
-        runId,
-        kind: "railway",
-        member,
-        run: { runId, task: "Recovered orphaned Railway sandbox", mode: "agent" },
-        handle: {
-          runId,
-          kind: "railway",
-          member,
-          startedAt: recoveredAt,
-          ref: sidecar.sandboxId ?? "",
-        },
-        startedAt: recoveredAt,
-        state: "orphaned",
-        detail:
-          "Recovered from an orphaned Railway sidecar; original start time and scope were not recorded.",
-      };
-    }
-    const terminalOrphan =
-      sidecar?.state === "orphaned" &&
-      !!sidecar.sandboxId &&
-      (record.state === "finished" || record.state === "failed" || record.state === "stopped");
-    if (
-      record.kind !== "railway" ||
-      (record.state !== "unknown" && record.state !== "orphaned" && !terminalOrphan)
-    )
-      throw new RuntimeError(
-        "runtime_unavailable",
-        "Only an unknown or orphaned Railway run can be forgotten.",
-      );
-    const sandboxId = record.handle.ref || sidecar?.sandboxId || null;
-    const projectId = record.handle.railwayScope?.projectId ?? null;
-    const environmentId = record.handle.railwayScope?.environmentId ?? null;
-    const shellWord = (value: string) =>
-      /^[A-Za-z0-9_.:-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
-    const check = `railway sandbox list --project ${projectId === null ? "<original-project>" : shellWord(projectId)} --environment ${environmentId === null ? "<original-environment>" : shellWord(environmentId)}`;
-    const forgottenAt = (dependencies.now?.() ?? new Date()).toISOString();
-    io.stderr(`Sandbox: ${sandboxId ?? "not recorded"}`);
-    io.stderr(`Original Railway project: ${projectId ?? "not recorded"}`);
-    io.stderr(`Original Railway environment: ${environmentId ?? "not recorded"}`);
-    io.stderr(`Verify destruction in that scope with: ${check}`);
-    // Keep a blocking record before retiring an orphan-only sidecar. A failed
-    // final write leaves this record unresolved and eligible for a later retry.
-    if (recoveredOrphan) await writeRunRecord(home, record);
-    if (sidecar !== undefined) await rm(railwaySidecarPath(home, runId), { force: true });
-    const forgotten: RunRecord = {
-      ...record,
-      state: "forgotten",
-      forgottenAt,
-      confirmedBy: "cli",
-    };
-    await writeRunRecord(home, forgotten);
-    const result = {
-      swarm: name,
-      runId,
-      sandboxId,
-      projectId,
-      environmentId,
-      check,
-      state: forgotten.state,
-      forgottenAt,
-      confirmedBy: forgotten.confirmedBy,
-    };
-    if (json) io.stdout(JSON.stringify(result));
-    else
-      io.stdout(
-        `${runId}: forgotten after CLI confirmation at ${forgottenAt}. The run record is retained.`,
-      );
-    return 0;
-  });
+  return failed.length > 0 ? 1 : 0;
 }
 
 type StopFailure = { runId: string; member: string; error: string };
-type SandboxDestroyResult = Awaited<ReturnType<typeof destroyRailwaySidecar>>;
-type SandboxSummary = {
-  runId: string;
-  member: string;
-  state: "orphaned" | "kept";
-  sandboxId?: string;
-  destroy: string;
-};
-
-/**
- * Railway sidecars of this swarm whose sandbox no running record tracks: kept
- * after a finished run, or orphaned (a failed or interrupted destroy, a create
- * that may have gone through, or a start that never recorded its run).
- */
-async function strandedSandboxes(
-  home: string,
-  name: string,
-  records: readonly RunRecord[],
-): Promise<RailwaySidecar[]> {
-  const running = new Set(
-    records
-      .filter((record) => record.state === "running" || record.state === "unknown")
-      .map((record) => record.runId),
-  );
-  return (await listRailwaySidecars(home)).filter(
-    (sidecar) =>
-      (sidecar.swarm === name ||
-        (sidecar.swarm === "" && records.some((record) => record.runId === sidecar.runId))) &&
-      (sidecar.state === "kept" || !running.has(sidecar.runId)),
-  );
-}
-
-function summarizeSandbox(sidecar: RailwaySidecar): SandboxSummary {
-  return {
-    runId: sidecar.runId,
-    member: sidecar.account,
-    state: sidecar.state === "kept" ? "kept" : "orphaned",
-    ...(sidecar.sandboxId === undefined ? {} : { sandboxId: sidecar.sandboxId }),
-    destroy:
-      sidecar.sandboxId === undefined
-        ? "railway sandbox list"
-        : `railway sandbox destroy ${sidecar.sandboxId}`,
-  };
-}
 
 type LinkState = { account: string; linked: boolean; reason?: string };
 
@@ -1212,9 +788,14 @@ function printStatus(
     io.stdout(
       `${member.account} (${member.role}): ${member.balanceUsd} USDC, ${member.linked ? "linked" : "not linked"}, net ${member.netUsd} USDC`,
     );
-    for (const run of runs.filter((candidate) => candidate.member === member.account)) {
-      io.stdout(`  running: ${run.runId} (${run.mode}, since ${run.startedAt})`);
+    for (const run of runs) {
+      if (run.state !== "ended" && run.member === member.account) {
+        io.stdout(`  running: ${run.runId} (${run.mode}, since ${run.startedAt})`);
+      }
     }
+  }
+  for (const run of runs) {
+    if (run.state === "ended") io.stdout(`  ended: ${run.runId}. ${run.detail}`);
   }
   for (const movement of result.openMovements) {
     io.stdout(
@@ -1223,37 +804,32 @@ function printStatus(
   }
 }
 
-async function refreshedSwarmRecords(
-  home: string,
-  name: string,
-  dependencies: CliDependencies,
-): Promise<RunRecord[]> {
+async function refreshedSwarmRecords(home: string, name: string, dependencies: CliDependencies) {
   const records = await listRunRecords(home, { swarm: name });
-  // Status needs no checkpoint and no flag. A finished railway run's sandbox is
-  // destroyed here unless it was started with --keep-sandbox.
-  const runtimes = new Map<RunRecord["kind"], ReturnType<typeof resolveRuntime>>();
-  const refreshed: RunRecord[] = [];
+  let runtime: ReturnType<typeof resolveRuntime> | undefined;
+  const refreshed: typeof records = [];
   for (const record of records) {
-    let runtime = runtimes.get(record.kind);
-    if (runtime === undefined) {
-      runtime = resolveRuntime(record.kind, home, dependencies);
-      runtimes.set(record.kind, runtime);
+    if (record.kind !== "local") {
+      refreshed.push(record);
+      continue;
     }
-    refreshed.push(
-      await refreshRunRecord(home, record, runtime, dependencies.now ?? (() => new Date())),
-    );
+    runtime ??= resolveRuntime(record.kind, home, dependencies);
+    refreshed.push(await refreshRunRecord(home, record, runtime, dependencies.now));
   }
   return refreshed;
 }
 
-async function runningSwarmRuns(
+async function swarmStatusRuns(
   home: string,
   name: string,
   dependencies: CliDependencies,
 ): Promise<DetachedRunSummary[]> {
   try {
     return (await refreshedSwarmRecords(home, name, dependencies))
-      .filter((record) => record.state === "starting" || record.state === "running")
+      .filter(
+        (record) =>
+          record.state === "starting" || record.state === "running" || record.state === "ended",
+      )
       .map(summarizeRunRecord);
   } catch {
     return [];
@@ -1282,29 +858,8 @@ function printRunTable(runs: readonly DetachedRunSummary[], io: CliIo): void {
     run.runId,
     run.mode,
     run.state,
-    run.startedAt,
+    run.startedAt ?? "—",
     run.endedAt ?? "—",
-  ]);
-  const widths = headings.map((heading, index) =>
-    Math.max(heading.length, ...rows.map((row) => row[index]!.length)),
-  );
-  const line = (columns: string[]) =>
-    columns
-      .map((column, index) => column.padEnd(widths[index]!))
-      .join("  ")
-      .trimEnd();
-  io.stdout(line(headings));
-  for (const row of rows) io.stdout(line(row));
-}
-
-function printSandboxTable(sandboxes: readonly SandboxSummary[], io: CliIo): void {
-  const headings = ["MEMBER", "RUN ID", "STATE", "SANDBOX", "DESTROY WITH"];
-  const rows = sandboxes.map((sandbox) => [
-    sandbox.member,
-    sandbox.runId,
-    sandbox.state,
-    sandbox.sandboxId ?? "unknown",
-    sandbox.destroy,
   ]);
   const widths = headings.map((heading, index) =>
     Math.max(heading.length, ...rows.map((row) => row[index]!.length)),
@@ -1323,22 +878,16 @@ function printStopResult(
     stopped: DetachedRunSummary[];
     unchanged: DetachedRunSummary[];
     failed: StopFailure[];
-    sandboxes: SandboxDestroyResult[];
   },
   io: CliIo,
 ): void {
   for (const run of result.stopped) io.stdout(`${run.runId}: stopped`);
-  for (const run of result.unchanged) io.stdout(`${run.runId}: unchanged (${run.state})`);
-  for (const run of result.failed) {
-    io.stdout(`${run.runId}: stop failed, still running (${run.member}): ${run.error}`);
+  for (const run of result.unchanged) {
+    io.stdout(`${run.runId}: unchanged (${run.state})`);
+    if (run.state === "ended") io.stdout(`${run.runId}: ${run.detail}`);
   }
-  for (const sandbox of result.sandboxes) {
-    const id = sandbox.sandboxId ?? "with unknown id";
-    io.stdout(
-      sandbox.destroyed
-        ? `${sandbox.runId}: sandbox ${id} destroyed`
-        : `${sandbox.runId}: sandbox ${id} not destroyed: ${sandbox.error ?? "unknown error"}`,
-    );
+  for (const run of result.failed) {
+    io.stdout(`${run.runId}: stop failed (${run.member}): ${run.error}`);
   }
 }
 

@@ -65,13 +65,13 @@ randomness, filesystem roots, and `fetch` implementations.
 Run `bash scripts/cloud-preflight.sh` first; report failed checks and optional unset inputs without mocking credentials.
 Cloud `BASH_ENV` loads `scripts/cloud-env.sh` in non-interactive Bash once per process tree to map only `VAPI_NETWORK_<NAME>` to `<NAME>`; plain owned names are ignored. Every interactive cloud terminal must `source scripts/cloud-env.sh` from the workspace root; existing shells also need an explicit source.
 See [cloud setup](docs/contributing/cloud-workspaces.md) for checks and optional credentials; never deploy or touch production from cloud.
-Never run Railway/infra writes or enable `VAPI_RAILWAY_SMOKE` in cloud workspaces.
 
 ## Invariants
 
 - The project is non-custodial. Private keys and passphrases never leave the
-  machine. Never introduce a payment proxy or server-side signer into the
-  default flow.
+  machine, including experimental runtimes. No command exports a key to a remote
+  sandbox. Never introduce a payment proxy or server-side signer into the default
+  flow.
 - Apply spend policy before signing. A failed policy check must not mutate spend
   state or create a payment authorization. Ceiling, swarm and movement sweeps
   skip spend caps only because `transferBetweenAccounts` locks a sweep to the

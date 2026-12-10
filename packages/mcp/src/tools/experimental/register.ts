@@ -50,7 +50,8 @@ import {
 } from "./agent/runtime.js";
 import { runSwarm, SwarmRunError } from "./agent/swarm-run.js";
 import type { SwarmPort } from "./context.js";
-import { detachedRunSummarySchema, swarmAgentActions } from "./swarm-agent.js";
+import { detachedRunSummarySchema } from "./agent/run-types.js";
+import { swarmAgentActions } from "./swarm-agent.js";
 import { swarmActions, type SwarmSetupOutput } from "./swarm.js";
 
 type ExperimentalServerOptions = {
@@ -129,7 +130,7 @@ export function registerExperimentalTools(
     reconcileRuns: async ({ home, name }) => {
       const records = await listRunRecords(home, { swarm: name });
       for (const record of records) {
-        await refreshRunRecord(home, record, options.runtime);
+        if (record.kind === "local") await refreshRunRecord(home, record, options.runtime);
       }
     },
     unlock: async (account) => {
@@ -177,13 +178,17 @@ export function registerExperimentalTools(
             return await rebalanceSwarm(input, swarmCapitalDependencies());
           },
           async status(input) {
-            return await swarmStatus({
+            const status = await swarmStatus({
               ...input,
               home: session.home,
               store: options.store!,
               config,
               fetchImpl: guardedFetch,
             });
+            const ended = (await listRunRecords(session.home, { swarm: input.name }))
+              .filter((record) => record.state === "ended")
+              .map(summarizeRunRecord);
+            return { ...status, ...(ended.length === 0 ? {} : { runs: ended }) };
           },
           async dissolve(input) {
             return await dissolveSwarm(input, swarmCapitalDependencies());
@@ -202,12 +207,6 @@ export function registerExperimentalTools(
               if (input.detach === true) {
                 if (options.runtime === undefined) {
                   throw new Error("detached runs are not available in this MCP server");
-                }
-                // A remote runtime exports a member key; that stays a CLI act by the owner.
-                if (options.runtime.kind !== "local") {
-                  throw new Error(
-                    "Only the local runtime is available over MCP; run remote members from the CLI.",
-                  );
                 }
                 return await startDetachedSwarmRun(
                   { ...input, mode: input.mode ?? "lead" },
@@ -317,8 +316,10 @@ export function registerExperimentalTools(
               await readSwarm(session.home, input.name);
               const records = await listRunRecords(session.home, { swarm: input.name });
               const refreshed = await Promise.all(
-                records.map(
-                  async (record) => await refreshRunRecord(session.home, record, options.runtime),
+                records.map(async (record) =>
+                  record.kind === "local"
+                    ? await refreshRunRecord(session.home, record, options.runtime)
+                    : record,
                 ),
               );
               return { swarm: input.name, runs: refreshed.map(summarizeRunRecord) };
@@ -346,7 +347,7 @@ export function registerExperimentalTools(
     "swarm.stop",
     {
       description:
-        "Stop one or all tracked workers of a swarm, including unknown runs. Every Railway destroy requires exit 0, including launch and terminal-status cleanup; not-found text never proves destruction. Failed stops remain unresolved. Does not move money or expose CLI-only human confirmation.",
+        "Stop one or all tracked local workers of a swarm, including unknown runs. Failed stops remain unresolved. Does not move money or expose CLI-only human confirmation.",
       inputSchema: stopInput.shape,
       strictInput: true,
       outputSchema: z.object({

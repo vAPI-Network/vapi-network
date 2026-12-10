@@ -1,3 +1,4 @@
+import { detachedRunSummarySchema } from "./agent/run-types.js";
 import {
   ARC_MAINNET_CAIP2,
   BASE_MAINNET_CAIP2,
@@ -208,6 +209,7 @@ const swarmDissolveOutputSchema = z.object({
 
 const swarmStatusOutputSchema = z.object({
   swarm: z.string(),
+  runs: z.array(detachedRunSummarySchema).optional(),
   network: z.enum([BASE_MAINNET_CAIP2, ARC_MAINNET_CAIP2]),
   strategy: z.enum(["targets", "even", "weights"]),
   treasury: z.object({

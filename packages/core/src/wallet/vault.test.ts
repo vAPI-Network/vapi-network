@@ -10,7 +10,6 @@ import { deriveEvmPrivateKey, phraseToSeed, validateRecoveryPhrase } from "./hd.
 import { KeystoreError } from "./keystore.js";
 import {
   createVault,
-  exportMemberKey,
   exportVaultAccountKey,
   exportVaultPhrase,
   openVault,
@@ -347,21 +346,17 @@ describe("device vault", () => {
     );
   });
 
-  it("exports one member key, identical to the account key export", async () => {
+  it("exports a derived member account key", async () => {
     const path = await temporaryVaultPath();
     const vault = await createVault({ path, key: VAULT_KEY, phrase: TEST_PHRASE, now: NOW });
     await vault.deriveAccount("main");
     const member = await vault.deriveAccount("member");
-    await vault.importAccount("cold", IMPORT_KEY);
 
-    const memberKey = await exportMemberKey({ path, key: VAULT_KEY, name: "member" });
+    const memberKey = await exportVaultAccountKey({ path, key: VAULT_KEY, name: "member" });
 
     expect(memberKey).toMatch(/^0x[0-9a-f]{64}$/u);
-    expect(memberKey).toBe(await exportVaultAccountKey({ path, key: VAULT_KEY, name: "member" }));
     expect(privateKeyToAccount(memberKey).address).toBe(member.address);
     expect(member.address).toBe(TEST_PHRASE_ADDRESS_1);
-    await expect(exportMemberKey({ path, key: VAULT_KEY, name: "cold" })).resolves.toBe(IMPORT_KEY);
-    await expectVaultCode(exportMemberKey({ path, key: VAULT_KEY, name: "ghost" }), "not_found");
   });
 
   it("uses a fresh nonce for every phrase write and imported key", async () => {

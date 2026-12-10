@@ -325,12 +325,13 @@ results.
 `swarm.stop` takes `{ "name": "<swarm>", "runId": "<run>" }` or
 `{ "name": "<swarm>", "all": true }`. It stops tracked starting, running and
 unknown workers and returns `stopped`, `unchanged` and `failed` summaries. A stop
-failure returns `isError: true` and leaves the record unresolved. Every Railway destroy requires exit zero, including launch-failure, signal, persistence-rollback, terminal-status and direct-stop cleanup; not-found text cannot clear a worker, and stderr warnings on success are harmless. A refused starting or running stop becomes unknown. Failed terminal-status cleanup stays running for retry; failed launch cleanup retains an identified orphaned sidecar. After checking destruction in the original project/environment, the owner can recover with `vapi swarm forget-run <name> <runId> --confirm-destroyed`. The standard
-CLI-hosted MCP server resolves local and Railway adapters for stopping only;
-remote startup and the terminal-only stale-start confirmation remain unchanged.
-An SDK host without the matching runtime gets `runtime_unavailable` and can use
-`vapi swarm stop <name> --all`. Dissolution refusal uses the shared
-`swarm_workers_active` code; it can be retried after a successful stop. Railway startup errors exposed by the runtime SDK may use `launch_ambiguous`; the starting reservation survives and the CLI owner must check for workers, then use `vapi swarm stop <name> <runId> --confirm-worker-stopped` after five minutes. MCP exposes no confirmation override.
+failure returns `isError: true` and leaves the record unresolved. A host without
+a local runtime gets `runtime_unavailable` and can use `vapi swarm stop <name> --all`.
+The CLI provides stale-start confirmation via `--confirm-worker-stopped`.
+
+Saved Railway runs appear as `ended` in `swarm.runs` and `swarm.status`.
+vAPI keeps the old files for reference. These runs cannot be stopped or resumed
+by vAPI and do not block dissolution.
 
 Attached runs reload a member's local caps before each Call payment. Lowering
 caps through `accounts.caps` applies to the next payment in the active run.

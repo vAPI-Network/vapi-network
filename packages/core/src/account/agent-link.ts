@@ -17,8 +17,6 @@ import type { AgentLink, WalletName, WalletStore } from "../wallet/wallet-store.
 export const AGENT_LINK_STATEMENT = "Link this wallet to a vAPI account as an agent.";
 export const AGENT_LINK_REVOKED_MESSAGE =
   "This agent's link was revoked or has expired. Run vapi login to link it again.";
-export const REMOTE_AGENT_TOKEN_EXPIRED_MESSAGE =
-  "The Railway run's short-lived vAPI access token expired. Start a new Railway run from the owner machine.";
 
 export type DeviceLinkStart = {
   clientId: string;
@@ -631,9 +629,7 @@ async function resolveAgentAccessToken(
     }
 
     const refreshToken = current.refreshToken;
-    if (refreshToken === undefined) {
-      throw new AgentLinkError("not_linked", REMOTE_AGENT_TOKEN_EXPIRED_MESSAGE);
-    }
+    if (refreshToken === undefined) throw notLinkedError();
 
     const { response, payload } = await abortable(options.signal, async () => {
       const response = await safeFetch(

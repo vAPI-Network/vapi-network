@@ -1471,7 +1471,7 @@ describe("agentAccessToken", () => {
     }
   });
 
-  it("fails clearly without rotating credentials when a remote access token expires", async () => {
+  it("fails clearly without rotating credentials when a non-refreshable access token expires", async () => {
     const home = await temporaryHome();
     const wallets = await walletStore(home);
     await wallets.setLink("main", agentLink());
@@ -1490,8 +1490,6 @@ describe("agentAccessToken", () => {
       agentAccessToken({ secrets, wallets, wallet: "main", fetchImpl, now: () => 1_000 }),
     ).rejects.toMatchObject({
       code: "not_linked",
-      message:
-        "The Railway run's short-lived vAPI access token expired. Start a new Railway run from the owner machine.",
     });
     expect(fetchImpl).not.toHaveBeenCalled();
   });

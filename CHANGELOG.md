@@ -15,6 +15,11 @@ sentence under it is the summary shown on the
 ### Breaking
 
 - `WalletStore.create(name, options)` and `WalletStore.importKey(name, privateKey, options)` no longer take a `passphrase` as their second argument. It has been ignored since vault accounts are encrypted with the device key. Drop the argument: `store.create(name, "", opts)` becomes `store.create(name, opts)`.
+- The experimental Railway runtime is removed because it had to send member keys to a remote sandbox. Swarms run locally. `vapi swarm run --runtime railway`, `--allow-remote-key`, `--checkpoint` and `--keep-sandbox` are gone. Saved Railway worker records are shown as ended.
+  - `@vapi-network/cli` removes `runtimeForKind`.
+  - `@vapi-network/core/agent-link` removes `REMOTE_AGENT_TOKEN_EXPIRED_MESSAGE`.
+  - `@vapi-network/core/secrets` removes `exportMemberKey`, `createMemberBundle`, `openMemberBundle`, `readMemberCredentials`, `memberBundleConfig` and `headlessConfigFromBundle`. It also removes `memberBundleSchema`, `memberBundleConfigSchema`, `MEMBER_BUNDLE_MAX_BYTES`, `MemberBundleError` and the types `MemberBundle`, `MemberBundleConfig`, `MemberBundleErrorCode`, `MemberBundleNetwork` and `MemberCredentials`.
+  - The `@vapi-network/mcp` `Runtime` interface removes the `busy` and `retireUnreconciledStart` hooks. Its `kind` is now always `local`. The `stop(handle: RuntimeHandle)` method drops the `requireSuccessfulExit` option.
 - `vapi init --json` now returns the setup result. The `vault` field changes from a path to `created`, `restored`, or `existing`. Use `account` and `address` for the selected wallet. The former `wallets` array is gone.
 - `vapi setup --json` and its `init` alias return `cloudBackup: "on"` or `"off"`, including with `--no-cloud-backup`. Scripts that check for `"skipped"` can read the current backup state from this field.
 

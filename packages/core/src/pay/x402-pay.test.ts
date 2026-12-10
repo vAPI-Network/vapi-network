@@ -170,6 +170,26 @@ describe("payment and task pre-sign journals", () => {
 });
 
 describe("payRequest", () => {
+  it("reports an expired allowance in runtime-neutral terms before sending a request", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(
+      payRequest({
+        url: "https://vendor.example/paid",
+        init: {},
+        account: privateKeyToAccount(PRIVATE_KEY),
+        wallet: "main",
+        caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
+        config: getDefaultConfig({}),
+        fetchImpl,
+        now: NOW,
+        allowanceExpiresAt: NOW,
+      }),
+    ).rejects.toThrow(
+      new Error(`Allowance expired at ${NOW.toISOString()}. Start a new run before paying.`),
+    );
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("retains settlement evidence when the final receipt clock throws", async () => {
     const localPaths = await paths();
     const paid = paidResponse();

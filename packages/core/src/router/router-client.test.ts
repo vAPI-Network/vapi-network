@@ -1707,7 +1707,7 @@ describe("buyRouterBalance", () => {
     },
   );
 
-  it("refuses a Router top-up after the remote allowance expires", async () => {
+  it("refuses a Router top-up after the allowance expires", async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const deps = await linkedDeps(fetchImpl);
     const allowanceExpiresAt = new Date("2026-09-24T00:00:00.000Z");
@@ -1722,7 +1722,7 @@ describe("buyRouterBalance", () => {
         },
         1,
       ),
-    ).rejects.toThrow(`Remote allowance expired at ${allowanceExpiresAt.toISOString()}`);
+    ).rejects.toThrow(`Allowance expired at ${allowanceExpiresAt.toISOString()}`);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 

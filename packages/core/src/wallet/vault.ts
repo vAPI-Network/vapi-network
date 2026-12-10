@@ -536,20 +536,6 @@ export async function exportVaultAccountKey(args: {
   }
 }
 
-/**
- * One swarm member's own private key, for a member bundle that runs it on a
- * remote sandbox. It is `exportVaultAccountKey` under the name the remote path
- * uses: one account, never the phrase. Which accounts may leave the machine is
- * the caller's policy; this function refuses nothing beyond an unknown name.
- */
-export async function exportMemberKey(args: {
-  path: string;
-  key: Uint8Array;
-  name: string;
-}): Promise<`0x${string}`> {
-  return await exportVaultAccountKey(args);
-}
-
 function assertVaultKey(key: Uint8Array): void {
   if (key.byteLength !== 32) {
     throw new VaultError("bad_key", "A device vault key must contain exactly 32 bytes.");

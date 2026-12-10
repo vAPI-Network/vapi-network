@@ -56,6 +56,7 @@ export {
   type SwarmRunResult,
 } from "./tools/experimental/index.js";
 export {
+  LEGACY_RAILWAY_RUN_MESSAGE,
   listRunRecords,
   readRunRecord,
   redactRunText,
@@ -156,7 +157,6 @@ export {
 export { findAction, registeredActions as actions } from "./tools/experimental/index.js";
 export {
   attachedSwarmRunOutputSchema,
-  detachedRunSummarySchema,
   detachedSwarmRunOutputSchema,
   swarmRun,
   swarmRunInputSchema,
@@ -171,3 +171,5 @@ export {
 export { createAccountsPort, type CreateAccountsPortOptions } from "./tools/experimental/index.js";
 
 export { createHostedTasksClient } from "./tasks-client.js";
+
+export { detachedRunSummarySchema } from "./tools/experimental/agent/run-types.js";

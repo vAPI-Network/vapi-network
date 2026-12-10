@@ -8,6 +8,7 @@ import {
   isRunId,
   readSwarm,
   RUN_ID_PATTERN,
+  SWARM_NAME_PATTERN,
   SwarmError,
   withSwarmLock,
   validateRecoveryPhrase,
@@ -63,10 +64,8 @@ export type RuntimeHandle = {
   kind: RuntimeKind;
   member: RuntimeMember;
   startedAt: string;
-  /** Adapter-specific process or sandbox reference. It must never contain a secret. */
+  /** Adapter-specific process reference. It must never contain a secret. */
   ref: string;
-  /** Original creation scope, when returned by Railway; never today's linked scope. */
-  railwayScope?: { projectId?: string; environmentId?: string };
 };
 
 export type RuntimeStatus = {
@@ -79,8 +78,6 @@ export type RuntimeStatus = {
 
 export interface Runtime {
   kind: RuntimeKind;
-  /** An adapter-owned unresolved start that must block another member worker. */
-  busy?(member: RuntimeMember): Promise<{ runId: string; detail: string } | undefined>;
   start(
     member: RuntimeMember,
     run: RuntimeRun,
@@ -89,10 +86,7 @@ export interface Runtime {
   ): Promise<RuntimeHandle>;
   /** Recover an adapter-owned reference after the launcher crashed before saving it. */
   recover?(record: RunRecord): Promise<RuntimeHandle | undefined>;
-  /** Retire this exact adapter-owned start after the owner confirms its worker is gone. */
-  retireUnreconciledStart?(record: RunRecord): Promise<void>;
-  /** The Railway adapter always requires exit 0; the option remains for compatibility. */
-  stop(handle: RuntimeHandle, options?: { requireSuccessfulExit: true }): Promise<void>;
+  stop(handle: RuntimeHandle): Promise<void>;
   status(handle: RuntimeHandle): Promise<RuntimeStatus>;
 }
 
@@ -126,22 +120,32 @@ export type RunRecord = {
   exitCode?: number;
   resultPath?: string;
   detail?: string;
-  forgottenAt?: string;
-  confirmedBy?: "cli";
+};
+
+export const LEGACY_RAILWAY_RUN_MESSAGE =
+  "This run used the removed Railway runtime. vAPI can no longer stop or resume it. If the sandbox may still exist, destroy it in your Railway project.";
+
+type LegacyRunRecord = Pick<RunRecord, "runId" | "endedAt"> & {
+  member: Pick<RuntimeMember, "account" | "swarm" | "role">;
+  kind: "railway";
+  run: Pick<RuntimeRun, "mode" | "parentRunId">;
+  state: "ended";
+  startedAt?: string;
+  detail: string;
 };
 
 /** A normal adapter launch should have produced a durable reference well before this bound. */
 export const STARTING_RECONCILIATION_TIMEOUT_MS = 5 * 60 * 1_000;
 
 const runIdSchema = z.string().regex(RUN_ID_PATTERN);
-const runtimeKindSchema = z.enum(["local", "railway"]);
+const runtimeKindSchema = z.literal("local");
 const runtimeMemberSchema: z.ZodType<RuntimeMember> = z.strictObject({
   swarm: z.string().optional(),
   account: z.string(),
   profile: z.string(),
   role: z.string().optional(),
 });
-const runtimeRunSchema: z.ZodType<RuntimeRun> = z.strictObject({
+const runtimeRunSchema = z.strictObject({
   runId: runIdSchema,
   task: z.string(),
   mode: z.enum(["agent", "lead"]),
@@ -155,48 +159,43 @@ const runtimeHandleSchema: z.ZodType<RuntimeHandle> = z.strictObject({
   member: runtimeMemberSchema,
   startedAt: z.iso.datetime(),
   ref: z.string(),
-  railwayScope: z
-    .strictObject({
-      projectId: z.string().min(1).optional(),
-      environmentId: z.string().min(1).optional(),
-    })
-    .optional(),
 });
 
-export const runRecordSchema: z.ZodType<RunRecord> = z
-  .strictObject({
-    v: z.literal(1),
-    runId: runIdSchema,
-    kind: runtimeKindSchema,
-    member: runtimeMemberSchema,
-    run: runtimeRunSchema,
-    handle: runtimeHandleSchema,
-    startedAt: z.iso.datetime(),
-    endedAt: z.iso.datetime().optional(),
-    state: z.enum([
-      "starting",
-      "running",
-      "finished",
-      "failed",
-      "stopped",
-      "unknown",
-      "orphaned",
-      "forgotten",
-    ]),
-    exitCode: z.number().int().optional(),
-    resultPath: z.string().optional(),
-    detail: z.string().optional(),
-    forgottenAt: z.iso.datetime().optional(),
-    confirmedBy: z.literal("cli").optional(),
-  })
-  .refine(
-    (record) =>
-      record.state !== "forgotten" ||
-      (record.forgottenAt !== undefined && record.confirmedBy === "cli"),
-    {
-      message: "A forgotten run requires a timestamp and explicit CLI confirmation.",
-    },
-  );
+export const runRecordSchema: z.ZodType<RunRecord> = z.strictObject({
+  v: z.literal(1),
+  runId: runIdSchema,
+  kind: runtimeKindSchema,
+  member: runtimeMemberSchema,
+  run: runtimeRunSchema,
+  handle: runtimeHandleSchema,
+  startedAt: z.iso.datetime(),
+  endedAt: z.iso.datetime().optional(),
+  state: z.enum(["starting", "running", "finished", "failed", "stopped", "unknown"]),
+  exitCode: z.number().int().optional(),
+  resultPath: z.string().optional(),
+  detail: z.string().optional(),
+});
+
+// Legacy files are read for display only. Ignore their old state, handle and task.
+const legacyRunSchema = z.object({
+  v: z.literal(1),
+  kind: z.literal("railway"),
+  runId: runIdSchema,
+  member: z.object({
+    account: z.string(),
+    swarm: z.string().optional(),
+    role: z.string().optional(),
+  }),
+  run: runtimeRunSchema.pick({ mode: true, parentRunId: true }).strip().catch({ mode: "agent" }),
+  startedAt: z.iso.datetime().optional().catch(undefined),
+  endedAt: z.iso.datetime().optional().catch(undefined),
+});
+const legacySidecarSchema = z.object({
+  v: z.literal(1),
+  runId: runIdSchema.optional(),
+  account: z.string().regex(WALLET_NAME_PATTERN).optional(),
+  swarm: z.string().regex(SWARM_NAME_PATTERN).optional(),
+});
 
 export function runsDirectory(home: string): string {
   return join(home, "runs");
@@ -224,12 +223,63 @@ export async function writeRunRecord(home: string, record: RunRecord): Promise<v
   await writeJsonAtomic(path, parsed, { mode: 0o600 });
 }
 
-export async function readRunRecord(home: string, runId: string): Promise<RunRecord | undefined> {
+export async function readRunRecord(
+  home: string,
+  runId: string,
+): Promise<RunRecord | LegacyRunRecord | undefined> {
   const path = runRecordPath(home, runId);
   try {
-    return runRecordSchema.parse(JSON.parse(await readFile(path, "utf8")));
+    const value: unknown = JSON.parse(await readFile(path, "utf8"));
+    const legacy = legacyRunSchema.safeParse(value);
+    if (legacy.success) {
+      const { run, member, startedAt, endedAt } = legacy.data;
+      if (legacy.data.runId !== runId) {
+        throw new RuntimeError("runtime_unavailable", LEGACY_RAILWAY_RUN_MESSAGE);
+      }
+      return {
+        runId,
+        kind: "railway",
+        member,
+        run,
+        startedAt,
+        endedAt,
+        state: "ended",
+        detail: LEGACY_RAILWAY_RUN_MESSAGE,
+      };
+    }
+    return runRecordSchema.parse(value);
   } catch (error) {
-    if (isMissingFile(error)) return undefined;
+    if (isMissingFile(error)) return await readLegacyRunSidecar(home, runId);
+    if (error instanceof SyntaxError || error instanceof z.ZodError) {
+      const sidecar = await readLegacyRunSidecar(home, runId).catch(() => undefined);
+      if (sidecar !== undefined) return sidecar;
+    }
+    throw error;
+  }
+}
+
+async function readLegacyRunSidecar(
+  home: string,
+  runId: string,
+): Promise<LegacyRunRecord | undefined> {
+  try {
+    const value: unknown = JSON.parse(
+      await readFile(join(runsDirectory(home), `${runId}.railway.json`), "utf8"),
+    );
+    const sidecar = legacySidecarSchema.safeParse(value);
+    if (!sidecar.success || (sidecar.data.runId !== undefined && sidecar.data.runId !== runId))
+      return undefined;
+    const { swarm, account = "unknown" } = sidecar.data;
+    return {
+      runId,
+      kind: "railway",
+      member: { swarm, account },
+      run: { mode: "agent" },
+      state: "ended",
+      detail: LEGACY_RAILWAY_RUN_MESSAGE,
+    };
+  } catch (error) {
+    if (isMissingFile(error) || error instanceof SyntaxError) return undefined;
     throw error;
   }
 }
@@ -237,7 +287,7 @@ export async function readRunRecord(home: string, runId: string): Promise<RunRec
 export async function listRunRecords(
   home: string,
   filter: { swarm?: string; account?: string } = {},
-): Promise<RunRecord[]> {
+): Promise<Array<RunRecord | LegacyRunRecord>> {
   let files: string[];
   try {
     files = await readdir(runsDirectory(home));
@@ -246,15 +296,16 @@ export async function listRunRecords(
     throw error;
   }
 
-  const records: RunRecord[] = [];
+  const ids = new Set<string>();
   for (const file of files) {
-    const match = /^(run_[0-9a-f]{24})\.json$/u.exec(file);
-    if (match === null) continue;
+    const match = /^(run_[0-9a-f]{24})(?:\.railway)?\.json$/u.exec(file);
+    if (match !== null) ids.add(match[1]!);
+  }
+  const records: Array<RunRecord | LegacyRunRecord> = [];
+  for (const runId of ids) {
     try {
-      const record = runRecordSchema.parse(
-        JSON.parse(await readFile(join(runsDirectory(home), file), "utf8")),
-      );
-      if (record.runId !== match[1]) continue;
+      const record = await readRunRecord(home, runId);
+      if (record === undefined || record.runId !== runId) continue;
       if (filter.swarm !== undefined && record.member.swarm !== filter.swarm) continue;
       if (filter.account !== undefined && record.member.account !== filter.account) continue;
       records.push(record);
@@ -264,14 +315,15 @@ export async function listRunRecords(
   }
   records.sort(
     (left, right) =>
-      left.startedAt.localeCompare(right.startedAt) || left.runId.localeCompare(right.runId),
+      (left.startedAt ?? "").localeCompare(right.startedAt ?? "") ||
+      left.runId.localeCompare(right.runId),
   );
   return records;
 }
 
 export async function refreshRunRecord(
   home: string,
-  record: RunRecord,
+  record: RunRecord | LegacyRunRecord,
   runtime?: Runtime,
   now: () => Date = () => new Date(),
 ): Promise<RunRecord> {
@@ -337,16 +389,12 @@ async function refreshRunRecordLocked(
   } catch {
     return current;
   }
-  // Railway also reports running when a poll fails or no result exists. That
-  // cannot confirm launch completion or relax a starting run's strict stop.
-  const unresolvedStart =
-    current.state === "starting" &&
-    (status.state === "unknown" || (current.kind === "railway" && status.state === "running"));
+  const unresolvedStart = current.state === "starting" && status.state === "unknown";
   const state: RunState = unresolvedStart ? "starting" : status.state;
   const statusDetail =
     status.detail === undefined ? undefined : redactRunText(status.detail, process.env);
   const detail = unresolvedStart
-    ? `${statusDetail ?? (status.state === "running" ? "Worker launch is still unconfirmed" : "Worker status is unknown")}. ${startingStopInstruction(current)}`
+    ? `${statusDetail ?? "Worker status is unknown"}. ${startingStopInstruction(current)}`
     : statusDetail;
   if (state === current.state && detail === current.detail) return current;
 
@@ -409,8 +457,13 @@ export async function startDetachedRun(args: {
   const lockPath = memberRunLockPath(args.home, args.member.account);
   const busyMessage = `Member ${args.member.account} is already starting a run.`;
   const reserve = async (): Promise<RunRecord> => {
+    const existing = await readRunRecord(args.home, args.run.runId);
+    if (existing?.kind === "railway") {
+      throw new RuntimeError("runtime_unavailable", existing.detail);
+    }
     const records = await listRunRecords(args.home, { account: args.member.account });
     for (const record of records) {
+      if (record.kind !== "local") continue;
       const refreshed = await refreshRunRecordLocked(args.home, record, args.runtime, args.now);
       if (refreshed.state === "starting" || refreshed.state === "running") {
         throw new RuntimeError(
@@ -418,14 +471,6 @@ export async function startDetachedRun(args: {
           `Member ${args.member.account} already has ${refreshed.state} run ${refreshed.runId}.${refreshed.detail === undefined ? "" : ` ${refreshed.detail}`}`,
         );
       }
-    }
-
-    const adapterBusy = await args.runtime.busy?.(args.member);
-    if (adapterBusy !== undefined) {
-      throw new RuntimeError(
-        "member_busy",
-        `Member ${args.member.account} is busy with unresolved run ${adapterBusy.runId}: ${adapterBusy.detail}`,
-      );
     }
 
     // The runtime receives the task exactly as given, so a detached run does what an attached
@@ -477,8 +522,6 @@ export async function startDetachedRun(args: {
       });
     } catch (error) {
       if (!(error instanceof RuntimeError && error.code === "launch_ambiguous")) {
-        // Known-id Railway cleanup failures retain an orphaned sidecar. Removing
-        // this reservation lets the owner clear that blocker with forget-run.
         await rm(runRecordPath(args.home, args.run.runId), { force: true }).catch(() => undefined);
       }
       throw error;
@@ -492,7 +535,7 @@ export async function startDetachedRun(args: {
     try {
       await writeRunRecord(args.home, record);
     } catch (error) {
-      const stopped = await args.runtime.stop(handle, { requireSuccessfulExit: true }).then(
+      const stopped = await args.runtime.stop(handle).then(
         () => true,
         () => false,
       );
@@ -514,7 +557,7 @@ export async function startDetachedRun(args: {
     }
     const name = args.member.swarm;
     // Match dissolution's lock order. Only the reservation holds the swarm lock;
-    // the durable starting record blocks dissolution throughout the remote launch.
+    // recheck swarm membership under that lock before reserving the member.
     reservation = await withSwarmLock(
       args.home,
       name,
@@ -641,14 +684,11 @@ export function redactRunValue<T>(value: T, env: NodeJS.ProcessEnv = {}): T {
 export async function stopRun(args: {
   home: string;
   runtime: Runtime;
-  record: RunRecord;
+  record: RunRecord | LegacyRunRecord;
   now?: () => Date;
   confirmWorkerStopped?: boolean;
 }): Promise<RunRecord> {
-  const candidate = await readRunRecord(args.home, args.record.runId);
-  if (candidate === undefined) {
-    throw new RuntimeError("run_not_found", `Run ${args.record.runId} was not found.`);
-  }
+  const candidate = await requireRunRecord(args.home, args.record.runId);
   if (!WALLET_NAME_PATTERN.test(candidate.member.account)) {
     throw new RuntimeError(
       "runtime_unavailable",
@@ -660,10 +700,7 @@ export async function stopRun(args: {
     return await withFileLock(
       memberRunLockPath(args.home, candidate.member.account),
       async () => {
-        const stored = await readRunRecord(args.home, args.record.runId);
-        if (stored === undefined) {
-          throw new RuntimeError("run_not_found", `Run ${args.record.runId} was not found.`);
-        }
+        const stored = await requireRunRecord(args.home, args.record.runId);
         if (stored.member.account !== candidate.member.account) {
           throw new RuntimeError(
             "runtime_unavailable",
@@ -695,40 +732,8 @@ export async function stopRun(args: {
               `Run ${current.runId} has no recoverable launch reference. ${unreconciledStartInstruction(current)}`,
             );
           }
-          await args.runtime.retireUnreconciledStart?.(current);
         } else {
-          if (current.kind === "railway") {
-            try {
-              await args.runtime.stop(current.handle, { requireSuccessfulExit: true });
-            } catch (error) {
-              const detail = redactRunText(
-                error instanceof Error ? error.message : String(error),
-                process.env,
-              );
-              if (current.state === "starting" || current.state === "running") {
-                await writeRunRecord(args.home, {
-                  ...current,
-                  state: "unknown",
-                  endedAt: (args.now?.() ?? new Date()).toISOString(),
-                  detail,
-                });
-              }
-              const message = [
-                detail,
-                ...(current.member.swarm === undefined
-                  ? []
-                  : [
-                      `Destroy it yourself with: railway sandbox destroy ${current.handle.ref}`,
-                      `Verify destruction in the original Railway project/environment, then run vapi swarm forget-run ${current.member.swarm} ${current.runId} --confirm-destroyed.`,
-                    ]),
-              ].join("\n");
-              throw error instanceof RuntimeError
-                ? new RuntimeError(error.code, message)
-                : new Error(message);
-            }
-          } else {
-            await args.runtime.stop(current.handle);
-          }
+          await args.runtime.stop(current.handle);
         }
         const stopped: RunRecord = {
           ...current,
@@ -773,25 +778,36 @@ export async function withMemberRunLock<T>(
 async function requireRunRecord(home: string, runId: string): Promise<RunRecord> {
   const record = await readRunRecord(home, runId);
   if (record === undefined) throw new RuntimeError("run_not_found", `Run ${runId} was not found.`);
+  if (record.kind !== "local") throw new RuntimeError("runtime_unavailable", record.detail);
   return record;
 }
 
-export function summarizeRunRecord(record: RunRecord): DetachedRunSummary {
-  return {
+export function summarizeRunRecord(record: RunRecord | LegacyRunRecord): DetachedRunSummary {
+  const summary = {
     member: record.member.account,
     ...(record.member.role === undefined ? {} : { role: record.member.role }),
     ...(record.member.swarm === undefined ? {} : { swarm: record.member.swarm }),
     runId: record.runId,
-    kind: record.kind,
     mode: record.run.mode,
+    ...(record.endedAt === undefined ? {} : { endedAt: record.endedAt }),
+    ...(record.run.parentRunId === undefined ? {} : { parentRunId: record.run.parentRunId }),
+  };
+  if (record.kind !== "local") {
+    return {
+      ...summary,
+      kind: record.kind,
+      state: record.state,
+      startedAt: record.startedAt,
+      detail: record.detail,
+    };
+  }
+  return {
+    ...summary,
+    kind: record.kind,
     state: record.state,
     startedAt: record.startedAt,
-    ...(record.endedAt === undefined ? {} : { endedAt: record.endedAt }),
     ...(record.exitCode === undefined ? {} : { exitCode: record.exitCode }),
-    ...(record.run.parentRunId === undefined ? {} : { parentRunId: record.run.parentRunId }),
     ...(record.detail === undefined ? {} : { detail: record.detail }),
-    ...(record.forgottenAt === undefined ? {} : { forgottenAt: record.forgottenAt }),
-    ...(record.confirmedBy === undefined ? {} : { confirmedBy: record.confirmedBy }),
   };
 }
 
@@ -873,7 +889,6 @@ export async function startDetachedSwarmRun(
   }
 
   const runs: DetachedRunSummary[] = [];
-  const started: RunRecord[] = [];
   for (const { target } of eligible) {
     let budgetUsd = input.budgetUsd;
     if (budgetUsd === undefined) {
@@ -907,25 +922,10 @@ export async function startDetachedSwarmRun(
         ...(deps.env === undefined ? {} : { env: deps.env }),
       });
       runs.push(summarizeRunRecord(record));
-      started.push(record);
     } catch (error) {
       if (error instanceof RuntimeError && error.code === "member_busy") {
         skipped.push({ member: target.account, role: target.role, reason: "member_busy" });
         continue;
-      }
-      // All or nothing on a remote runtime: no member key stays in a sandbox
-      // of a half-started run. With nothing started yet, the error goes out as thrown.
-      if (deps.runtime.kind === "railway" && started.length > 0) {
-        throw await rollBackStartedRuns({
-          home: deps.home,
-          runtime: deps.runtime,
-          swarm: swarm.name,
-          failedMember: target.account,
-          error,
-          started,
-          ...(deps.now === undefined ? {} : { now: deps.now }),
-          ...(deps.env === undefined ? {} : { env: deps.env }),
-        });
       }
       throw error;
     }
@@ -939,57 +939,6 @@ export async function startDetachedSwarmRun(
     runs,
     skipped,
   };
-}
-
-/**
- * Stops every run a failed each-mode start already started, each stop on its
- * own, and returns the error to throw: the failing member and its cause, the
- * members stopped, and for each stop that failed its run id and the command.
- * The start's own error object is returned with that message, so its class
- * and `code` still reach the caller.
- */
-async function rollBackStartedRuns(args: {
-  home: string;
-  runtime: Runtime;
-  swarm: string;
-  failedMember: string;
-  error: unknown;
-  started: readonly RunRecord[];
-  now?: () => Date;
-  env?: NodeJS.ProcessEnv;
-}): Promise<Error> {
-  const stopped: string[] = [];
-  const failures: string[] = [];
-  for (const record of args.started) {
-    try {
-      await stopRun({
-        home: args.home,
-        runtime: args.runtime,
-        record,
-        ...(args.now === undefined ? {} : { now: args.now }),
-      });
-      stopped.push(record.member.account);
-    } catch (stopError) {
-      failures.push(
-        `Could not stop ${record.member.account} (run ${record.runId}): ${messageOf(stopError)}\nStop it with: vapi swarm stop ${args.swarm} ${record.runId}`,
-      );
-    }
-  }
-  const lines = [
-    `Starting ${args.failedMember} on ${args.runtime.kind} failed: ${messageOf(args.error)}`,
-    ...(stopped.length === 0
-      ? []
-      : [`Stopped ${stopped.join(", ")}, which this run had already started.`]),
-    ...failures,
-  ];
-  const message = redactRunText(lines.join("\n"), args.env ?? {});
-  if (!(args.error instanceof Error)) return new Error(message);
-  args.error.message = message;
-  return args.error;
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function assertRunId(runId: string): void {

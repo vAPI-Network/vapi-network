@@ -37,7 +37,6 @@ import { docsCommand } from "./commands/docs/index.js";
 import {
   agentCommand,
   redactDetachedRunText,
-  RemoteKeyRefusedError,
   resolveRuntime,
   sendCommand,
   swarmCommand,
@@ -228,17 +227,14 @@ const EXPERIMENTAL_USAGE = `  vapi accounts distribute <amount> --from <account>
   vapi swarm rebalance <name> [--targets <role=usd,...>] [--json]
   vapi swarm status <name> [--json]
   vapi swarm dissolve <name> [--json]
-  vapi swarm run <name> "<task>" [--mode lead|each] [--lead <member>] [--budget <usd>] [--draw <usd>] [--detach] [--runtime local|railway] [--result-file <path>] [--json]
-  vapi swarm run <name> "<task>" --mode each --runtime railway --checkpoint <name> --allow-remote-key [--budget <usd>] [--keep-sandbox] [--json]
+  vapi swarm run <name> "<task>" [--mode lead|each] [--lead <member>] [--budget <usd>] [--draw <usd>] [--detach] [--runtime local] [--result-file <path>] [--json]
   vapi swarm runs <name> [--json]
   vapi swarm stop <name> [<runId>|--all] [--confirm-worker-stopped] [--json]
-  vapi swarm forget-run <name> <runId> --confirm-destroyed [--json]
   vapi send <amount> --from <account> --to <account|owner|0x…> [--network base|arc] [--resume <nonce>] [--json]
   vapi sweep [<address>] [--asset usdc|eth] [--network <caip2>] [--account <name>] [--json]
     --asset eth moves the wallet's ETH on Base minus the network fee.
   vapi agent create <name> --model <id> --instructions <file> [--call-budget <usd>] [--max-per-call <usd>] [--router-budget <usd>] [--approve-above <usd>] [--max-per-task <usd>] [--auto-release-below <usd>] [--include-unverified] [--max-steps <n>] [--yes] [--json]
   vapi agent run <name> "<task>" [--budget <usd>] [--detach] [--runtime local] [--result-file <path>] [--json]
-  vapi agent run --bundle-env <VAR> ("<task>" | --task-base64url <text>) [--budget <usd>] [--result-file <path>] [--json]
   vapi agent list [--json]
   vapi agent show <name> [--json]
   vapi agent pause <name> [--json]
@@ -618,7 +614,6 @@ export async function runCli(
               : {}),
             ...(error instanceof VapiCallError ? { code: error.code } : {}),
             ...(error instanceof DocsError ? { code: error.code } : {}),
-            ...(error instanceof RemoteKeyRefusedError ? { code: error.code } : {}),
             ...(error instanceof OriginClaimError && error.code !== ""
               ? { code: error.code, ...(error.file === undefined ? {} : { file: error.file }) }
               : {}),
