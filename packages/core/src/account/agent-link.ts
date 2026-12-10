@@ -165,7 +165,10 @@ async function requestDeviceLink(
     nonce,
     issuedAt: args.now?.() ?? new Date(),
   });
+  // After the deadline nothing may be signed or sent, even by a transport that ignores aborts.
+  signal.throwIfAborted();
   const signature = await args.account.signMessage({ message });
+  signal.throwIfAborted();
   const response = await safeFetch(
     fetchImpl,
     apiEndpoint(args.apiBase, "/oauth/device_authorization"),

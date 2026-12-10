@@ -395,6 +395,31 @@ describe("startDeviceLink", () => {
     });
   });
 
+  it("neither signs nor sends the authorization after the deadline", async () => {
+    const paths: string[] = [];
+    const signMessage = vi.fn(account.signMessage);
+    const fetchImpl = (async (url: string | URL | Request) => {
+      paths.push(new URL(String(url)).pathname);
+      // The nonce arrives late and the transport ignores the abort signal.
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      return Response.json({ nonce: "abcdefgh12345678" });
+    }) as typeof fetch;
+
+    await expect(
+      startDeviceLink({
+        apiBase: API_BASE,
+        account: { address: account.address, signMessage },
+        label: "researcher",
+        fetchImpl,
+        timeoutMs: 10,
+      }),
+    ).rejects.toMatchObject({ code: "http" });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    expect(paths).toEqual(["/api/auth/siwe-nonce"]);
+    expect(signMessage).not.toHaveBeenCalled();
+  });
+
   it("keeps the timeout message when the caller aborts after the deadline", async () => {
     const controller = new AbortController();
     const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) =>
