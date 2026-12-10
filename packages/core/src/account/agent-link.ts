@@ -74,6 +74,8 @@ const ALLOWED_AGENT_SCOPES = new Set<string>([
 ]);
 const publicFetch = createPublicFetch({ allowPrivateNetwork: false });
 const AGENT_REVOCATION_TIMEOUT_MS = 10_000;
+/** How long starting a link may take, nonce and device authorization together. */
+const START_DEVICE_LINK_TIMEOUT_MS = 20_000;
 
 export async function startDeviceLink(args: {
   apiBase: string;
@@ -89,6 +91,9 @@ export async function startDeviceLink(args: {
   bearer?: string;
   fetchImpl?: typeof fetch;
   now?: () => Date;
+  /** Upper bound for the whole start; past it the requests abort with an `http` error. */
+  timeoutMs?: number;
+  signal?: AbortSignal;
 }): Promise<DeviceLinkStart> {
   if (args.device !== undefined && !DEVICE_NAME_PATTERN.test(args.device)) {
     throw new AgentLinkError("http", "The device name is invalid.");
@@ -98,11 +103,39 @@ export async function startDeviceLink(args: {
     throw new AgentLinkError("invalid_scope", "The requested agent scope is not allowed.");
   }
 
+  const timeoutMs = args.timeoutMs ?? START_DEVICE_LINK_TIMEOUT_MS;
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), timeoutMs);
+  timer.unref();
+  const signal =
+    args.signal === undefined ? deadline.signal : AbortSignal.any([deadline.signal, args.signal]);
+  try {
+    return await requestDeviceLink(args, scopes, signal);
+  } catch (error) {
+    if (deadline.signal.aborted && args.signal?.aborted !== true) {
+      const seconds = Math.max(1, Math.ceil(timeoutMs / 1_000));
+      throw new AgentLinkError(
+        "http",
+        `vAPI did not answer the agent link request within ${seconds} second${seconds === 1 ? "" : "s"}.`,
+      );
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function requestDeviceLink(
+  args: Parameters<typeof startDeviceLink>[0],
+  scopes: string[],
+  signal: AbortSignal,
+): Promise<DeviceLinkStart> {
   const fetchImpl = args.fetchImpl ?? publicFetch;
   const api = new URL(args.apiBase);
   const nonceResponse = await safeFetch(
     fetchImpl,
     apiEndpoint(args.apiBase, "/api/auth/siwe-nonce?purpose=link"),
+    { signal },
   );
   if (!nonceResponse.ok) throw httpError("The vAPI sign-in nonce request failed.");
   const noncePayload = await responseRecord(nonceResponse);
@@ -144,6 +177,7 @@ export async function startDeviceLink(args: {
         ...(args.trustDevice === undefined ? {} : { trust_device: args.trustDevice }),
       }),
       ...(args.bearer === undefined ? {} : { redirect: "manual" }),
+      signal,
     },
   );
   const payload = await responseRecord(response);

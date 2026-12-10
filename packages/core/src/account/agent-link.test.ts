@@ -184,7 +184,10 @@ describe("startDeviceLink", () => {
     expect(start.userCode).toBe("BCDF-GHJK");
     expect(start.autoApproved).toBe(false);
     // The console consumes a link nonce under purpose "link", so it must be issued as one.
-    expect(calls[0]).toEqual([`${API_BASE}/api/auth/siwe-nonce?purpose=link`, undefined]);
+    expect(calls[0]).toEqual([
+      `${API_BASE}/api/auth/siwe-nonce?purpose=link`,
+      { signal: expect.any(AbortSignal) },
+    ]);
     const body = JSON.parse(String(calls[1]![1]!.body)) as Record<string, unknown>;
     expect(body.agent_message).toContain(
       "api.vapinetwork.ai wants you to sign in with your Ethereum account:",
@@ -339,6 +342,66 @@ describe("startDeviceLink", () => {
       code: "invalid_response",
       message: "The vAPI sign-in nonce response was invalid.",
     });
+  });
+
+  it.each(["/api/auth/siwe-nonce", "/oauth/device_authorization"])(
+    "gives up with an http error when %s never answers",
+    async (hangingPath) => {
+      const seen: AbortSignal[] = [];
+      const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+        if (String(url).includes("siwe-nonce") && hangingPath !== "/api/auth/siwe-nonce") {
+          return Response.json({ nonce: "abcdefgh12345678" });
+        }
+        const signal = init?.signal;
+        if (signal == null) throw new Error("Expected the start request to be abortable.");
+        seen.push(signal);
+        return await new Promise<Response>((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      }) as typeof fetch;
+
+      const failure = await startDeviceLink({
+        apiBase: API_BASE,
+        account,
+        label: "researcher",
+        fetchImpl,
+        timeoutMs: 20,
+      }).catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(AgentLinkError);
+      expect(failure).toMatchObject({
+        code: "http",
+        message: "vAPI did not answer the agent link request within 1 second.",
+      });
+      expect(seen).toHaveLength(1);
+      expect(seen[0]!.aborted).toBe(true);
+    },
+  );
+
+  it("passes caller cancellation to the start requests", async () => {
+    const controller = new AbortController();
+    const reason = new Error("setup cancelled");
+    let requestSignal: AbortSignal | undefined;
+    const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const signal = init?.signal;
+      if (signal == null) throw new Error("Expected the start request to be abortable.");
+      requestSignal = signal;
+      return await new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    }) as typeof fetch;
+
+    const started = startDeviceLink({
+      apiBase: API_BASE,
+      account,
+      label: "researcher",
+      fetchImpl,
+      signal: controller.signal,
+    });
+    controller.abort(reason);
+
+    await expect(started).rejects.toMatchObject({ code: "http" });
+    expect(requestSignal?.reason).toBe(reason);
   });
 
   it("rejects an invalid device before making a request", async () => {
