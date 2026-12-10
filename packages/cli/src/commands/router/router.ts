@@ -1,6 +1,7 @@
 import {
   SpendCapError,
   SpendCapExceededError,
+  assertRouterTierWithinCaps,
   getNetworkDefinition,
   getVapiPaths,
   loadConfig,
@@ -378,6 +379,10 @@ async function buyCommand(
   const paths = getVapiPaths();
   const config = await loadConfig(paths.config, process.env, { notice: io.stderr });
   const caps = await spendCapsForWallet(target.store, target.name);
+  // Refuse before asking for a passphrase, unless a pending purchase must be recovered first.
+  if (target.entry.routerPendingPurchase === undefined) {
+    assertRouterTierWithinCaps(tierUsd, caps, target.name);
+  }
   const { account } = await unlockTarget(target, dependencies);
   const buy = dependencies.router?.buyRouterBalance ?? buyRouterBalance;
   let result: Awaited<ReturnType<typeof buyRouterBalance>>;

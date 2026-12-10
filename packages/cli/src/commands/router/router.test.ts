@@ -1058,7 +1058,7 @@ describe("vapi router buy", () => {
     expect(buy).toHaveBeenCalledWith(
       expect.objectContaining({
         wallet: WALLET,
-        caps: { perCallAtomic: "100000", perDayAtomic: "1000000" },
+        caps: BUY_CAPS,
         paths: expect.objectContaining({
           ledgerPath: expect.stringContaining("spend-ledger.json"),
           receiptsPath: expect.stringContaining("receipts.jsonl"),
@@ -1238,6 +1238,33 @@ describe("vapi router buy", () => {
         "Router balance purchase refused by the wallet spend policy: Refusing to sign. Review or change it with vapi accounts caps researcher.",
       exitCode: 1,
     });
+  });
+
+  it("refuses a tier above the caps before asking for the passphrase", async () => {
+    await initializedHome({ linked: true });
+    const store = await WalletStore.open(process.env.VAPI_HOME!, {
+      secrets: currentSecretStore(),
+    });
+    await store.setSpendCaps(WALLET, { perCallAtomic: "1000000", perDayAtomic: "1000000" });
+    const buy = vi.fn<typeof buyRouterBalance>();
+    const secret = vi.fn(async () => PASSPHRASE);
+    const captured = captureIo();
+
+    expect(
+      await runCli(["router", "buy", "5", "--wallet", WALLET, "--json"], captured.io, {
+        ...commandDependencies(),
+        interactive: true,
+        prompts: { secret },
+        router: { buyRouterBalance: buy },
+      }),
+    ).toBe(1);
+    expect(JSON.parse(captured.stdout[0]!).error).toMatchObject({
+      code: "spend_cap_exceeded",
+      cap: "per_call",
+      command: `vapi accounts caps ${WALLET} --per-call 5 --per-day 5`,
+    });
+    expect(secret).not.toHaveBeenCalled();
+    expect(buy).not.toHaveBeenCalled();
   });
 
   it("preserves a typed spend-cap refusal for the top-level JSON handler", async () => {
@@ -2044,6 +2071,8 @@ function allOutput(captured: { stdout: string[]; stderr: string[] }): string {
   return [...captured.stdout, ...captured.stderr].join("\n");
 }
 
+const BUY_CAPS = { perCallAtomic: "5000000", perDayAtomic: "20000000" };
+
 async function initializedHome({ linked = false } = {}): Promise<string> {
   const home = await mkdtemp(join(tmpdir(), "vapi-router-cli-"));
   homes.push(home);
@@ -2051,7 +2080,11 @@ async function initializedHome({ linked = false } = {}): Promise<string> {
   const secrets = secretStoreStub();
   const store = await WalletStore.open(home, { secrets });
   await store.create(WALLET, PASSPHRASE);
-  if (linked) await store.setLink(WALLET, pendingPurchase().link);
+  if (linked) {
+    await store.setLink(WALLET, pendingPurchase().link);
+    // Caps that allow a $5 Router tier; the CLI refuses a larger tier before unlocking.
+    await store.setSpendCaps(WALLET, BUY_CAPS);
+  }
   return home;
 }
 

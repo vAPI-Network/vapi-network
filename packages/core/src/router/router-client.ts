@@ -31,6 +31,7 @@ import type { PaymentWarning } from "../pay/payment-warning.js";
 import type { RunBudget } from "../pay/run-budget.js";
 import type { SecretStore } from "../wallet/secret-store.js";
 import { SpendCapExceededError } from "../pay/spend-cap-exceeded.js";
+import { assertRouterTierWithinCaps } from "./router-tier.js";
 import { SpendCapError } from "../pay/spend-policy.js";
 import { swarmParentResolver } from "../wallet/swarm-file.js";
 import {
@@ -389,6 +390,8 @@ async function purchaseRouterBalanceLocked(
     if (previous.credentials === undefined) throw pendingPurchaseError(previous.purchase);
     return previous.purchase;
   }
+  // A manual buy fails fast; an automatic refill keeps its own handling of a refused reservation.
+  if (decision === undefined) assertRouterTierWithinCaps(tierUsd, deps.caps, deps.wallet);
   const { link, accessToken } = await purchaseCredentialSnapshot(deps);
   const prepared: RouterPendingPurchase = {
     receiptId: randomUUID(),
