@@ -42,8 +42,10 @@ Then ask your agent to "search vAPI for a weather API". It calls the local
 `call.search` tool:
 
 ```json
-{ "name": "call.search", "arguments": { "query": "weather", "limit": 5 } }
+{ "name": "call.search", "arguments": { "query": "weather", "limit": 2 } }
 ```
+
+A captured answer is in [docs/mcp.md](./docs/mcp.md#a-callsearch-answer).
 
 `call.inspect` reads a listing's request contract and `call.pay` pays it from
 your wallet under your spend caps. No MCP tool imports a key or returns a private
