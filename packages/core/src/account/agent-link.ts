@@ -7,6 +7,7 @@ import { createSiweMessage } from "viem/siwe";
 
 import { FileLockedError } from "../atomic-file.js";
 import { appendAudit } from "../audit.js";
+import { discardBody } from "../http-response.js";
 import { DEVICE_NAME_PATTERN } from "../wallet/device.js";
 import { createPublicFetch, describeNetworkFailure } from "../pay/net-guard.js";
 import type { SecretStore } from "../wallet/secret-store.js";
@@ -104,20 +105,26 @@ export async function startDeviceLink(args: {
   }
 
   const timeoutMs = args.timeoutMs ?? START_DEVICE_LINK_TIMEOUT_MS;
+  const timedOut = new Error("The agent link start timed out.");
   const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(), timeoutMs);
+  const timer = setTimeout(() => deadline.abort(timedOut), timeoutMs);
   timer.unref();
   const signal =
     args.signal === undefined ? deadline.signal : AbortSignal.any([deadline.signal, args.signal]);
   try {
-    return await requestDeviceLink(args, scopes, signal);
+    // Racing the signal bounds every await, including a transport that ignores aborts.
+    return await abortable(signal, () => requestDeviceLink(args, scopes, signal));
   } catch (error) {
-    if (deadline.signal.aborted && args.signal?.aborted !== true) {
+    // The combined signal keeps the first reason, so a later caller abort cannot hide the timeout.
+    if (signal.reason === timedOut) {
       const seconds = Math.max(1, Math.ceil(timeoutMs / 1_000));
       throw new AgentLinkError(
         "http",
         `vAPI did not answer the agent link request within ${seconds} second${seconds === 1 ? "" : "s"}.`,
       );
+    }
+    if (signal.aborted && error === signal.reason) {
+      throw new AgentLinkError("http", "The vAPI agent link request was cancelled.");
     }
     throw error;
   } finally {
@@ -137,7 +144,10 @@ async function requestDeviceLink(
     apiEndpoint(args.apiBase, "/api/auth/siwe-nonce?purpose=link"),
     { signal },
   );
-  if (!nonceResponse.ok) throw httpError("The vAPI sign-in nonce request failed.");
+  if (!nonceResponse.ok) {
+    discardBody(nonceResponse);
+    throw httpError("The vAPI sign-in nonce request failed.");
+  }
   const noncePayload = await responseRecord(nonceResponse);
   const nonce = stringField(noncePayload, "nonce");
   // The SIWE message refuses any other nonce, so reject it as a protocol error here.

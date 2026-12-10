@@ -378,6 +378,69 @@ describe("startDeviceLink", () => {
     },
   );
 
+  it("gives up on time even when the transport ignores the abort", async () => {
+    const fetchImpl = (async () => await new Promise<Response>(() => undefined)) as typeof fetch;
+
+    await expect(
+      startDeviceLink({
+        apiBase: API_BASE,
+        account,
+        label: "researcher",
+        fetchImpl,
+        timeoutMs: 20,
+      }),
+    ).rejects.toMatchObject({
+      code: "http",
+      message: "vAPI did not answer the agent link request within 1 second.",
+    });
+  });
+
+  it("keeps the timeout message when the caller aborts after the deadline", async () => {
+    const controller = new AbortController();
+    const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) =>
+      await new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => {
+            controller.abort(new Error("caller gave up too"));
+            setTimeout(() => reject(new Error("transport aborted")), 0);
+          },
+          { once: true },
+        );
+      })) as typeof fetch;
+
+    await expect(
+      startDeviceLink({
+        apiBase: API_BASE,
+        account,
+        label: "researcher",
+        fetchImpl,
+        timeoutMs: 20,
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({
+      message: "vAPI did not answer the agent link request within 1 second.",
+    });
+  });
+
+  it("cancels the body of a failed nonce response", async () => {
+    const cancelled: unknown[] = [];
+    const fetchImpl = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          cancel(reason) {
+            cancelled.push(reason);
+          },
+        }),
+        { status: 503 },
+      )) as typeof fetch;
+
+    await expect(
+      startDeviceLink({ apiBase: API_BASE, account, label: "researcher", fetchImpl }),
+    ).rejects.toMatchObject({ code: "http", message: "The vAPI sign-in nonce request failed." });
+    expect(cancelled).toHaveLength(1);
+  });
+
   it("passes caller cancellation to the start requests", async () => {
     const controller = new AbortController();
     const reason = new Error("setup cancelled");
