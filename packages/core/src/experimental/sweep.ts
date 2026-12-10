@@ -1,7 +1,7 @@
 import { createWalletClient, formatEther, getAddress, type Hash } from "viem";
 import { estimateL1Fee } from "viem/op-stack";
 
-import type { AgentCashConfig } from "../config.js";
+import type { VapiConfig } from "../config.js";
 import type { VapiPaymentAccount } from "../wallet/keystore.js";
 import {
   BASE_MAINNET_CAIP2,
@@ -62,7 +62,7 @@ export function getArcGasHeadroomAtomic(): bigint {
 
 export async function sweepBack(args: {
   account: VapiPaymentAccount;
-  config: AgentCashConfig;
+  config: VapiConfig;
   network: string;
   destination: string;
   arcGasHeadroomAtomic?: bigint;
@@ -175,7 +175,7 @@ export function supportsNativeEthSweep(network: string): boolean {
 
 export async function sweepNativeEth(args: {
   account: VapiPaymentAccount;
-  config: AgentCashConfig;
+  config: VapiConfig;
   network: string;
   destination: string;
   fetchImpl?: typeof fetch;

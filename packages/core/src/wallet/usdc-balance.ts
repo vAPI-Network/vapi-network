@@ -1,6 +1,6 @@
 import { getAddress } from "viem";
 
-import type { AgentCashConfig } from "../config.js";
+import type { VapiConfig } from "../config.js";
 import {
   createNetworkPublicClient,
   getNetworkDefinition,
@@ -32,7 +32,7 @@ export const ERC20_ABI = [
 
 export async function readUsdcBalance(args: {
   network: string;
-  configured: AgentCashConfig["networks"][string];
+  configured: VapiConfig["networks"][string];
   address: string;
   allowPrivateNetwork?: boolean;
   fetchImpl?: typeof fetch;
