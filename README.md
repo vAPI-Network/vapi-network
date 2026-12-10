@@ -45,37 +45,7 @@ Then ask your agent to "search vAPI for a weather API". It calls the local
 { "name": "call.search", "arguments": { "query": "weather", "limit": 2 } }
 ```
 
-The tool answers with ranked listings and the next step. This run is from 10 December
-2026, shortened to the first hit:
-
-```json
-{
-  "protocol": "vapi.marketplace.discovery/1",
-  "items": [
-    {
-      "ref": "https://agent-data-tools.revmesh2074.workers.dev/weather/forecast",
-      "card": {
-        "title": "agent-data-tools.revmesh2074.workers.dev/weather/forecast",
-        "byline": "x402 Bazaar",
-        "facts": [
-          { "label": "Price", "value": "$0.002" },
-          { "label": "Method", "value": "GET" }
-        ]
-      },
-      "kind": "api",
-      "execution": {
-        "mode": "direct",
-        "method": "GET",
-        "network": "eip155:8453",
-        "payable": true
-      }
-    }
-  ],
-  "hints": [
-    "Inspect before paying: call.inspect {\"id\":\"https://agent-data-tools.revmesh2074.workers.dev/weather/forecast\"}"
-  ]
-}
-```
+A captured answer is in [docs/mcp.md](./docs/mcp.md#a-callsearch-answer).
 
 `call.inspect` reads a listing's request contract and `call.pay` pays it from
 your wallet under your spend caps. No MCP tool imports a key or returns a private

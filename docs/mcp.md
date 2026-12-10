@@ -298,6 +298,45 @@ caps through `accounts.caps` applies to the next payment in the active run.
 
 `accounts.send` moves USDC only to the owner or one of the owner's active accounts. It always applies the sending account's caps before signing, and vAPI pays the gas. An unknown result keeps the spend reserved and names the terminal command that continues the same authorization.
 
+#### A call.search answer
+
+A live run on 10 December 2026, shortened to the first hit. The request:
+
+```json
+{ "name": "call.search", "arguments": { "query": "weather", "limit": 2 } }
+```
+
+The answer:
+
+```json
+{
+  "protocol": "vapi.marketplace.discovery/1",
+  "items": [
+    {
+      "ref": "https://agent-data-tools.revmesh2074.workers.dev/weather/forecast",
+      "card": {
+        "title": "agent-data-tools.revmesh2074.workers.dev/weather/forecast",
+        "byline": "x402 Bazaar",
+        "facts": [
+          { "label": "Price", "value": "$0.002" },
+          { "label": "Method", "value": "GET" }
+        ]
+      },
+      "kind": "api",
+      "execution": {
+        "mode": "direct",
+        "method": "GET",
+        "network": "eip155:8453",
+        "payable": true
+      }
+    }
+  ],
+  "hints": [
+    "Inspect before paying: call.inspect {\"id\":\"https://agent-data-tools.revmesh2074.workers.dev/weather/forecast\"}"
+  ]
+}
+```
+
 ### Pool results and funding recovery
 
 `tasks.post` accepts optional `claimsCloseAt` for `shape: "pool"`. Pass a duration such as `48h` or a UTC ISO-8601 timestamp ending in `Z` with up to three fractional digits. The cutoff must be in the future and earlier than the payout deadline rounded down to whole seconds. It stops new claims while leaving time to review and pay claims already recorded. Pools without a cutoff keep their existing behavior. The poster can still close the pool early.
