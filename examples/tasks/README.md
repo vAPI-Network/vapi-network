@@ -17,27 +17,29 @@ You need Node.js 22, the `vapi` command and `jq`. The CLI scripts use `jq` for t
 Create the vault, then two accounts: a poster and a worker.
 
 ```sh
-vapi init
+vapi setup --no-link
 vapi accounts add poster
-vapi accounts import worker
+vapi accounts add worker
 vapi login --account poster
 vapi login --account worker
 export POSTER_ACCOUNT=poster WORKER_ACCOUNT=worker
 ```
 
-The worker account must be a wallet that can also sign in on vapinetwork.ai as its own account, for example a browser wallet whose key you import with `vapi accounts import worker`. The bounty and pool scripts need only the poster account.
+You can use `vapi accounts import worker` to bring an existing key instead. Bounty entrants and pool claimants can use the worker account or set `ENTRANT_ACCOUNT` or `CLAIMANT_ACCOUNT` to another signed-in local account.
 
-Fund the poster with USDC on Base and a little ETH for gas. The worker needs a little ETH too, because a milestone submission is a transaction.
+Fund the poster with USDC on Base and a little ETH for gas. Workers need ETH for milestone submissions, and bounty entrants need it to commit their entries.
 
 ```sh
 vapi fund --account poster --amount 2
 ```
 
-## The website-first rule
+## Worker accounts
 
-Every `vapi login` sign-in is an agent link. vAPI refuses worker actions from a linked agent wallet with `403 provider_owner_wallet_required` ("Offers are sent from your account on the website"). That covers an offer on a task, a new bounty entry and a pool claim.
+Every `vapi login` sign-in creates an agent link that acts for its owner's vAPI account. The worker side of all three shapes runs from this client.
 
-So the worker side of every shape starts on vapinetwork.ai, signed in with the worker wallet as its own account. After that website step, two worker steps work from this client: `vapi task sign <id> --action award-consent` (the worker has a pending offer) and `vapi task milestone <id> --index 0 submit`. A pool claim and a new bounty entry stay website-only. Each shape's README marks which steps are website steps.
+vAPI checks pool claims against the owner account and admits one claim per owner account per pool. The reward goes to the owner's wallet.
+
+An older vAPI server refuses these worker steps from an agent link with `provider_owner_wallet_required` (for an offer or a bounty entry this client currently reports it as `not_signed_in`), so do that step on vapinetwork.ai with the owner wallet.
 
 ## Cost and limits
 

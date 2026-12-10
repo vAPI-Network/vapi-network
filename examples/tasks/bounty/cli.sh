@@ -1,26 +1,28 @@
 #!/usr/bin/env bash
 # The bounty shape with the vapi CLI: everyone may enter, the poster picks the winners.
-# POSTER_ACCOUNT names the poster's local wallet. Run ./cli.sh --help for the steps.
+# POSTER_ACCOUNT and ENTRANT_ACCOUNT name the local wallets. Run ./cli.sh --help for the steps.
 set -euo pipefail
 
 VAPI="${VAPI:-vapi}"
 EXPLORER_URL="${EXPLORER_URL:-https://basescan.org}"
-WEBSITE="${WEBSITE:-https://vapinetwork.ai}"
+ENTRANT_ACCOUNT="${ENTRANT_ACCOUNT:-${WORKER_ACCOUNT:-}}"
 
 usage() {
   cat <<'EOF'
 Usage: ./cli.sh <step> [arguments]
 
 Steps, in order (side, where it runs):
-  post               poster    CLI      posts and funds the bounty (WINNERS x REWARD, default 2 x 0.5 USDC)
-  enter <id>         entrant   website  prints what an entrant does on vapinetwork.ai
-  entries <id>       poster    CLI      lists the entries vAPI recorded
-  award <id> <a,b>   poster    CLI      after the deadline: pays every winner in one transaction
-  expire <id>        poster    CLI      after deadline + choice window with no winner: returns the money
-  show <id>          poster    CLI      shows the bounty state and the next action
+  post                    poster   CLI  posts and funds the bounty (WINNERS x REWARD, default 2 x 0.5 USDC)
+  enter <id> <proof-url> [duration]
+                          entrant  CLI  submits proof for an entry (duration: when the bounty sets none)
+  commit <id>             entrant  CLI  commits the stored entry onchain before the deadline
+  entries <id>            poster   CLI  lists the entries vAPI recorded
+  award <id> <a,b>        poster   CLI  after the deadline: pays every winner in one transaction
+  expire <id>             poster   CLI  after deadline + choice window with no winner: returns the money
+  show <id>               poster   CLI  shows the bounty state and the next action
 
-Environment: POSTER_ACCOUNT, WINNERS (2), REWARD (0.5), CHOICE_WINDOW (86400 seconds),
-DEADLINE (1d), TITLE, BRIEF.
+Environment: POSTER_ACCOUNT, ENTRANT_ACCOUNT (defaults to WORKER_ACCOUNT), WINNERS (2),
+REWARD (0.5), CHOICE_WINDOW (86400 seconds), DEADLINE (1d), TITLE, BRIEF.
 APPROVE=1 adds --yes, which approves a funding above the account's approval threshold.
 Needs jq for the one-line summaries; without jq it prints the JSON.
 EOF
@@ -85,10 +87,16 @@ case "$step" in
     ;;
   enter)
     need "bounty id" "${1:-}"
-    echo "Website step for each entrant. Sign in on $WEBSITE with your own wallet as its own"
-    echo "account, open bounty $1, submit your entry and commit it before the deadline."
-    echo "This client has no commit step, and a vapi login agent link is refused with"
-    echo "provider_owner_wallet_required."
+    need "proof URL" "${2:-}"
+    : "${ENTRANT_ACCOUNT:?Set ENTRANT_ACCOUNT or WORKER_ACCOUNT to the entrant wallet name}"
+    duration=()
+    if [[ -n "${3:-}" ]]; then duration=(--duration "$3"); fi
+    run "$ENTRANT_ACCOUNT" '"Submitted a bounty entry."' submit "$1" --proof "$2" ${duration[@]+"${duration[@]}"}
+    ;;
+  commit)
+    need "bounty id" "${1:-}"
+    : "${ENTRANT_ACCOUNT:?Set ENTRANT_ACCOUNT or WORKER_ACCOUNT to the entrant wallet name}"
+    run "$ENTRANT_ACCOUNT" '"Committed the bounty entry."' submit "$1" --action commit
     ;;
   entries)
     need "bounty id" "${1:-}"

@@ -46,6 +46,7 @@ import {
   taskPostFundingRecovery,
   type TaskOperationContext,
   type TaskPostOptions,
+  type TaskUnlock,
   type TaskV2ExecutionInput,
 } from "@vapi-network/core/tasks";
 
@@ -83,15 +84,24 @@ export async function openTasks(wallet: string, options: { sign?: boolean } = {}
   const pending = createPendingTransactions(paths.directory);
   const rpcFor = createTasksRpcFor(config, { env });
 
-  let chain = missingTasksChain;
-  if (options.sign) {
+  async function unlockAccount() {
     // Vault accounts unlock with the device key; a legacy keystore needs its passphrase.
     const passphrase = (await store.hasVaultAccount(name))
       ? ""
       : (await resolvePassphrase(name)).passphrase;
+    return store.unlock(name, passphrase);
+  }
+
+  const unlock: TaskUnlock = async () => {
+    const account = await unlockAccount();
+    return { address: account.address, signMessage: (message) => account.signMessage({ message }) };
+  };
+
+  let chain = missingTasksChain;
+  if (options.sign) {
     chain = createTasksChain({
       client,
-      account: await store.unlock(name, passphrase),
+      account: await unlockAccount(),
       rpcFor,
       pending,
       env,
@@ -117,18 +127,9 @@ export async function openTasks(wallet: string, options: { sign?: boolean } = {}
     limitsV2: (chainId, shape) => readTaskV2Limits({ chainId, shape, rpcFor, env }),
   };
 
-  /**
-   * Runs one V2 write or consent with the wallet's task policy and spend caps,
-   * as `vapi task` does. Approval above the threshold is granted only with APPROVE=1.
-   */
-  async function execute(
-    step: Pick<
-      TaskV2ExecutionInput,
-      "id" | "write" | "consent" | "expectedGrossBaseUnits" | "expectedClaimsCloseAt"
-    >,
-  ) {
-    return await executeTaskV2(context, {
-      ...step,
+  /** The wallet's task policy, spend caps and ledger for V2 writes. */
+  async function executionOptions() {
+    return {
       policy: await taskPolicyForWallet({
         directory: paths.directory,
         wallet: name,
@@ -138,8 +139,21 @@ export async function openTasks(wallet: string, options: { sign?: boolean } = {}
       caps: await spendCapsForWallet(store, name),
       wallet: name,
       ledgerPath: paths.ledger,
+      onMoney: (money: { line: string }) => console.error(money.line),
+    };
+  }
+
+  /** Runs a V2 write or consent. Approval above the threshold needs APPROVE=1. */
+  async function execute(
+    step: Pick<
+      TaskV2ExecutionInput,
+      "id" | "write" | "consent" | "expectedGrossBaseUnits" | "expectedClaimsCloseAt"
+    >,
+  ) {
+    return await executeTaskV2(context, {
+      ...step,
+      ...(await executionOptions()),
       approval: { granted: env.APPROVE === "1" },
-      onMoney: (money) => console.error(money.line),
     });
   }
 
@@ -153,7 +167,7 @@ export async function openTasks(wallet: string, options: { sign?: boolean } = {}
     return `${(explorer ?? "https://basescan.org").replace(/\/+$/u, "")}/tx/${hash}`;
   }
 
-  return { context, client, wallet: name, address, execute, txLink };
+  return { context, client, wallet: name, address, unlock, executionOptions, execute, txLink };
 }
 
 /** Prints one line for a step result, with the explorer link when it sent a transaction. */
@@ -239,8 +253,14 @@ export function arg(index: number, name: string, usage: string): string {
 }
 
 /** Reads a wallet name from the environment, for example POSTER_ACCOUNT. */
-export function account(variable: "POSTER_ACCOUNT" | "WORKER_ACCOUNT"): string {
-  const value = process.env[variable]?.trim();
-  if (!value) throw new Error(`Set ${variable} to a wallet name from vapi accounts.`);
+export function account(
+  variable: "POSTER_ACCOUNT" | "WORKER_ACCOUNT" | "ENTRANT_ACCOUNT" | "CLAIMANT_ACCOUNT",
+  fallback?: "WORKER_ACCOUNT",
+): string {
+  const value = process.env[variable]?.trim() || (fallback && process.env[fallback]?.trim());
+  if (!value)
+    throw new Error(
+      `Set ${variable}${fallback ? ` or ${fallback}` : ""} to a wallet name from vapi accounts.`,
+    );
   return value;
 }

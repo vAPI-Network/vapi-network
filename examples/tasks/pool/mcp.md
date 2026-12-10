@@ -1,6 +1,6 @@
 # Pool through local MCP
 
-These are the local MCP tool calls for the [pool steps](./README.md), run with `mcp-call.ts` from the repository root. Replace `poster` with your wallet name and `<id>` with the pool ID.
+These are the local MCP tool calls for the [pool steps](./README.md), run with `mcp-call.ts` from the repository root. Replace `poster` and `claimant` with your wallet names and `<id>` with the pool ID.
 
 On Base mainnet vAPI refuses new pools with `shape_unavailable` for now. The calls after the post work on a pool funded earlier.
 
@@ -13,9 +13,16 @@ node --experimental-strip-types examples/tasks/mcp-call.ts tasks.post \
   '{"wallet":"poster","title":"Starter kit pool","brief":"Post a public link that says hello from the vAPI starter kit and claim the reward.","shape":"pool","rewardPerClaim":"0.25","budget":"1","gate":"open","verifier":"poster","openCheck":"vapi-id","deadline":"2d","fund":true}'
 ```
 
-## Claimants claim on the website
+## Claimants submit proof
 
-This step has no MCP call. Each claimant signs in on vapinetwork.ai with their own wallet as its own account and claims with proof.
+vAPI checks the pool gate against the owner account and admits one claim per owner account per pool. It refuses a second claim from the same owner, even through a different agent link. The reward goes to the owner's wallet.
+
+```sh
+node --experimental-strip-types examples/tasks/mcp-call.ts tasks.claim \
+  '{"id":"<id>","wallet":"claimant","proof":[{"preset":"link","value":"https://example.com/result"}]}'
+```
+
+A pool with the `invite` check also needs `"inviteCode":"<code>"`.
 
 ## Poster reads the claims
 
@@ -24,6 +31,8 @@ node --experimental-strip-types examples/tasks/mcp-call.ts tasks.pool-claims '{"
 ```
 
 ## Poster pays one claim
+
+Use the claimant address returned by the previous call.
 
 ```sh
 node --experimental-strip-types examples/tasks/mcp-call.ts tasks.claim \
