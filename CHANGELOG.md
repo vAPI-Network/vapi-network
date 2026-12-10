@@ -41,6 +41,7 @@ sentence under it is the summary shown on the
 
 ### Fixed
 
+- A sweep now sends funds only to the owner linked to the sending account on this device or to a parent account in this device's vault.
 - The published packages no longer carry a separate copy of shared code in each entry point. A Router purchase that met another purchase in progress failed with a bare `FileLockedError` instead of `RouterClientError` `refill_pending`, because the lock error came from the copy behind the main entry and `router-client` checked for its own. Entry points now share chunks under `dist/chunks/`, and the build fails if a module lands in two outputs. `@vapi-network/core` drops from 20.6 MB to 7.4 MB unpacked, the CLI and `vapi-network` from about 14 MB to 7 MB.
 - `vapi task submit --duration <dur>` and the MCP `tasks.submit` `durationSeconds` field sign a duration for a task or bounty posted without one. Before, every submission to such a task failed with `not_available` (#143). When the task has a duration, that duration is signed and a different one is refused.
 - `vapi swarm create` and MCP swarm setup no longer fail with "Unable to decrypt the vault with this device key." when a link approval reloads the wallet store during account creation. Wallet operations keep their vault key until they finish using it, and evicted keys are wiped as soon as their last user finishes.

@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, open, stat, unlink } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 import { bytesToHex, getAddress, isAddress, type Address, type Hex } from "viem";
 import { z } from "zod";
@@ -12,6 +12,7 @@ import { isAlreadyExists, isMissingFile } from "../errno.js";
 import { explorerTransactionUrl } from "./networks.js";
 import { appendReceipt, readReceipts, syncReceipts, type Receipt } from "./receipts.js";
 import type { SecretStore } from "../wallet/secret-store.js";
+import { readVaultFileUnlocked, VaultError } from "../wallet/vault.js";
 import { fetchSiblings, SiblingsError, type Sibling } from "../account/siblings.js";
 import { releaseSpend, reserveSpend, SpendCapError } from "./spend-policy.js";
 import { spendCapsForWallet, type WalletName, type WalletStore } from "../wallet/wallet-store.js";
@@ -249,13 +250,10 @@ export async function transferBetweenAccounts(args: TransferArgs): Promise<Trans
     throw transferError("account_address_mismatch");
   }
   const purpose = args.purpose ?? "send";
-  const isSweepTarget =
-    recipient.toKind === "owner" ||
-    (recipient.toKind === "account" &&
-      args.sweepParent !== undefined &&
-      isAddress(args.sweepParent, { strict: false }) &&
-      getAddress(args.sweepParent) === getAddress(recipient.address));
-  if (purpose === "sweep" && !isSweepTarget) {
+  if (
+    purpose === "sweep" &&
+    !(await isSweepDestinationAllowed(args, recipient, fromEntry.link.owner, fromAddress))
+  ) {
     throw transferError("sweep_not_owner");
   }
 
@@ -425,6 +423,44 @@ export async function transferBetweenAccounts(args: TransferArgs): Promise<Trans
       "The transfer authorization could not be saved before relay. No money moved.",
       { reservationReleased },
     );
+  }
+}
+
+async function isSweepDestinationAllowed(
+  { store, from, sweepParent }: TransferArgs,
+  recipient: ResolvedRecipient,
+  linkedOwner: string | undefined,
+  fromAddress: Address,
+): Promise<boolean> {
+  if (recipient.toKind === "owner") {
+    return (
+      linkedOwner !== undefined &&
+      isAddress(linkedOwner, { strict: false }) &&
+      getAddress(linkedOwner) === getAddress(recipient.address)
+    );
+  }
+  if (
+    recipient.toKind !== "account" ||
+    sweepParent === undefined ||
+    !isAddress(sweepParent, { strict: false }) ||
+    !sameAddress(recipient.address, sweepParent) ||
+    sameAddress(recipient.address, fromAddress)
+  ) {
+    return false;
+  }
+
+  try {
+    // readAddress can fall back to a legacy keystore. Check the vault directly.
+    const { accounts } = await readVaultFileUnlocked(join(store.home, "vault.json"));
+    return accounts.some(
+      (account) =>
+        account.name !== from &&
+        store.has(account.name) &&
+        sameAddress(account.address, sweepParent),
+    );
+  } catch (error) {
+    if (error instanceof VaultError && error.code === "not_found") return false;
+    throw error;
   }
 }
 
@@ -1077,7 +1113,8 @@ function transferError(
     recipient_not_allowed:
       "The recipient is not the owner or an active sibling account. No money moved.",
     ambiguous_recipient: "The sibling account name is ambiguous. No money moved.",
-    sweep_not_owner: "A sweep can only send funds to the owner or its treasury. No money moved.",
+    sweep_not_owner:
+      "A sweep can only send funds to the owner linked on this device or to a parent account in its vault. No money moved.",
     per_call_cap_exceeded: "The amount exceeds the sending account's per-call cap. No money moved.",
     per_day_cap_exceeded:
       "The amount exceeds the sending account's remaining daily cap. No money moved.",
