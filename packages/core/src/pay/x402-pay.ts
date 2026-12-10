@@ -642,7 +642,7 @@ export async function completeX402Payment<T = undefined>(
 function assertAllowanceCurrent(now: Date, expiresAt: Date | undefined): void {
   if (expiresAt === undefined || now.getTime() < expiresAt.getTime()) return;
   throw new Error(
-    `Remote allowance expired at ${expiresAt.toISOString()}. Start a new Railway run before paying.`,
+    `Allowance expired at ${expiresAt.toISOString()}. Start a new run before paying.`,
   );
 }
 

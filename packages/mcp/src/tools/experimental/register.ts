@@ -376,15 +376,6 @@ export function registerExperimentalTools(
           const unchanged: ReturnType<typeof summarizeRunRecord>[] = [];
           const failed: Array<{ runId: string; member: string; code: string; error: string }> = [];
           for (const record of targets) {
-            if (record.kind !== "local") {
-              failed.push({
-                runId: record.runId,
-                member: record.member.account,
-                code: "runtime_unavailable",
-                error: record.detail,
-              });
-              continue;
-            }
             if (
               record.state !== "starting" &&
               record.state !== "running" &&

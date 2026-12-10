@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -135,6 +135,39 @@ describe("run registry", () => {
     expect(runtime.starts).toEqual([]);
     expect(JSON.parse(await readFile(path, "utf8"))).toEqual(legacy);
   });
+
+  it.each([
+    ["truncated JSON", "{", "SyntaxError"],
+    ["an invalid record", "{}", "ZodError"],
+  ])(
+    "lists the matching legacy sidecar when the main run file contains %s",
+    async (_, body, name) => {
+      const home = await temporaryHome();
+      const id = runId(99);
+      const sidecarPath = join(runsDirectory(home), `${id}.railway.json`);
+      const sidecar = { v: 1, runId: id, swarm: "team", account: "team-lead-1" };
+      await mkdir(runsDirectory(home));
+      await writeFile(runRecordPath(home, id), body);
+
+      await expect(readRunRecord(home, id)).rejects.toMatchObject({ name });
+      await writeJsonAtomic(sidecarPath, { ...sidecar, runId: runId(100) });
+      await expect(readRunRecord(home, id)).rejects.toMatchObject({ name });
+
+      await writeJsonAtomic(sidecarPath, sidecar);
+      await expect(listRunRecords(home, { swarm: "team" })).resolves.toEqual([
+        {
+          runId: id,
+          kind: "railway",
+          member: { swarm: "team", account: "team-lead-1" },
+          run: { mode: "agent" },
+          state: "ended",
+          detail: expect.stringContaining(
+            "If the sandbox may still exist, destroy it in your Railway project.",
+          ),
+        },
+      ]);
+    },
+  );
 
   it("rejects invalid run ids before constructing any registry path", () => {
     for (const pathFor of [runRecordPath, runLogPath, runResultPath]) {

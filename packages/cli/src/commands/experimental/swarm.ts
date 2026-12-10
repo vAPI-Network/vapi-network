@@ -565,10 +565,6 @@ async function stopCommand(
   const unchanged: DetachedRunSummary[] = [];
   const failed: StopFailure[] = [];
   for (const record of targets) {
-    if (record.kind !== "local") {
-      failed.push({ runId: record.runId, member: record.member.account, error: record.detail });
-      continue;
-    }
     if (record.state !== "starting" && record.state !== "running" && record.state !== "unknown") {
       unchanged.push(summarizeRunRecord(record));
       continue;
@@ -886,7 +882,10 @@ function printStopResult(
   io: CliIo,
 ): void {
   for (const run of result.stopped) io.stdout(`${run.runId}: stopped`);
-  for (const run of result.unchanged) io.stdout(`${run.runId}: unchanged (${run.state})`);
+  for (const run of result.unchanged) {
+    io.stdout(`${run.runId}: unchanged (${run.state})`);
+    if (run.state === "ended") io.stdout(`${run.runId}: ${run.detail}`);
+  }
   for (const run of result.failed) {
     io.stdout(`${run.runId}: stop failed (${run.member}): ${run.error}`);
   }

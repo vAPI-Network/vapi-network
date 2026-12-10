@@ -1164,7 +1164,7 @@ describe("vapi swarm detached runs", () => {
     expect(human.stdout.join("\n")).toContain("finished");
   });
 
-  it("lists a legacy sidecar as ended and refuses to stop it without resolving a runtime", async () => {
+  it("lists and stops a single legacy sidecar as unchanged without resolving a runtime", async () => {
     const home = await homeWithRuntimeSwarm("vapi-swarm-legacy-");
     const runId = `run_${"a".repeat(24)}`;
     const dir = join(home, "runs");
@@ -1184,11 +1184,15 @@ describe("vapi swarm detached runs", () => {
     expect(await run(["swarm", "runs", "team"], human.io, deps)).toBe(0);
     expect(human.stdout).toContain(`${runId}: ${LEGACY_RAILWAY_RUN_MESSAGE}`);
     const stopped = captureIo();
-    expect(await run(["swarm", "stop", "team", runId, "--json"], stopped.io, deps)).toBe(1);
+    expect(await run(["swarm", "stop", "team", runId, "--json"], stopped.io, deps)).toBe(0);
     expect(JSON.parse(onlyLine(stopped.stdout))).toMatchObject({
       stopped: [],
-      failed: [{ runId, error: LEGACY_RAILWAY_RUN_MESSAGE }],
+      unchanged: [{ runId, state: "ended", detail: LEGACY_RAILWAY_RUN_MESSAGE }],
+      failed: [],
     });
+    const stoppedHuman = captureIo();
+    expect(await run(["swarm", "stop", "team", runId], stoppedHuman.io, deps)).toBe(0);
+    expect(stoppedHuman.stdout.join("\n")).toContain(LEGACY_RAILWAY_RUN_MESSAGE);
     expect(runtime).not.toHaveBeenCalled();
     expect(JSON.parse(await readFile(path, "utf8"))).toEqual(sidecar);
   });
@@ -1307,6 +1311,41 @@ describe("vapi swarm detached runs", () => {
     ]);
     expect(fake.stop).toHaveBeenCalledOnce();
     expect(fake.stop.mock.calls[0]![0].ref).toBe(`handle:${runs[0]!.runId}`);
+  });
+
+  it("stops a local worker and reports a legacy worker as unchanged with --all", async () => {
+    const home = await homeWithRuntimeSwarm("vapi-swarm-detached-mixed-stop-");
+    const fake = fakeRuntime();
+    const deps = runtimeDependencies(fake.runtime);
+    const started = captureIo();
+    expect(
+      await run(
+        ["swarm", "run", "team", "Research", "--lead", "team-lead-1", "--detach", "--json"],
+        started.io,
+        deps,
+      ),
+    ).toBe(0);
+    const localId = (JSON.parse(onlyLine(started.stdout)) as { runId: string }).runId;
+    const legacyId = `run_${"a".repeat(24)}`;
+    await writeJsonAtomic(join(home, "runs", `${legacyId}.json`), {
+      v: 1,
+      runId: legacyId,
+      kind: "railway",
+      member: { swarm: "team", account: "team-helper-1" },
+      run: { mode: "agent" },
+      state: "running",
+    });
+
+    const captured = captureIo();
+    const exitCode = await run(["swarm", "stop", "team", "--all", "--json"], captured.io, deps);
+
+    expect(fake.stop).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ runId: localId }));
+    expect(exitCode).toBe(0);
+    expect(JSON.parse(onlyLine(captured.stdout))).toMatchObject({
+      stopped: [{ runId: localId, state: "stopped" }],
+      unchanged: [{ runId: legacyId, state: "ended", detail: LEGACY_RAILWAY_RUN_MESSAGE }],
+      failed: [],
+    });
   });
 
   it("returns run_not_found for a registry record owned by another swarm", async () => {

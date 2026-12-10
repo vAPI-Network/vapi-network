@@ -71,7 +71,7 @@ afterEach(async () => {
 });
 
 describe("MCP swarm lifecycle", () => {
-  it("lists a legacy run and orphaned sidecar as ended and refuses to stop either", async () => {
+  it("lists legacy records as ended and reports each as unchanged when stopped individually", async () => {
     const fake = runtimeFixture();
     const runtimeForStop = vi.fn(() => fake.runtime);
     const fixture = await runnableSwarmFixture({
@@ -125,15 +125,16 @@ describe("MCP swarm lifecycle", () => {
       expect(JSON.stringify(result.structuredContent)).not.toMatch(/previous task|sbx_old/u);
     }
 
-    for (const id of [runId, orphanId]) {
+    for (const summary of ended) {
       const result = await fixture.server.callTool({
         name: "swarm.stop",
-        arguments: { name: "team", runId: id },
+        arguments: { name: "team", runId: summary.runId },
       });
-      expect(result.isError).toBe(true);
+      expect(result.isError).not.toBe(true);
       expect(result.structuredContent).toMatchObject({
         stopped: [],
-        failed: [{ runId: id, code: "runtime_unavailable", error: LEGACY_RAILWAY_RUN_MESSAGE }],
+        unchanged: [summary],
+        failed: [],
       });
     }
     const foreign = await fixture.server.callTool({
@@ -154,6 +155,42 @@ describe("MCP swarm lifecycle", () => {
     ] as const) {
       expect(JSON.parse(await readFile(path, "utf8"))).toEqual(value);
     }
+    await fixture.server.close();
+  });
+
+  it("stops a local worker and reports a legacy worker as unchanged with all: true", async () => {
+    const fake = runtimeFixture();
+    const fixture = await runnableSwarmFixture({ replies: [], runtime: fake.runtime });
+    const started = await fixture.server.callTool({
+      name: "swarm.run",
+      arguments: { name: "team", task: "Research", detach: true },
+    });
+    expect(started.isError).not.toBe(true);
+    const localId = fake.start.mock.calls[0]![1].runId;
+    const legacyId = `run_${"a".repeat(24)}`;
+    await writeJsonAtomic(join(fixture.home, "runs", `${legacyId}.json`), {
+      v: 1,
+      runId: legacyId,
+      kind: "railway",
+      member: { swarm: "team", account: "team-helper-1" },
+      run: { mode: "agent" },
+      state: "running",
+    });
+
+    const result = await fixture.server.callTool({
+      name: "swarm.stop",
+      arguments: { name: "team", all: true },
+    });
+
+    expect(fake.runtime.stop).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ runId: localId }),
+    );
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      stopped: [{ runId: localId, state: "stopped" }],
+      unchanged: [{ runId: legacyId, state: "ended", detail: LEGACY_RAILWAY_RUN_MESSAGE }],
+      failed: [],
+    });
     await fixture.server.close();
   });
 

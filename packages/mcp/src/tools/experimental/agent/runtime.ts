@@ -249,10 +249,19 @@ export async function readRunRecord(
     }
     return runRecordSchema.parse(value);
   } catch (error) {
-    if (!isMissingFile(error)) throw error;
+    if (isMissingFile(error)) return await readLegacyRunSidecar(home, runId);
+    if (error instanceof SyntaxError || error instanceof z.ZodError) {
+      const sidecar = await readLegacyRunSidecar(home, runId).catch(() => undefined);
+      if (sidecar !== undefined) return sidecar;
+    }
+    throw error;
   }
+}
 
-  // A sidecar may be the only record of an old launch.
+async function readLegacyRunSidecar(
+  home: string,
+  runId: string,
+): Promise<LegacyRunRecord | undefined> {
   try {
     const value: unknown = JSON.parse(
       await readFile(join(runsDirectory(home), `${runId}.railway.json`), "utf8"),
