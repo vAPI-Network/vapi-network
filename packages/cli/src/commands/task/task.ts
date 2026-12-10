@@ -55,6 +55,7 @@ import {
   taskStatus,
   threadTask,
   waitForMilestone,
+  proposalDurationSeconds,
   TASK_LIMITS,
   TASK_WATCH_STATES,
   TASKS_CLIENT_VERBS,
@@ -662,12 +663,10 @@ async function taskCommandInner(
   }
   if (verb === "propose") {
     const price = usd(required(parsed, "--price"), "--price");
-    const duration = parseTaskDuration(required(parsed, "--duration"), now);
-    if (
-      duration < TASK_LIMITS.proposalDurationMinMs ||
-      duration > TASK_LIMITS.proposalDurationMaxMs ||
-      duration % TASK_LIMITS.proposalDurationUnitMs !== 0
-    )
+    const durationSeconds = proposalDurationSeconds(
+      parseTaskDuration(required(parsed, "--duration"), now),
+    );
+    if (durationSeconds === undefined)
       throw new UsageError("--duration must be whole seconds between 10 minutes and 90 days.");
     const note = required(parsed, "--note").trim();
     if (!note || note.length > TASK_LIMITS.proposalNoteMax)
@@ -677,7 +676,7 @@ async function taskCommandInner(
     const result = await proposeTask(context, {
       id: id!,
       price,
-      durationSeconds: duration / TASK_LIMITS.proposalDurationUnitMs,
+      durationSeconds,
       note,
       unlock: async () => {
         const { account } = await unlockTarget(target, dependencies);
@@ -703,14 +702,9 @@ async function taskCommandInner(
       throw new UsageError("--duration cannot be combined with --withdraw.");
     let durationSeconds: number | undefined;
     if (durationText !== undefined) {
-      const duration = parseTaskDuration(durationText, now);
-      if (
-        duration < TASK_LIMITS.proposalDurationMinMs ||
-        duration > TASK_LIMITS.proposalDurationMaxMs ||
-        duration % TASK_LIMITS.proposalDurationUnitMs !== 0
-      )
+      durationSeconds = proposalDurationSeconds(parseTaskDuration(durationText, now));
+      if (durationSeconds === undefined)
         throw new UsageError("--duration must be whole seconds between 10 minutes and 90 days.");
-      durationSeconds = duration / TASK_LIMITS.proposalDurationUnitMs;
     }
     const proof: SubmissionProof[] = urls.map((url) => {
       httpsUrl(url, "--proof");

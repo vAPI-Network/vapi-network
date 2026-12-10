@@ -26,6 +26,7 @@ import {
   taskV2StepSchema,
   type TaskV2Action,
   type TaskV2Consent,
+  proposalDurationSeconds,
   TASK_LIMITS,
   TASK_WATCH_STATES,
   TaskInputError,
@@ -947,19 +948,15 @@ export function createTasksTools(options: TasksToolsOptions) {
       );
     },
     async propose(input: Input<typeof tasksProposeTool>) {
-      const duration = parseTaskDuration(input.duration, now());
-      if (
-        duration < TASK_LIMITS.proposalDurationMinMs ||
-        duration > TASK_LIMITS.proposalDurationMaxMs ||
-        duration % TASK_LIMITS.proposalDurationUnitMs !== 0
-      )
+      const durationSeconds = proposalDurationSeconds(parseTaskDuration(input.duration, now()));
+      if (durationSeconds === undefined)
         throw new TaskInputError("duration must be whole seconds between 10 minutes and 90 days.");
       const ctx = await acting(input.wallet);
       return taskResult(
         await proposeTask(ctx, {
           id: input.id,
           price: parseUsdToBaseUnits(input.priceUsd),
-          durationSeconds: duration / TASK_LIMITS.proposalDurationUnitMs,
+          durationSeconds,
           note: input.note,
           unlock: unlock(ctx.selected.name),
         }),
