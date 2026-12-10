@@ -3,6 +3,7 @@ import { readFile, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { withFileLock, writeJsonAtomic } from "../atomic-file.js";
+import { isMissingFile } from "../errno.js";
 import { releaseSpend } from "../pay/spend-policy.js";
 import type { WalletName } from "../wallet/wallet-name.js";
 import type { TasksChain, VerifiedFundingCoordinates, FundingAuthorization } from "./chain-port.js";
@@ -87,7 +88,7 @@ export async function withFundingAttempt<T>(
       try {
         current = attemptSchema.parse(JSON.parse(await readFile(path, "utf8")));
       } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+        if (!isMissingFile(error)) throw error;
       }
       const save = async (value: FundingAttempt) => {
         await writeJsonAtomic(path, attemptSchema.parse(value));

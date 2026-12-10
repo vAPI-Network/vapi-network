@@ -4,6 +4,7 @@ import { scheduleCeilingSweep, type CeilingSweepHook } from "./ceiling.js";
 import type { RunRef } from "./run-ref.js";
 import type { SpendCaps, VapiConfig } from "../config.js";
 import { getVapiPaths } from "../config.js";
+import { hasErrorCode } from "../errno.js";
 import type { VapiPaymentAccount } from "../wallet/keystore.js";
 import { assertPublicUrl, createPublicFetch, type LookupFn } from "./net-guard.js";
 import { areSamePaymentNetwork, explorerTransactionUrl, formatUsdc } from "./networks.js";
@@ -344,7 +345,7 @@ export async function completeX402Payment<T = undefined>(
   try {
     assertMaximumAtomic(quote.amountAtomic, args.maxAtomic);
   } catch (error) {
-    if (args.maxAtomic !== undefined && isErrorCode(error, "max_price_exceeded")) {
+    if (args.maxAtomic !== undefined && hasErrorCode(error, "max_price_exceeded")) {
       throw paymentCapError("max_amount", quote.amountAtomic, args.maxAtomic, args, error);
     }
     throw error;
@@ -352,7 +353,7 @@ export async function completeX402Payment<T = undefined>(
   try {
     assertMaxPrice(quote.amountAtomic, args.maxPriceUsd);
   } catch (error) {
-    if (args.maxPriceUsd !== undefined && isErrorCode(error, "max_price_exceeded")) {
+    if (args.maxPriceUsd !== undefined && hasErrorCode(error, "max_price_exceeded")) {
       throw paymentCapError(
         "max_price",
         quote.amountAtomic,
@@ -409,7 +410,7 @@ export async function completeX402Payment<T = undefined>(
       } finally {
         await releaseUnsentReservation(args, quote.amountAtomic, reservationId, reservedOn);
       }
-      if (error instanceof RunBudgetError || isErrorCode(error, "run_budget_exceeded")) {
+      if (error instanceof RunBudgetError || hasErrorCode(error, "run_budget_exceeded")) {
         throw new SpendCapExceededError({
           cap: "run_budget",
           amountUsd: formatUsdc(quote.amountAtomic),
@@ -956,10 +957,6 @@ function paymentCapError(
     ...(args.wallet === undefined ? {} : { wallet: args.wallet }),
     cause,
   });
-}
-
-function isErrorCode(error: unknown, code: string): boolean {
-  return typeof error === "object" && error !== null && Reflect.get(error, "code") === code;
 }
 
 function settlementUnknown(

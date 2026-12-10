@@ -7,6 +7,7 @@ import { createSiweMessage } from "viem/siwe";
 
 import { FileLockedError } from "../atomic-file.js";
 import { appendAudit } from "../audit.js";
+import { isAlreadyExists } from "../errno.js";
 import { discardBody } from "../http-response.js";
 import { DEVICE_NAME_PATTERN } from "../wallet/device.js";
 import { createPublicFetch, describeNetworkFailure } from "../pay/net-guard.js";
@@ -799,7 +800,7 @@ async function withCredentialLockFile<T>(
     try {
       handle = await open(lockPath, "wx", 0o600);
     } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+      if (!isAlreadyExists(error)) throw error;
       await removeStaleCredentialLock(lockPath);
       if (Date.now() >= deadline) {
         throw httpError("Timed out waiting to update the agent credentials.");

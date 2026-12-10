@@ -21,6 +21,7 @@ import {
   formatUsdAmount,
   getNetworkDefinition,
   getVapiPaths,
+  isMissingFile,
   isRunId,
   listUnfinishedMovements,
   loadConfig,
@@ -952,7 +953,7 @@ export function createRailwayRuntime(options: RailwayRuntimeOptions): Runtime {
               ]),
             );
           }
-          if (createError !== undefined && hasCode(createError, "ENOENT")) {
+          if (isMissingFile(createError)) {
             // The binary never started: no sandbox was created and nothing was exported.
             try {
               dropSidecar();
@@ -1204,7 +1205,7 @@ export async function listRailwaySidecars(home: string): Promise<RailwaySidecar[
   try {
     names = await readdir(runsDirectory(home));
   } catch (error) {
-    if (hasCode(error, "ENOENT")) return [];
+    if (isMissingFile(error)) return [];
     throw error;
   }
   const sidecars: RailwaySidecar[] = [];
@@ -1838,8 +1839,4 @@ function describeFailure(outcome: RailwayExecResult, secrets: readonly string[])
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function hasCode(error: unknown, code: string): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }

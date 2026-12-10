@@ -5,6 +5,7 @@ import { readFile as nodeReadFile } from "node:fs/promises";
 import {
   getDefaultConfig,
   getVapiPaths,
+  hasErrorCode,
   isMissingFile,
   loadConfig,
   type VapiConfig,
@@ -143,10 +144,10 @@ export function createLocalRuntime(options: LocalRuntimeOptions): Runtime {
       try {
         kill(-pid, 0);
       } catch (error) {
-        if (hasCode(error, "ESRCH")) {
+        if (hasErrorCode(error, "ESRCH")) {
           return { state: "unknown", detail: "exited without a result" };
         }
-        if (hasCode(error, "EPERM")) {
+        if (hasErrorCode(error, "EPERM")) {
           return { state: "unknown", detail: "process group is not accessible" };
         }
         throw error;
@@ -165,7 +166,7 @@ export function createLocalRuntime(options: LocalRuntimeOptions): Runtime {
       try {
         kill(-pid, "SIGTERM");
       } catch (error) {
-        if (!hasCode(error, "ESRCH")) throw error;
+        if (!hasErrorCode(error, "ESRCH")) throw error;
       }
     },
   };
@@ -278,7 +279,7 @@ async function readResultFile(
   try {
     text = await readFile(path, "utf8");
   } catch (error) {
-    if (hasCode(error, "ENOENT")) return undefined;
+    if (isMissingFile(error)) return undefined;
     return { state: "failed", detail: "unreadable result file" };
   }
   try {
@@ -310,10 +311,6 @@ function defaultProcessCommand(pid: number): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-function hasCode(error: unknown, code: string): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }
 
 /** A child's run identity comes only from this start, never from the parent's shell. */

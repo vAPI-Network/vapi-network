@@ -26,12 +26,12 @@ import {
   DEFAULT_CEILING_ATOMIC,
   DEFAULT_SPEND_CAPS,
   getVapiPaths,
-  isMissingFile,
   spendCapsSchema,
   walletTaskPolicySchema,
   type SpendCaps,
   type WalletTaskPolicy,
 } from "../config.js";
+import { isAlreadyExists, isMissingFile } from "../errno.js";
 import { deriveEvmPrivateKey, phraseToSeed } from "./hd.js";
 import {
   KeystoreError,
@@ -2006,7 +2006,7 @@ async function withRegistryLock<T>(path: string, operation: () => Promise<T>): P
     try {
       handle = await open(lockPath, "wx", 0o600);
     } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+      if (!isAlreadyExists(error)) throw error;
       await removeStaleRegistryLock(lockPath);
       if (Date.now() >= deadline) {
         throw new KeystoreError("Timed out waiting for the wallet registry lock.");

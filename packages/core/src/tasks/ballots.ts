@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { writeJsonAtomic } from "../atomic-file.js";
+import { isMissingFile } from "../errno.js";
 import { taskV2IndexSchema } from "./v2-write.js";
 
 const address = z
@@ -78,7 +79,7 @@ async function readBallotFile(path: string): Promise<TaskV2Ballot | undefined> {
   try {
     text = await readFile(path, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    if (isMissingFile(error)) return undefined;
     throw error;
   }
   const parsed = taskV2BallotSchema.safeParse(JSON.parse(text));
@@ -113,7 +114,7 @@ export async function listTaskV2Ballots(
   try {
     names = await readdir(directory);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    if (isMissingFile(error)) return [];
     throw error;
   }
   const ballots: TaskV2Ballot[] = [];

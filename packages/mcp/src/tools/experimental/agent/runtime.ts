@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   createRunId,
   FileLockedError,
+  isMissingFile,
   isRunId,
   readSwarm,
   RUN_ID_PATTERN,
@@ -1006,10 +1007,4 @@ function flooredAtomicUsd(value: bigint): string | undefined {
   const cents = value / 10_000n;
   if (cents === 0n) return undefined;
   return `${cents / 100n}.${(cents % 100n).toString().padStart(2, "0")}`;
-}
-
-function isMissingFile(error: unknown): boolean {
-  return (
-    error instanceof Error && "code" in error && (error as NodeJS.ErrnoException).code === "ENOENT"
-  );
 }

@@ -50,6 +50,7 @@ import {
   spendCapsSchema,
   type SpendCaps,
 } from "../config.js";
+import { isAlreadyExists, isMissingFile } from "../errno.js";
 import { DEVICE_NAME_PATTERN, deviceName } from "./device.js";
 import { deriveEvmPrivateKey, phraseToSeed, validateRecoveryPhrase } from "./hd.js";
 import {
@@ -1536,7 +1537,7 @@ export async function restoreBackupPlaintext(
     if (error === afterPublishError) throw error;
     if (error instanceof BackupError && error.code === "vault_exists") throw error;
     if (
-      isExistingFile(error) ||
+      isAlreadyExists(error) ||
       (await pathExists(vaultPath).catch(() => false)) ||
       (await pathExists(registryPath).catch(() => false))
     ) {
@@ -1823,7 +1824,7 @@ async function publishRestoreFile(
       await chmod(file.targetPath, 0o600);
       return "restored";
     } catch (error) {
-      if (!isExistingFile(error)) throw error;
+      if (!isAlreadyExists(error)) throw error;
     }
     let identical = false;
     try {
@@ -2290,18 +2291,6 @@ async function pathExists(path: string): Promise<boolean> {
     if (isMissingFile(error)) return false;
     throw error;
   }
-}
-
-function isMissingFile(error: unknown): boolean {
-  return isErrorCode(error, "ENOENT");
-}
-
-function isExistingFile(error: unknown): boolean {
-  return isErrorCode(error, "EEXIST");
-}
-
-function isErrorCode(error: unknown, code: string): boolean {
-  return isRecord(error) && Reflect.get(error, "code") === code;
 }
 
 function validateBackupSourceRelationships(
