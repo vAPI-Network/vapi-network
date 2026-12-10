@@ -66,35 +66,17 @@ export function toolError(error: unknown) {
 }
 
 function serializeSpendCapError(error: unknown): Record<string, unknown> | undefined {
-  const record = asRecord(error);
-  if (
-    !(error instanceof SpendCapExceededError) &&
-    (record === undefined || record.code !== "spend_cap_exceeded")
-  ) {
-    return undefined;
-  }
-  const value = error as SpendCapExceededError;
-  if (typeof value.amountUsd !== "string" || typeof value.limitUsd !== "string") return undefined;
-  if (
-    value.cap !== "per_call" &&
-    value.cap !== "per_day" &&
-    value.cap !== "max_price" &&
-    value.cap !== "max_amount" &&
-    value.cap !== "run_budget"
-  ) {
-    return undefined;
-  }
-  const message = typeof value.message === "string" ? value.message : "A spend cap was exceeded.";
+  if (!(error instanceof SpendCapExceededError)) return undefined;
   return {
-    error: message,
-    code: "spend_cap_exceeded",
-    cap: value.cap,
-    amountUsd: value.amountUsd,
-    limitUsd: value.limitUsd,
-    ...(typeof value.spentUsd === "string" ? { spentUsd: value.spentUsd } : {}),
-    ...(typeof value.wallet === "string" ? { wallet: value.wallet } : {}),
-    command: typeof value.command === "string" ? value.command : null,
-    retryable: false,
+    error: error.message,
+    code: error.code,
+    cap: error.cap,
+    amountUsd: error.amountUsd,
+    limitUsd: error.limitUsd,
+    ...(error.spentUsd !== undefined ? { spentUsd: error.spentUsd } : {}),
+    ...(error.wallet !== undefined ? { wallet: error.wallet } : {}),
+    command: error.command,
+    retryable: error.retryable,
   };
 }
 
