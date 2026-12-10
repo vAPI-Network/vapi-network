@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import {
+  readBoundedBytes,
   discardBody,
   MARKETPLACE_EXECUTION_METHODS,
   VAPI_CLIENT_VERSION,
@@ -1190,26 +1191,10 @@ async function readResponseBody(response: Response): Promise<unknown> {
     discardBody(response);
     throw new Error(`API response exceeds the ${MAX_RESPONSE_BYTES}-byte display limit.`);
   }
-  if (!response.body) return null;
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const next = await reader.read();
-    if (next.done) break;
-    total += next.value.byteLength;
-    if (total > MAX_RESPONSE_BYTES) {
-      await reader.cancel();
-      throw new Error(`API response exceeds the ${MAX_RESPONSE_BYTES}-byte display limit.`);
-    }
-    chunks.push(next.value);
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
+  const bytes = await readBoundedBytes(response, MAX_RESPONSE_BYTES, {
+    tooLarge: () => new Error(`API response exceeds the ${MAX_RESPONSE_BYTES}-byte display limit.`),
+  });
+  if (bytes === null) return null;
   const text = new TextDecoder().decode(bytes);
   if (!text) {
     return null;

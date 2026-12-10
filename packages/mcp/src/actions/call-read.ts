@@ -1,4 +1,5 @@
 import {
+  readBoundedBytes,
   assertPublicUrl,
   createPublicFetch,
   decodePaymentRequiredHeader,
@@ -193,36 +194,11 @@ async function readResponseBody(
     discardBody(response);
     throw new Error(`API response exceeds the ${MAX_RESPONSE_BYTES}-byte display limit.`);
   }
-  if (response.body === null) return null;
-
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  const cancel = () => void reader.cancel(signal.reason).catch(() => undefined);
-  signal.addEventListener("abort", cancel, { once: true });
-  try {
-    while (true) {
-      signal.throwIfAborted();
-      const next = await reader.read();
-      signal.throwIfAborted();
-      if (next.done) break;
-      total += next.value.byteLength;
-      if (total > MAX_RESPONSE_BYTES) {
-        await reader.cancel();
-        throw new Error(`API response exceeds the ${MAX_RESPONSE_BYTES}-byte display limit.`);
-      }
-      chunks.push(next.value);
-    }
-  } finally {
-    signal.removeEventListener("abort", cancel);
-  }
-
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
+  const bytes = await readBoundedBytes(response, MAX_RESPONSE_BYTES, {
+    signal,
+    tooLarge: () => new Error(`API response exceeds the ${MAX_RESPONSE_BYTES}-byte display limit.`),
+  });
+  if (bytes === null) return null;
   const text = new TextDecoder().decode(bytes);
   if (text.length === 0) return null;
   return isJsonContentType(contentType) ? (JSON.parse(text) as unknown) : text;

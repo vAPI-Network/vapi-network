@@ -2,7 +2,7 @@ import { bytesToHex, getAddress, type Address, type Hex } from "viem";
 import { ExactSvmScheme } from "@x402/svm/exact/client";
 
 import { createPublicFetch } from "./net-guard.js";
-import { discardBody } from "../http-response.js";
+import { discardBody, readBoundedBytes } from "../http-response.js";
 import { isSolanaAddress } from "../wallet/svm.js";
 import {
   areSamePaymentNetwork,
@@ -504,26 +504,10 @@ export async function parse402Response(
 }
 
 async function readBoundedJson(response: Response, maximumBytes: number): Promise<unknown> {
-  if (!response.body) throw new Error("x402 response body is empty.");
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const next = await reader.read();
-    if (next.done) break;
-    total += next.value.byteLength;
-    if (total > maximumBytes) {
-      await reader.cancel();
-      throw new Error(`x402 response exceeds ${maximumBytes} bytes.`);
-    }
-    chunks.push(next.value);
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
+  const bytes = await readBoundedBytes(response, maximumBytes, {
+    tooLarge: () => new Error(`x402 response exceeds ${maximumBytes} bytes.`),
+  });
+  if (bytes === null) throw new Error("x402 response body is empty.");
   return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
 }
 

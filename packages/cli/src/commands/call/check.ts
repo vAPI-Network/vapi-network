@@ -15,6 +15,8 @@
 import { isAddress } from "viem";
 
 import {
+  readBoundedBytes,
+  ResponseTooLargeError,
   BASE_MAINNET_CAIP2,
   SOLANA_MAINNET_CAIP2,
   SOLANA_MAINNET_USDC,
@@ -813,21 +815,13 @@ async function fetchJson(
 }
 
 async function readBoundedText(response: Response): Promise<string | undefined> {
-  if (!response.body) return "";
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const next = await reader.read();
-    if (next.done) break;
-    total += next.value.byteLength;
-    if (total > MAX_BODY_BYTES) {
-      await reader.cancel();
-      return undefined;
-    }
-    chunks.push(next.value);
+  try {
+    const bytes = await readBoundedBytes(response, MAX_BODY_BYTES);
+    return bytes === null ? "" : new TextDecoder().decode(bytes);
+  } catch (error) {
+    if (error instanceof ResponseTooLargeError) return undefined;
+    throw error;
   }
-  return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 function caip2(network: unknown, version: 1 | 2 | null): string | undefined {
