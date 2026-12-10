@@ -112,7 +112,8 @@ Never run Railway/infra writes or enable `VAPI_RAILWAY_SMOKE` in cloud workspace
   every package's `publish:npm:next` goes to `next`. Access is always public.
 - Every published tarball has zero runtime dependencies. All runtime code is
   bundled with esbuild; builds must fail if non-Node external imports leak into
-  `dist`.
+  `dist`, or if a module is bundled into more than one output (entries share
+  chunks, so classes keep one identity across entry points).
 - Do not commit generated `dist/`, `publish/`, coverage, or tarball artifacts.
 - Preserve the Apache-2.0 license and provenance comments on extracted contract
   schemas.

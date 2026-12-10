@@ -66,6 +66,8 @@ export function toolError(error: unknown) {
 }
 
 function serializeSpendCapError(error: unknown): Record<string, unknown> | undefined {
+  // Each published package bundles its own core, so a spend-cap error raised by
+  // a separately installed @vapi-network/core is not an instance of this copy.
   const record = asRecord(error);
   if (
     !(error instanceof SpendCapExceededError) &&

@@ -50,6 +50,9 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Test the built entry points
+        run: pnpm test:dist
+
       - name: Verify publish tarballs
         run: pnpm pack:check
 
