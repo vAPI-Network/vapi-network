@@ -35,6 +35,12 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+      - name: Check documentation links
+        run: pnpm lint:links
+
+      - name: Check copy style
+        run: pnpm lint:copy
+
       - name: Typecheck
         run: pnpm typecheck
 
