@@ -5,6 +5,7 @@ import { isAddressEqual, parseTransaction, type Address, type Hex } from "viem";
 import { z } from "zod";
 
 import { withFileLock, writeJsonAtomic } from "../atomic-file.js";
+import { isMissingFile } from "../errno.js";
 import { walletNameSchema } from "../wallet/wallet-name.js";
 import { canonicalJson } from "./canonical-json.js";
 import { TasksChainError } from "./chain-port.js";
@@ -247,8 +248,7 @@ export function createPendingTransactions(home: string): PendingTransactions {
       }
       return state;
     } catch (error) {
-      if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")
-        return emptyState();
+      if (isMissingFile(error)) return emptyState();
       throw error;
     }
   };

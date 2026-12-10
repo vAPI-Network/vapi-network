@@ -3,7 +3,7 @@ import { access, mkdir, readFile, realpath, unlink, writeFile } from "node:fs/pr
 import { homedir } from "node:os";
 import { basename, dirname, join, posix, win32 } from "node:path";
 
-import { isMissingFile } from "@vapi-network/core";
+import { hasErrorCode, isMissingFile } from "@vapi-network/core";
 import {
   RouterClientError,
   rotateRouterKey,
@@ -72,8 +72,7 @@ export async function resolveBinary(
         await access(candidate, constants.X_OK);
         return true;
       } catch (error) {
-        if (isMissingFile(error) || (error as NodeJS.ErrnoException).code === "EACCES")
-          return false;
+        if (isMissingFile(error) || hasErrorCode(error, "EACCES")) return false;
         throw error;
       }
     });

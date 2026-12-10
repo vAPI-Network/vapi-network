@@ -4,6 +4,7 @@ import { link, lstat, mkdir, mkdtemp, open, rename, rm, type FileHandle } from "
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 
+import { hasErrorCode, isAlreadyExists, isMissingFile } from "@vapi-network/core";
 import {
   poolClaimMediaTask,
   TaskOperationError,
@@ -26,10 +27,6 @@ const extensions = new Map([
 type MediaContext = Parameters<typeof poolClaimMediaTask>[0] & { fetchImpl: typeof fetch };
 type MediaIds = Parameters<typeof poolClaimMediaTask>[1];
 type DownloadOptions = { out?: string; force?: boolean; directory?: string };
-
-function isFileError(error: unknown, code: string): boolean {
-  return error instanceof Error && "code" in error && error.code === code;
-}
 
 function fileExists() {
   return new TaskOperationError("media_file_exists", "The output file already exists.");
@@ -68,8 +65,8 @@ async function verifyExistingFile(path: string, bytes: number, expectedDigest?: 
       await handle.close();
     }
   } catch (error) {
-    if (isFileError(error, "ENOENT")) return false;
-    if (!isFileError(error, "ELOOP")) throw error;
+    if (isMissingFile(error)) return false;
+    if (!hasErrorCode(error, "ELOOP")) throw error;
   }
   throw fileExists();
 }
@@ -174,7 +171,7 @@ export async function downloadPoolClaimFile(
     return result;
   } catch (error) {
     if (error instanceof TaskOperationError) throw error;
-    if (isFileError(error, "EEXIST")) throw fileExists();
+    if (isAlreadyExists(error)) throw fileExists();
     throw new TaskOperationError("media_download_failed", "Could not download or save the file.");
   } finally {
     if (temporaryDirectory !== undefined)

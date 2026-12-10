@@ -3,7 +3,8 @@ import { mkdir, open, readFile, stat, unlink } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
-import { isMissingFile } from "../config.js";
+import { processIsAlive } from "../atomic-file.js";
+import { isAlreadyExists, isMissingFile } from "../errno.js";
 import { lockOwnerPid } from "../lock-owner.js";
 import type { WalletName } from "../wallet/wallet-name.js";
 
@@ -37,7 +38,7 @@ export async function withAccountMovementLock<T>(
       await handle.writeFile(owner, "utf8");
       await handle.sync();
     } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+      if (!isAlreadyExists(error)) throw error;
       await removeStaleLock(path);
       if (Date.now() >= deadline) throw new AccountMovementLockedError(account);
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -103,14 +104,5 @@ async function unlinkOwnedLock(path: string, owner: string): Promise<void> {
     if ((await readFile(path, "utf8")) === owner) await unlink(path);
   } catch (error) {
     if (!isMissingFile(error)) throw error;
-  }
-}
-
-function processIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error instanceof Error && "code" in error && error.code === "EPERM";
   }
 }

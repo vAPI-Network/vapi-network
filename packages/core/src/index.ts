@@ -2,7 +2,14 @@ export * from "./call/call-contracts.js";
 export * from "./call/call-contracts-wire.js";
 export * from "./wallet/accounts.js";
 export * from "./account/account-add.js";
-export * from "./atomic-file.js";
+export {
+  __setAtomicFileTestHooks,
+  FileLockedError,
+  withFileLock,
+  writeJsonAtomic,
+  type FileLockOptions,
+  type WriteJsonAtomicOptions,
+} from "./atomic-file.js";
 export * from "./experimental/agent-guard.js";
 export * from "./experimental/agent-profile.js";
 export * from "./pay/run-ref.js";
@@ -37,6 +44,7 @@ export * from "./pay/ceiling.js";
 export * from "./config.js";
 export * from "./call/discovery.js";
 export * from "./docs.js";
+export { hasErrorCode, isAlreadyExists } from "./errno.js";
 export {
   DistributeError,
   distributeBetweenAccounts,

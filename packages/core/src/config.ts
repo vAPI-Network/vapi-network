@@ -7,6 +7,7 @@ import { getAddress } from "viem";
 import { z } from "zod";
 
 import { withFileLock } from "./atomic-file.js";
+import { isAlreadyExists, isMissingFile } from "./errno.js";
 import {
   ARC_MAINNET_CAIP2,
   ARC_TESTNET_CAIP2,
@@ -17,6 +18,8 @@ import {
   NETWORKS,
   SOLANA_MAINNET_CAIP2,
 } from "./pay/networks.js";
+
+export { isMissingFile } from "./errno.js";
 
 export const DEFAULT_REGISTRY_URL = "https://api.vapinetwork.ai";
 export const DEFAULT_DISCOVERY_URL = `${DEFAULT_REGISTRY_URL}/api/call/services`;
@@ -668,12 +671,4 @@ async function pathExists(path: string): Promise<boolean> {
     if (isMissingFile(error)) return false;
     throw error;
   }
-}
-
-export function isMissingFile(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
-}
-
-function isAlreadyExists(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && "code" in error && error.code === "EEXIST";
 }

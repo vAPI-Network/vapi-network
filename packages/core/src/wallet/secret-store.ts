@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { delimiter, isAbsolute, join, win32 } from "node:path";
 
 import { getVapiPaths } from "../config.js";
+import { isMissingFile } from "../errno.js";
 import { fileSecretStore } from "./file-secret-store.js";
 import { KeystoreError } from "./keystore.js";
 import {
@@ -656,7 +657,7 @@ const spawnRunner = async (
         code: null,
         stdout,
         stderr,
-        ...(error.code === "ENOENT" ? { notFound: true } : {}),
+        ...(isMissingFile(error) ? { notFound: true } : {}),
       });
     });
     child.on("close", (code) => finish({ code, stdout, stderr }));

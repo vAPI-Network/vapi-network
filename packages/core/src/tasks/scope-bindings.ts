@@ -5,6 +5,7 @@ import { getAddress, isAddressEqual, type Address, type Hex } from "viem";
 import { z } from "zod";
 
 import { withFileLock, writeJsonAtomic } from "../atomic-file.js";
+import { isMissingFile } from "../errno.js";
 import { TasksValidationError } from "./task-errors.js";
 
 export type ScopeBindingIdentity = {
@@ -57,7 +58,7 @@ export function createScopeBindings(home: string): ScopeBindings {
     try {
       return storeSchema.parse(JSON.parse(await readFile(path, "utf8")));
     } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "ENOENT")
+      if (isMissingFile(error))
         return { version: 1 as const, bindings: {} as Record<string, ScopeBinding> };
       throw new TasksValidationError("The local task party bindings could not be read.", {
         cause: error,

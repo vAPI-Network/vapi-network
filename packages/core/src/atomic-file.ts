@@ -3,6 +3,7 @@ import { link, mkdir, open, readdir, readFile, rename, stat, unlink } from "node
 import type { FileHandle } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
+import { hasErrorCode, isAlreadyExists, isMissingFile } from "./errno.js";
 import { lockOwnerPid } from "./lock-owner.js";
 
 const DEFAULT_LOCK_TIMEOUT_MS = 2_000;
@@ -124,7 +125,7 @@ export async function withFileLock<T>(
           throw error;
         }
       } catch (error) {
-        if (!hasCode(error, "EEXIST")) throw error;
+        if (!isAlreadyExists(error)) throw error;
         await removeStaleLock(lockPath);
         if (Date.now() >= deadline) {
           throw new FileLockedError(options.lockedMessage);
@@ -183,7 +184,7 @@ async function removeStaleLock(path: string): Promise<void> {
     await atomicFileTestHooks?.beforeStaleLockBreak?.(path);
     await removeOwnedLock(path, [owner], true);
   } catch (error) {
-    if (!hasCode(error, "ENOENT")) throw error;
+    if (!isMissingFile(error)) throw error;
   }
 }
 
@@ -196,7 +197,7 @@ async function removeOwnedLock(
   try {
     await rename(path, tombPath);
   } catch (error) {
-    if (hasCode(error, "ENOENT")) {
+    if (isMissingFile(error)) {
       await removeOwnedTombs(path, owners);
       const currentOwner = await readFile(path, "utf8").catch(() => undefined);
       if (currentOwner !== undefined && owners.includes(currentOwner)) {
@@ -219,7 +220,7 @@ async function removeOwnedLock(
       await atomicFileTestHooks?.afterMismatchedLockRestore?.(path);
     }
   } catch (error) {
-    if (hasCode(error, "ENOENT")) return;
+    if (isMissingFile(error)) return;
     pendingError = error;
   }
 
@@ -293,8 +294,8 @@ async function restoreRenamedLock(path: string, tombPath: string): Promise<void>
       await link(tombPath, path);
       return;
     } catch (error) {
-      if (hasCode(error, "ENOENT")) return;
-      if (!hasCode(error, "EEXIST")) throw error;
+      if (isMissingFile(error)) return;
+      if (!isAlreadyExists(error)) throw error;
       await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
     }
   }
@@ -316,7 +317,7 @@ function lockOwnerReleased(owner: string): boolean {
   }
 }
 
-function processIsAlive(pid: number): boolean {
+export function processIsAlive(pid: number): boolean {
   if (atomicFileTestHooks?.isProcessAlive !== undefined) {
     return atomicFileTestHooks.isProcessAlive(pid);
   }
@@ -324,7 +325,7 @@ function processIsAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return hasCode(error, "EPERM");
+    return hasErrorCode(error, "EPERM");
   }
 }
 
@@ -335,13 +336,9 @@ function processIsAlive(pid: number): boolean {
  */
 function tombUnlinkTolerated(error: unknown, reapable: boolean): boolean {
   return (
-    hasCode(error, "ENOENT") ||
+    isMissingFile(error) ||
     (reapable &&
       process.platform === "win32" &&
-      (hasCode(error, "EPERM") || hasCode(error, "EBUSY")))
+      (hasErrorCode(error, "EPERM") || hasErrorCode(error, "EBUSY")))
   );
-}
-
-function hasCode(error: unknown, code: string): boolean {
-  return error instanceof Error && "code" in error && error.code === code;
 }

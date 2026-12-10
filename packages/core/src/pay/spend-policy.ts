@@ -5,7 +5,8 @@ import { dirname } from "node:path";
 
 import { z } from "zod";
 
-import { getVapiPaths, isMissingFile, type SpendCaps } from "../config.js";
+import { getVapiPaths, type SpendCaps } from "../config.js";
+import { isAlreadyExists, isMissingFile } from "../errno.js";
 import { DEFAULT_WALLET_NAME, walletNameSchema, type WalletName } from "../wallet/wallet-name.js";
 
 const ledgerSchema = z.object({
@@ -555,7 +556,7 @@ async function withLedgerLock<T>(path: string, operation: () => Promise<T>): Pro
     try {
       handle = await open(lockPath, "wx", 0o600);
     } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) {
+      if (!isAlreadyExists(error)) {
         throw error;
       }
       await removeStaleLock(lockPath);

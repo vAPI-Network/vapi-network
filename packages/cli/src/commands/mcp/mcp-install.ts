@@ -192,7 +192,7 @@ async function installClaudeCode(
       processArgs,
     );
   } catch (error) {
-    if (isErrorCode(error, "ENOENT")) {
+    if (isMissingFile(error)) {
       return claudeCodeFailure(json, io, command, "claude_not_found", CLAUDE_NOT_FOUND);
     }
     const message = `Claude Code MCP installation failed: ${errorMessage(error)}`;
@@ -269,10 +269,6 @@ function displayCommand(command: string, args: readonly string[]): string {
 
 function shellQuote(value: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
-}
-
-function isErrorCode(error: unknown, code: string): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }
 
 function errorMessage(error: unknown): string {

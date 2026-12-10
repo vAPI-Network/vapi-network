@@ -7,6 +7,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { z } from "zod";
 import type { Hex } from "viem";
 
+import { isAlreadyExists, isMissingFile } from "../errno.js";
 import {
   decryptWithKey,
   encryptWithKey,
@@ -771,7 +772,7 @@ export async function withVaultLock<T>(path: string, operation: () => Promise<T>
     try {
       handle = await open(lockPath, "wx", 0o600);
     } catch (error) {
-      if (!isExistingFile(error)) throw error;
+      if (!isAlreadyExists(error)) throw error;
       await removeStaleVaultLock(lockPath);
       if (Date.now() >= deadline) {
         throw new VaultError("corrupt", "Timed out waiting for the vault lock.");
@@ -795,24 +796,6 @@ async function removeStaleVaultLock(path: string): Promise<void> {
   } catch (error) {
     if (!isMissingFile(error)) throw error;
   }
-}
-
-function isMissingFile(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    Reflect.get(error, "code") === "ENOENT"
-  );
-}
-
-function isExistingFile(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    Reflect.get(error, "code") === "EEXIST"
-  );
 }
 
 function asVaultError(error: unknown, code: VaultErrorCode, message: string): VaultError {

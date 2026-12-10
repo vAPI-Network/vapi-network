@@ -7,6 +7,7 @@ import {
   DEFAULT_REGISTRY_FALLBACKS,
   DEFAULT_REGISTRY_URL,
   DiscoveryCatalogError,
+  hasErrorCode,
   parseDiscovery,
   type DiscoveryCatalog,
   type DiscoveryEndpoint,
@@ -480,7 +481,7 @@ function logFallbackOnce(
 function isEnotfound(error: unknown): boolean {
   let current: unknown = error;
   for (let depth = 0; depth < 4 && current instanceof Error; depth += 1) {
-    if ("code" in current && current.code === "ENOTFOUND") return true;
+    if (hasErrorCode(current, "ENOTFOUND")) return true;
     current = current.cause;
   }
   return false;

@@ -10,6 +10,7 @@ import {
   appendAudit,
   createRunId,
   formatUsdc,
+  hasErrorCode,
   RunBudgetError,
   SpendCapExceededError,
   type AgentProfile,
@@ -852,15 +853,6 @@ function requiredNonnegativeNumber(args: Record<string, unknown>, name: string):
 function shortToolError(name: string, error: unknown): string {
   if (error instanceof ToolInputError) return error.message;
   return `${name} failed.`;
-}
-
-function hasErrorCode(error: unknown, code: string): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    typeof Reflect.get(error, "code") === "string" &&
-    Reflect.get(error, "code") === code
-  );
 }
 
 function callBudgetReason(error: unknown): string | undefined {

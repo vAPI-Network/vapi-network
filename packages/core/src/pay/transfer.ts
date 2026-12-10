@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { AgentLinkError, agentFetch, withAgentCredentialLock } from "../account/agent-link.js";
 import { getVapiPaths } from "../config.js";
+import { isAlreadyExists, isMissingFile } from "../errno.js";
 import { explorerTransactionUrl } from "./networks.js";
 import { appendReceipt, readReceipts, syncReceipts, type Receipt } from "./receipts.js";
 import type { SecretStore } from "../wallet/secret-store.js";
@@ -830,7 +831,7 @@ async function withTransferLock<T>(
     try {
       handle = await open(lockPath, "wx", 0o600);
     } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+      if (!isAlreadyExists(error)) throw error;
       await removeStaleTransferLock(lockPath, staleAfterMs);
       if (Date.now() >= deadline) {
         throw new Error("Timed out waiting for the transfer lock.");
@@ -852,7 +853,7 @@ async function removeStaleTransferLock(path: string, staleAfterMs: number): Prom
     const metadata = await stat(path);
     if (Date.now() - metadata.mtimeMs > staleAfterMs) await unlink(path);
   } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    if (!isMissingFile(error)) throw error;
   }
 }
 
