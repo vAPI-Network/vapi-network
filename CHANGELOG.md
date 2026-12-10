@@ -14,6 +14,7 @@ sentence under it is the summary shown on the
 
 ### Breaking
 
+- `WalletStore.create(name, options)` and `WalletStore.importKey(name, privateKey, options)` no longer take a `passphrase` as their second argument. It has been ignored since vault accounts are encrypted with the device key. Drop the argument: `store.create(name, "", opts)` becomes `store.create(name, opts)`.
 - `vapi init --json` now returns the setup result. The `vault` field changes from a path to `created`, `restored`, or `existing`. Use `account` and `address` for the selected wallet. The former `wallets` array is gone.
 - `vapi setup --json` and its `init` alias return `cloudBackup: "on"` or `"off"`, including with `--no-cloud-backup`. Scripts that check for `"skipped"` can read the current backup state from this field.
 

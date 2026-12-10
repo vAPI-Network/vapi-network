@@ -158,7 +158,7 @@ export async function setupCommand(
       vault = "restored";
     } else {
       humanIo.stdout(CUSTODY_NOTICE);
-      const created = await store.create(DEFAULT_WALLET_NAME, "");
+      const created = await store.create(DEFAULT_WALLET_NAME);
       humanIo.stdout("Recovery phrase: run vapi backup yourself in a terminal to see it.");
       await recordAudit(dependencies, "wallet.create", { wallet: created.name });
       vault = "created";
@@ -167,7 +167,7 @@ export async function setupCommand(
   }
 
   if (store.names().length === 0) {
-    const created = await store.create(DEFAULT_WALLET_NAME, "");
+    const created = await store.create(DEFAULT_WALLET_NAME);
     await recordAudit(dependencies, "wallet.create", { wallet: created.name });
     humanIo.stdout(`Account ${created.name} derived: ${created.account.address}`);
     steps.push("account");

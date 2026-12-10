@@ -1280,11 +1280,11 @@ async function linkedFixture(options: { caps?: SpendCaps } = {}): Promise<TestFi
   temporaryDirectories.push(home);
   const secrets = memorySecretStore();
   const store = await WalletStore.open(home, { secrets, env: {} });
-  const created = await store.create("research", TEST_PASSPHRASE, {
+  const created = await store.create("research", {
     phrase: TEST_PHRASE,
     spendCaps: options.caps ?? GENEROUS_CAPS,
   });
-  const writer = await store.create("writer", TEST_PASSPHRASE, { spendCaps: GENEROUS_CAPS });
+  const writer = await store.create("writer", { spendCaps: GENEROUS_CAPS });
   await store.setLink("research", {
     apiBase: API_BASE,
     clientId: "agent_research",

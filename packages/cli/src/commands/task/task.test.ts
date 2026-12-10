@@ -228,7 +228,7 @@ async function fixture(linked = true, client = fakeClient()) {
     remove: async (key) => entries.delete(key),
   };
   const store = await WalletStore.open(home, { secrets, env: {}, now: () => NOW });
-  await store.create("worker", "test-passphrase");
+  await store.create("worker");
   await store.setSpendCaps("worker", { perCallAtomic: "1", perDayAtomic: "200000000" });
   if (linked) {
     await store.setLink("worker", {
@@ -2289,7 +2289,7 @@ describe("vapi task", () => {
 
   it("uses the account's bearer and refuses credentials for another origin", async () => {
     const { dependencies, store, secrets } = await fixture();
-    await store.create("other", "test-passphrase");
+    await store.create("other");
     const workerLink = store.entry("worker")!.link!;
     await store.setLink("other", { ...workerLink, clientId: "test-other" });
     await secrets.set(

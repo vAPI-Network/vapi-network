@@ -3462,8 +3462,8 @@ async function linkedSwarm(prefix: string, roles?: string[]): Promise<string> {
 async function homeWithStoredSwarm(prefix: string): Promise<string> {
   const home = await initializedHome(prefix);
   const store = await WalletStore.open(home, { secrets: stores.get(home)! });
-  const treasury = await store.create("team-treasury", "");
-  const member = await store.create("team-lead-1", "");
+  const treasury = await store.create("team-treasury");
+  const member = await store.create("team-lead-1");
   await writeSwarm(home, {
     v: 1,
     name: "team",
@@ -3516,10 +3516,10 @@ async function homeWithStoredSwarm(prefix: string): Promise<string> {
 async function homeWithRuntimeSwarm(prefix: string): Promise<string> {
   const home = await initializedHome(prefix);
   const store = await WalletStore.open(home, { secrets: stores.get(home)! });
-  const treasury = await store.create("team-treasury", "");
-  const lead = await store.create("team-lead-1", "");
-  const helper = await store.create("team-helper-1", "");
-  const observer = await store.create("team-observer-1", "");
+  const treasury = await store.create("team-treasury");
+  const lead = await store.create("team-lead-1");
+  const helper = await store.create("team-helper-1");
+  const observer = await store.create("team-observer-1");
   await store.setLink("team-lead-1", runtimeLink("team-lead-1"));
   await store.setLink("team-helper-1", runtimeLink("team-helper-1"));
   await writeSwarm(home, {

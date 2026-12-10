@@ -505,14 +505,13 @@ export class WalletStore {
 
   /**
    * Creates a vault account from a fresh or supplied recovery phrase. The first
-   * wallet on a machine also becomes the default. `passphrase` and
-   * `enableSolana` are accepted and ignored for one release. Every derived
+   * wallet on a machine also becomes the default. `enableSolana` is accepted
+   * and ignored for one release. Every derived
    * account returns the vault's shared phrase to preserve this method's public
    * contract; callers decide whether their current flow may display it.
    */
   async create(
     name: string,
-    passphrase: string,
     options?: {
       phrase?: string;
       enableSolana?: boolean;
@@ -522,7 +521,6 @@ export class WalletStore {
   ): Promise<CreatedWallet & { recoveryPhrase: string }>;
   async create(
     name: string,
-    passphrase: string,
     options: {
       phrase?: string;
       enableSolana?: boolean;
@@ -530,7 +528,6 @@ export class WalletStore {
       spendCaps?: SpendCaps;
     } = {},
   ): Promise<CreatedWallet> {
-    void passphrase;
     void options.enableSolana;
     const nameToCreate = assertWalletName(name);
     return await withAccountMutationLocks(
@@ -574,14 +571,12 @@ export class WalletStore {
     );
   }
 
-  /** Imports a private key into the vault. `passphrase` is ignored for one release. */
+  /** Imports a private key into the vault. */
   async importKey(
     name: string,
-    passphrase: string,
     privateKey: string,
     options: { label?: string; spendCaps?: SpendCaps } = {},
   ): Promise<ImportedWallet> {
-    void passphrase;
     const nameToImport = assertWalletName(name);
     const validated = validatePrivateKey(privateKey);
     return await withAccountMutationLocks(

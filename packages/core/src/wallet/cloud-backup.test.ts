@@ -559,7 +559,7 @@ describe("cloud backup upload", () => {
       randomBytes: envelopeRandom,
     });
     await firstRequest;
-    await fixture.store.create("newer", "");
+    await fixture.store.create("newer");
     const second = uploadBackup({
       store: fixture.store,
       secrets: fixture.secrets,
@@ -1105,12 +1105,12 @@ async function walletFixture(): Promise<{
     now: () => NOW,
     audit: async () => undefined,
   });
-  await store.create("main", "", {
+  await store.create("main", {
     phrase: TEST_PHRASE,
     label: "Primary",
     spendCaps: { perCallAtomic: "10", perDayAtomic: "100" },
   });
-  await store.importKey("cold", "", IMPORTED_PRIVATE_KEY, {
+  await store.importKey("cold", IMPORTED_PRIVATE_KEY, {
     label: "Offline",
     spendCaps: { perCallAtomic: "20", perDayAtomic: "200" },
   });

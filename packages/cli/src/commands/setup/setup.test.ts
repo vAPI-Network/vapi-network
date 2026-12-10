@@ -341,8 +341,8 @@ describe("vapi setup", () => {
   it("qualifies next commands when VAPI_WALLET selects a different wallet", async () => {
     const home = await temporaryHome("vapi-setup-next-account-");
     const store = await WalletStore.open(home, { secrets: testSecretStore(home) });
-    const { account } = await store.create("main", "");
-    await store.create("researcher", "");
+    const { account } = await store.create("main");
+    await store.create("researcher");
     const dependencies = { ...baseDependencies(), env: { VAPI_WALLET: "researcher" } };
     const human = captureIo();
     expect(await runCli(["setup"], human.io, dependencies)).toBe(0);

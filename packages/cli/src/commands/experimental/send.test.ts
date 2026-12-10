@@ -187,8 +187,8 @@ async function linkedFixture(
   process.env.VAPI_HOME = home;
   const secrets = memorySecretStore();
   const store = await WalletStore.open(home, { secrets, env: {} });
-  const research = await store.create("research", "", { phrase: TEST_PHRASE, spendCaps: CAPS });
-  const writer = await store.create("writer", "", { spendCaps: CAPS });
+  const research = await store.create("research", { phrase: TEST_PHRASE, spendCaps: CAPS });
+  const writer = await store.create("writer", { spendCaps: CAPS });
   await store.setLink("research", {
     apiBase: API_BASE,
     clientId: "agent_research",

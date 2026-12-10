@@ -1490,7 +1490,7 @@ async function distributionFixture(
   const home = await initializedHome("vapi-accounts-distribute-");
   const secrets = testSecretStore(home);
   const store = await WalletStore.open(home, { secrets });
-  for (const name of ["research", "writer", "reviewer"]) await store.create(name, "");
+  for (const name of ["research", "writer", "reviewer"]) await store.create(name);
   await store.setSpendCaps("main", {
     perCallAtomic: "100000000",
     perDayAtomic: "100000000",

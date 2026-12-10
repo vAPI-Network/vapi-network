@@ -73,7 +73,7 @@ async function fixture() {
     SHELL: "/bin/zsh",
   };
   const store = await WalletStore.open(env.VAPI_HOME, { secrets: secretStore, env });
-  await store.create("daily", "test-passphrase");
+  await store.create("daily");
   const signals = new EventEmitter();
   // The launcher uses only events and kill; once() also names the full Node child type.
   const child = new FakeChild() as FakeChild & CodeChild;
@@ -400,7 +400,7 @@ for (const tool of ["claude", "codex"] as const) {
 
     it("honors the account selection for both credentials and usage", async () => {
       const f = await fixture();
-      await f.store.create("work", "test-passphrase");
+      await f.store.create("work");
       expect(await f.run(tool, ["--account", "work"])).toBe(0);
       expect(f.readCredentials).toHaveBeenCalledWith(expect.objectContaining({ wallet: "work" }));
       expect(f.readUsage).toHaveBeenCalledWith(expect.objectContaining({ wallet: "work" }));
@@ -581,7 +581,7 @@ describe("vAPI Codex configuration", () => {
 
   it("binds an installed profile to the selected account's endpoint without rewriting it", async () => {
     const f = await fixture();
-    await f.store.create("work", "test-passphrase");
+    await f.store.create("work");
     const path = codexConfigPath(f.env, f.home);
     await mkdir(join(f.home, ".codex"));
     const original =

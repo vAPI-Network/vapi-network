@@ -237,7 +237,7 @@ describe("dashboard link helper", () => {
       const fixture = await setup();
       const home = otherHome ? join(fixture.home, "other home") : fixture.home;
       const store = await WalletStore.open(home, { secrets: fixture.dependencies.secretStore });
-      if (otherHome) await store.create("main", "");
+      if (otherHome) await store.create("main");
       await writeDefaultConfig(join(home, "config.json"), {
         VAPI_REGISTRY_URL: "https://home.example/tenant",
       });
@@ -363,7 +363,7 @@ describe("dashboard link helper", () => {
       const home = join(fixture.home, "other home");
       const registry = "https://console.example/tenant";
       const store = await WalletStore.open(home, { secrets: fixture.dependencies.secretStore });
-      await store.create("main", "");
+      await store.create("main");
       const flow = vi.spyOn(login, "runLoginFlow");
       expect(
         await runCli(
@@ -501,7 +501,7 @@ describe("vapi dashboard", () => {
     const store = await WalletStore.open(fixture.home, {
       secrets: fixture.dependencies.secretStore,
     });
-    await store.create("selected", "");
+    await store.create("selected");
     await setLink(fixture.home, "selected", fixture.dependencies);
     expect(
       await runCli(
@@ -563,7 +563,7 @@ async function setup(initialized = true, answer = "yes") {
   };
   if (initialized) {
     const store = await WalletStore.open(home, { secrets: secretStore });
-    await store.create("main", "");
+    await store.create("main");
   }
   const stdout: string[] = [];
   const stderr: string[] = [];

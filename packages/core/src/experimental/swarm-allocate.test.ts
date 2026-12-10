@@ -832,7 +832,7 @@ async function allocationFixture(): Promise<AllocationFixture> {
     remove: async (name) => values.delete(name),
   };
   const store = await WalletStore.open(home, { secrets, env: {}, now: () => new Date(NOW) });
-  await store.create("main", "", { phrase: PHRASE });
+  await store.create("main", { phrase: PHRASE });
   const setup = await setupSwarm({
     home,
     store,

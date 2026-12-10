@@ -210,7 +210,7 @@ export async function servedVault(
   const home = await temporaryHome();
   const secrets = memorySecretStore();
   const store = await WalletStore.open(home, { secrets, env: overrides.env ?? {} });
-  await store.create("main", "", { phrase: TEST_PHRASE });
+  await store.create("main", { phrase: TEST_PHRASE });
   const account = await store.unlock("main", "");
   const server = createServer({
     home,

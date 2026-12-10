@@ -127,10 +127,10 @@ async function fixture(): Promise<Fixture> {
   homes.push(home, tmp);
   const secrets = memorySecretStore();
   const store = await WalletStore.open(home, { secrets });
-  const treasury = await store.create(TREASURY, "", { phrase: PHRASE });
-  const alpha = await store.create(ALPHA, "");
-  const beta = await store.create(BETA, "");
-  await store.create(LONER, "");
+  const treasury = await store.create(TREASURY, { phrase: PHRASE });
+  const alpha = await store.create(ALPHA);
+  const beta = await store.create(BETA);
+  await store.create(LONER);
   for (const name of [ALPHA, BETA, LONER]) {
     await store.setSpendCaps(name, { perCallAtomic: "100000", perDayAtomic: "1000000" });
     await store.setCeiling(name, 2_000_000n);

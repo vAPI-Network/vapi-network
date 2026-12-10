@@ -623,8 +623,8 @@ export async function importCommand(
     previousKeystore = trashed.path;
   }
   const imported = fromPhrase
-    ? await store.create(name, "", { phrase: secret })
-    : await store.importKey(name, "", secret);
+    ? await store.create(name, { phrase: secret })
+    : await store.importKey(name, secret);
   await recordAudit(dependencies, "wallet.import", { wallet: imported.name });
   const account = imported.account;
 

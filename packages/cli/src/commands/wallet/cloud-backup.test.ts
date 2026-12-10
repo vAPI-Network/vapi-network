@@ -848,12 +848,12 @@ type Fixture = {
 
 async function walletFixture(): Promise<Fixture> {
   const fixture = await emptyFixture();
-  await fixture.store.create("main", "", {
+  await fixture.store.create("main", {
     phrase: TEST_PHRASE,
     label: "Primary",
     spendCaps: { perCallAtomic: "10", perDayAtomic: "100" },
   });
-  await fixture.store.importKey("cold", "", IMPORTED_PRIVATE_KEY, {
+  await fixture.store.importKey("cold", IMPORTED_PRIVATE_KEY, {
     label: "Offline",
     spendCaps: { perCallAtomic: "20", perDayAtomic: "200" },
   });

@@ -19,7 +19,7 @@ describe("accounts.send", () => {
   it("returns a structured transfer result and always applies send policy", async () => {
     const fake = new FakeLinkApi();
     const fixture = await servedVault(fake, { nonce: TRANSFER_NONCE });
-    const recipient = await fixture.store.create("research", "", {
+    const recipient = await fixture.store.create("research", {
       spendCaps: { perCallAtomic: "100000", perDayAtomic: "1000000" },
     });
     await trustMain(fixture.store, fixture.secrets, API_BASE);
@@ -53,7 +53,7 @@ describe("accounts.send", () => {
   it("returns a coded cap error before opening a signer or calling the relay", async () => {
     const fake = new FakeLinkApi();
     const fixture = await servedVault(fake, { nonce: TRANSFER_NONCE });
-    const recipient = await fixture.store.create("research", "");
+    const recipient = await fixture.store.create("research");
     await trustMain(fixture.store, fixture.secrets, API_BASE);
     fake.transferFrom = fixture.account.address;
     fake.transferSibling = { name: "research", address: recipient.account.address };

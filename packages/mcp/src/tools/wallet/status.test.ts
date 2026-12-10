@@ -101,7 +101,7 @@ async function statusFixture(overrides: VapiServerOptions["status"] = {}) {
   const home = await makeHome();
   const secrets = secretsFor(home);
   const store = await WalletStore.open(home, { secrets, now: () => NOW });
-  await store.create("main", "");
+  await store.create("main");
   await store.setSpendCaps("main", { perCallAtomic: "50000", perDayAtomic: "1000000" });
   await store.setLink("main", linkedAccount());
   const address = (await store.list())[0]?.address;
@@ -217,7 +217,7 @@ describe("status tools", () => {
     const linkStatus = vi.fn(async () => "active" as const);
     const { server, store } = await statusFixture({ linkStatus });
     try {
-      const researcher = await store.create("researcher", "");
+      const researcher = await store.create("researcher");
       await server.callTool({ name: "wallet.use", arguments: { name: "researcher" } });
       const result = await server.callTool({ name: "wallet.status" });
       expect(result.structuredContent).toEqual({
@@ -318,7 +318,7 @@ describe("status tools", () => {
   it("reloads accounts added after the server starts", async () => {
     const { server, home, secrets } = await statusFixture();
     const writer = await WalletStore.open(home, { secrets, env: {}, now: () => NOW });
-    await writer.create("researcher", "");
+    await writer.create("researcher");
 
     const status = await server.callTool({ name: "vapi.status" });
 
@@ -326,7 +326,7 @@ describe("status tools", () => {
       accounts: [{ name: "main" }, { name: "researcher" }],
     });
 
-    await writer.create("analyst", "");
+    await writer.create("analyst");
 
     const accounts = await server.callTool({ name: "vapi.accounts" });
 

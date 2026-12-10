@@ -99,7 +99,7 @@ export async function createHeadlessHome(
       env: {},
       ...(options.now === undefined ? {} : { now: options.now }),
     });
-    const imported = await store.importKey(bundle.account, "", bundle.privateKey, {
+    const imported = await store.importKey(bundle.account, bundle.privateKey, {
       spendCaps: { ...bundle.caps },
     });
     if (imported.account.address.toLowerCase() !== bundle.address.toLowerCase()) {

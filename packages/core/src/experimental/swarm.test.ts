@@ -71,7 +71,7 @@ async function fixture(): Promise<
     remove: async (name) => values.delete(name),
   };
   const store = await WalletStore.open(home, { secrets, env: {}, now: () => NOW });
-  await store.create("main", "", { phrase: PHRASE });
+  await store.create("main", { phrase: PHRASE });
   const startDeviceLink = vi.fn<NonNullable<SetupSwarmOptions["startDeviceLink"]>>(async (args) =>
     start(args.label),
   );
