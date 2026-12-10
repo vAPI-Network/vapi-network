@@ -91,7 +91,8 @@ export async function runLoginFlow(
   });
   const begin = dependencies.agentLink?.startDeviceLink ?? startDeviceLink;
   const poll = dependencies.agentLink?.pollDeviceLink ?? pollDeviceLink;
-  const started = await deviceLinkRequest(options.allowUnavailableService, () =>
+  // Before approval nothing is at stake, so any service failure leaves setup local.
+  const started = await deviceLinkRequest(options.allowUnavailableService, START_OUTAGE, () =>
     begin({
       apiBase,
       account,
@@ -124,7 +125,8 @@ export async function runLoginFlow(
     }
   }
 
-  const result = await deviceLinkRequest(options.allowUnavailableService, () =>
+  // After approval only an outage leaves setup local; an invalid success must fail.
+  const result = await deviceLinkRequest(options.allowUnavailableService, POLL_OUTAGE, () =>
     poll({
       apiBase,
       start: started,
@@ -167,14 +169,19 @@ export async function runLoginFlow(
   io.stdout(`Linked ${target.name} to ${shortAddress(link.owner)}. ${routerMessage}`);
 }
 
+const START_OUTAGE: ReadonlySet<AgentLinkError["code"]> = new Set(["http", "invalid_response"]);
+const POLL_OUTAGE: ReadonlySet<AgentLinkError["code"]> = new Set(["http"]);
+
+/** With `allowUnavailable`, a link error whose code is in `outage` ends linking quietly. */
 async function deviceLinkRequest<T>(
   allowUnavailable: boolean | undefined,
+  outage: ReadonlySet<AgentLinkError["code"]>,
   request: () => Promise<T>,
 ): Promise<T | undefined> {
   try {
     return await request();
   } catch (error) {
-    if (allowUnavailable && error instanceof AgentLinkError && error.code === "http") {
+    if (allowUnavailable && error instanceof AgentLinkError && outage.has(error.code)) {
       return undefined;
     }
     throw error;

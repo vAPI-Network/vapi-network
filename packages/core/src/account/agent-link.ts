@@ -52,7 +52,8 @@ export class AgentLinkError extends Error {
       | "invalid_agent_signature"
       | "invalid_scope"
       | "not_linked"
-      | "http",
+      | "http"
+      | "invalid_response",
     message: string,
   ) {
     super(message);
@@ -61,6 +62,9 @@ export class AgentLinkError extends Error {
 }
 
 export const DEFAULT_AGENT_SCOPES = ["mcp:call", "router.use"] as const;
+
+/** EIP-4361 nonce: at least eight alphanumeric characters. */
+const SIWE_NONCE = /^[a-zA-Z0-9]{8,}$/u;
 
 const ALLOWED_AGENT_SCOPES = new Set<string>([
   ...DEFAULT_AGENT_SCOPES,
@@ -103,7 +107,10 @@ export async function startDeviceLink(args: {
   if (!nonceResponse.ok) throw httpError("The vAPI sign-in nonce request failed.");
   const noncePayload = await responseRecord(nonceResponse);
   const nonce = stringField(noncePayload, "nonce");
-  if (nonce === undefined) throw httpError("The vAPI sign-in nonce response was invalid.");
+  // The SIWE message refuses any other nonce, so reject it as a protocol error here.
+  if (nonce === undefined || !SIWE_NONCE.test(nonce)) {
+    throw new AgentLinkError("invalid_response", "The vAPI sign-in nonce response was invalid.");
+  }
 
   const message = createSiweMessage({
     domain: api.host,
@@ -606,7 +613,7 @@ async function resolveAgentAccessToken(
 
     const refreshed: AgentTokens = {
       accessToken: requiredString(payload, "access_token"),
-      refreshToken: stringField(payload, "refresh_token") ?? refreshToken,
+      refreshToken: rotatedRefreshToken(payload) ?? refreshToken,
       expiresAt: now() + requiredNumber(payload, "expires_in") * 1_000,
       scopes:
         stringField(payload, "scope") === undefined
@@ -920,6 +927,15 @@ function httpError(message: string): AgentLinkError {
   return new AgentLinkError("http", message);
 }
 
+/**
+ * The service answered with success but the body breaks the link protocol.
+ * Kept apart from `http` (unreachable or refused) because after the owner
+ * approves, a broken success must fail loudly instead of passing for an outage.
+ */
+function invalidResponseError(): AgentLinkError {
+  return new AgentLinkError("invalid_response", "The vAPI agent link response was invalid.");
+}
+
 function apiEndpoint(apiBase: string, path: string): string {
   return new URL(path, new URL(apiBase).origin).toString();
 }
@@ -930,16 +946,24 @@ function apiEndpoint(apiBase: string, path: string): string {
  * successful response must be a JSON object.
  */
 async function responseRecord(response: Response): Promise<Record<string, unknown>> {
+  let text: string;
+  try {
+    text = await response.text();
+  } catch {
+    // The body stream failed: a transport outage, not a protocol error.
+    if (!response.ok) return {};
+    throw httpError("The vAPI agent link response was cut off.");
+  }
   let payload: unknown;
   try {
-    payload = await response.json();
+    payload = JSON.parse(text);
   } catch {
     if (!response.ok) return {};
-    throw httpError("The vAPI agent link response was invalid.");
+    throw invalidResponseError();
   }
   if (!isRecord(payload)) {
     if (!response.ok) return {};
-    throw httpError("The vAPI agent link response was invalid.");
+    throw invalidResponseError();
   }
   return payload;
 }
@@ -960,19 +984,26 @@ function numberField(record: Record<string, unknown>, key: string): number | und
 
 function requiredString(record: Record<string, unknown>, key: string): string {
   const value = stringField(record, key);
-  if (value === undefined) throw httpError("The vAPI agent link response was invalid.");
+  if (value === undefined || value === "") throw invalidResponseError();
   return value;
+}
+
+/** A refresh may rotate the refresh token; an empty one is a protocol error, not "keep the old". */
+function rotatedRefreshToken(record: Record<string, unknown>): string | undefined {
+  const rotated = stringField(record, "refresh_token");
+  if (rotated === "") throw invalidResponseError();
+  return rotated;
 }
 
 function requiredNumber(record: Record<string, unknown>, key: string): number {
   const value = numberField(record, key);
-  if (value === undefined) throw httpError("The vAPI agent link response was invalid.");
+  if (value === undefined) throw invalidResponseError();
   return value;
 }
 
 function requiredOwner(record: Record<string, unknown>, key: string): `0x${string}` {
   const value = requiredString(record, key);
-  if (!value.startsWith("0x")) throw httpError("The vAPI agent link response was invalid.");
+  if (!value.startsWith("0x")) throw invalidResponseError();
   return value as `0x${string}`;
 }
 
