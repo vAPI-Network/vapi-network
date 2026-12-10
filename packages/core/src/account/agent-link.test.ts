@@ -330,6 +330,17 @@ describe("startDeviceLink", () => {
     );
   });
 
+  it("codes a nonce that cannot sign in as invalid_response", async () => {
+    const fetchImpl = (async () => Response.json({ nonce: "short" })) as typeof fetch;
+
+    await expect(
+      startDeviceLink({ apiBase: API_BASE, account, label: "researcher", fetchImpl }),
+    ).rejects.toMatchObject({
+      code: "invalid_response",
+      message: "The vAPI sign-in nonce response was invalid.",
+    });
+  });
+
   it("rejects an invalid device before making a request", async () => {
     const fetchImpl = vi.fn<typeof fetch>();
 
@@ -539,6 +550,48 @@ describe("pollDeviceLink", () => {
       code: "invalid_response",
       message: "The vAPI agent link response was invalid.",
     });
+  });
+
+  it("codes an empty refresh token as invalid_response", async () => {
+    await expect(
+      pollDeviceLink({
+        apiBase: API_BASE,
+        start: deviceStart(),
+        fetchImpl: (async () =>
+          Response.json({
+            access_token: ACCESS_TOKEN,
+            refresh_token: "",
+            expires_in: 3600,
+            scope: "mcp:call router.use",
+            owner_wallet: OWNER,
+          })) as typeof fetch,
+        sleep: async () => undefined,
+        now: () => 1_000,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_response" });
+  });
+
+  it("codes a successful token response cut off mid-body as http", async () => {
+    const cutOff = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"access_token":"'));
+            controller.error(new TypeError("terminated"));
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    await expect(
+      pollDeviceLink({
+        apiBase: API_BASE,
+        start: deviceStart(),
+        fetchImpl: (async () => cutOff()) as typeof fetch,
+        sleep: async () => undefined,
+        now: () => 1_000,
+      }),
+    ).rejects.toMatchObject({ code: "http" });
   });
 
   it("polls immediately without sleeping first when requested", async () => {
