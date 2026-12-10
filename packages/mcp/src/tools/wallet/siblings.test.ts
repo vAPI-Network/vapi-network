@@ -292,9 +292,9 @@ async function siblingsFixture(options: {
   temporaryDirectories.push(home);
   const secrets = memoryStore();
   const store = await WalletStore.open(home, { secrets, env: {}, now: () => NOW });
-  const main = await store.create("main", "");
-  const work = await store.importKey("work", "", KNOWN_PRIVATE_KEY);
-  if (options.addUnlinked === true) await store.create("local", "");
+  const main = await store.create("main");
+  const work = await store.importKey("work", KNOWN_PRIVATE_KEY);
+  if (options.addUnlinked === true) await store.create("local");
   if (options.linkMain !== false) await store.setLink("main", linkedAccount(API_BASE, "main"));
   if (options.linkWork !== false) await store.setLink("work", linkedAccount(WORK_API_BASE, "work"));
   await setTokens(secrets, "main", ACCESS_TOKEN, REFRESH_TOKEN);

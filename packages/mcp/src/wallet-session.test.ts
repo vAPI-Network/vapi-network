@@ -188,7 +188,7 @@ describe("accounts made while the server runs", () => {
   /** What `vapi wallet create` in a terminal does: a second store writes the account. */
   async function createInTerminal(home: string, name: string): Promise<void> {
     const terminal = await WalletStore.open(home, { secrets: secretsFor(home) });
-    await terminal.create(name, "");
+    await terminal.create(name);
   }
 
   it("lists a new account without a restart and keeps the session on its account", async () => {
@@ -260,7 +260,7 @@ describe("accounts made while the server runs", () => {
     await server.callTool({ name: "wallet.list" });
 
     const terminal = await WalletStore.open(home, { secrets: secretsFor(home) });
-    await terminal.create("test-3", "");
+    await terminal.create("test-3");
     await terminal.setDefault("test-3");
     const listed = await server.callTool({ name: "wallet.list" });
 
@@ -731,7 +731,7 @@ async function secretSurfaceFixture(trusted: boolean) {
   temporaryDirectories.push(home);
   const secrets = secretsFor(home);
   const store = await WalletStore.open(home, { secrets, env: {} });
-  await store.create("main", "", { phrase: TEST_PHRASE });
+  await store.create("main", { phrase: TEST_PHRASE });
   if (trusted) {
     await store.setLink("main", {
       apiBase: API_BASE,
@@ -817,7 +817,7 @@ async function secretSurfaceSwarmFixture() {
   temporaryDirectories.push(home);
   const secrets = secretsFor(home);
   const store = await WalletStore.open(home, { secrets, env: {} });
-  await store.create("main", "", { phrase: TEST_PHRASE });
+  await store.create("main", { phrase: TEST_PHRASE });
   await setupSwarm({
     home,
     store,
@@ -907,8 +907,8 @@ async function walletHome(prefix: string): Promise<string> {
   const home = await mkdtemp(join(tmpdir(), prefix));
   temporaryDirectories.push(home);
   const store = await WalletStore.open(home, { secrets: secretsFor(home) });
-  await store.create("main", "");
-  await store.create("agent", "", {
+  await store.create("main");
+  await store.create("agent", {
     label: "for the agent",
     spendCaps: { perCallAtomic: "10000", perDayAtomic: "20000" },
   });

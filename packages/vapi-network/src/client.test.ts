@@ -70,7 +70,7 @@ describe("createVapiClient", () => {
       const home = await temporaryHome();
       const secretStore = secretsFor(home);
       const store = await WalletStore.open(home, { secrets: secretStore, env: {} });
-      await store.create("main", "");
+      await store.create("main");
       const protection = {
         path: join(home, "vault.json"),
         secrets: secretStore,
@@ -131,7 +131,7 @@ describe("createVapiClient", () => {
     const home = await temporaryHome();
     const secretStore = secretsFor(home);
     const store = await WalletStore.open(home, { secrets: secretStore });
-    const { account } = await store.create("main", "");
+    const { account } = await store.create("main");
     const fetchImpl = vi.fn<typeof fetch>();
     const client = await createVapiClient({ home, secretStore, fetch: fetchImpl, env: {} });
     const original = { name: "main", address: account.address, owner: null };
@@ -163,7 +163,7 @@ describe("createVapiClient", () => {
     const home = await temporaryHome();
     const secretStore = secretsFor(home);
     const store = await WalletStore.open(home, { secrets: secretStore });
-    const { account } = await store.create("main", "");
+    const { account } = await store.create("main");
     await store.setLink("main", agentLink());
     await secretStore.set(
       agentSecretAccounts("main").tokens,
@@ -290,8 +290,8 @@ describe("createVapiClient", () => {
     const home = await temporaryHome();
     const secretStore = secretsFor(home);
     const store = await WalletStore.open(home, { secrets: secretStore, env: {} });
-    await store.create("main", "");
-    await store.create("researcher", "");
+    await store.create("main");
+    await store.create("researcher");
     const researcher = (await store.list()).find((wallet) => wallet.name === "researcher");
     const unlock = vi.spyOn(WalletStore.prototype, "unlock");
     const fetchImpl = vi
@@ -319,7 +319,7 @@ describe("createVapiClient", () => {
     const home = await temporaryHome();
     const secretStore = secretsFor(home);
     const store = await WalletStore.open(home, { secrets: secretStore, env: {} });
-    await store.create("main", "");
+    await store.create("main");
     await protectVault({
       path: join(home, "vault.json"),
       secrets: secretStore,
@@ -348,8 +348,8 @@ describe("createVapiClient", () => {
     const home = await temporaryHome();
     const secretStore = secretsFor(home);
     const store = await WalletStore.open(home, { secrets: secretStore, env: {} });
-    await store.create("main", "");
-    await store.create("researcher", "");
+    await store.create("main");
+    await store.create("researcher");
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
 
@@ -377,8 +377,8 @@ describe("createVapiClient", () => {
     const home = await temporaryHome();
     const secretStore = secretsFor(home);
     const store = await WalletStore.open(home, { secrets: secretStore, env: {} });
-    await store.create("main", "");
-    await store.create("researcher", "");
+    await store.create("main");
+    await store.create("researcher");
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 
     const client = await createIsolatedClient({
@@ -398,7 +398,7 @@ describe("createVapiClient", () => {
     const home = await temporaryHome();
     const secretStore = secretsFor(home);
     const store = await WalletStore.open(home, { secrets: secretStore, env: {} });
-    await store.create("main", PASSPHRASE);
+    await store.create("main");
     const unlock = vi.spyOn(WalletStore.prototype, "unlock");
     const fetchImpl = vi
       .fn<typeof fetch>()
@@ -428,7 +428,7 @@ describe("createVapiClient", () => {
       }),
     });
     const store = await WalletStore.open(home, { secrets, env: {} });
-    await store.importKey("main", PASSPHRASE, PRIVATE_KEY, {
+    await store.importKey("main", PRIVATE_KEY, {
       spendCaps: { perCallAtomic: "10000000", perDayAtomic: "10000000" },
     });
     await store.setLink("main", agentLink());
@@ -495,7 +495,7 @@ describe("createVapiClient", () => {
       }),
     });
     const store = await WalletStore.open(home, { secrets, env: {} });
-    await store.importKey("main", PASSPHRASE, PRIVATE_KEY, {
+    await store.importKey("main", PRIVATE_KEY, {
       spendCaps: { perCallAtomic: "10000000", perDayAtomic: "10000000" },
     });
     await store.setLink("main", agentLink());

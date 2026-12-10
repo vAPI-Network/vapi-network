@@ -53,7 +53,7 @@ describe("secret backend", () => {
     await expect(stat(secretBackendPath(dir))).rejects.toMatchObject({ code: "ENOENT" });
     await expect(stat(secretsFilePath(dir))).rejects.toMatchObject({ code: "ENOENT" });
 
-    await store.create("main", "");
+    await store.create("main");
     expect(readSecretBackend(dir)).toBe("file");
     expect(await secrets.get("vault-key")).toBeDefined();
     expect(secrets.available).toBe(true);

@@ -44,7 +44,7 @@ describe("vAPI Router MCP tools", () => {
     temporaryDirectories.push(home);
     const secrets = memoryStore();
     const store = await WalletStore.open(home, { secrets });
-    const main = await store.create("main", "", {
+    const main = await store.create("main", {
       phrase: "test test test test test test test test test test test junk",
     });
     await store.setSpendCaps("main", { perCallAtomic: "5000000", perDayAtomic: "20000000" });
@@ -139,7 +139,7 @@ describe("vAPI Router MCP tools", () => {
       temporaryDirectories.push(home);
       const secrets = memoryStore();
       const store = await WalletStore.open(home, { secrets });
-      const main = await store.create("main", "", {
+      const main = await store.create("main", {
         phrase: "test test test test test test test test test test test junk",
       });
       await store.setSpendCaps("main", { perCallAtomic: "5000000", perDayAtomic: "20000000" });
@@ -293,7 +293,7 @@ describe("vAPI Router MCP tools", () => {
     const routerUsage = vi.fn<NonNullable<RouterOverrides["routerUsage"]>>(async () => usage());
     const { server, store, vaultSecrets } = await routerServer({ routerUsage });
     const terminal = await WalletStore.open(store.home, { secrets: vaultSecrets });
-    await terminal.create("fresh", "");
+    await terminal.create("fresh");
 
     const result = await server.callTool({ name: "router.usage", arguments: { wallet: "fresh" } });
 
@@ -728,8 +728,8 @@ async function routerServer(overrides: RouterOverrides = {}) {
   temporaryDirectories.push(home);
   const vaultSecrets = memoryStore();
   const store = await WalletStore.open(home, { secrets: vaultSecrets });
-  const main = await store.create("main", "");
-  await store.create("work", "");
+  const main = await store.create("main");
+  await store.create("work");
   const fetchImpl = vi.fn<typeof fetch>(async () => {
     throw new Error("The Router MCP tests use injected core functions and make no network call.");
   });

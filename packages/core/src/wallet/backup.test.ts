@@ -651,7 +651,7 @@ describe("backup envelope", () => {
       now: () => new Date(CREATED_AT),
       audit: async () => undefined,
     });
-    await store.create("main", "", { phrase: TEST_PHRASE, label: "Primary" });
+    await store.create("main", { phrase: TEST_PHRASE, label: "Primary" });
     const accessToken = "access-token-that-must-not-leave";
     const refreshToken = "refresh-token-that-must-not-leave";
     const clientId = "client-id-that-must-not-leave";
@@ -932,7 +932,7 @@ describe("backup envelope", () => {
     const restore = restoreFromBackup({ plaintext, home, vaultKey: KEY });
     await waitForFile(join(home, "vault.json"));
     const racingPrivateKey = `0x${"55".repeat(32)}`;
-    await store.importKey("racer", "", racingPrivateKey, {
+    await store.importKey("racer", racingPrivateKey, {
       spendCaps: { perCallAtomic: "3", perDayAtomic: "30" },
     });
     await expect(restore).resolves.toMatchObject({ protected: false });
@@ -1161,7 +1161,7 @@ describe("backup v2 export allow-list", () => {
       now: () => new Date(CREATED_AT),
       audit: async () => undefined,
     });
-    await store.create("main", "", { phrase: TEST_PHRASE });
+    await store.create("main", { phrase: TEST_PHRASE });
     const taskPolicy = { maxPerTaskUsd: 75, autoReleaseBelowUsd: 12.5 };
     await writeAgentProfile(home, { ...agentFixture("task-poster"), ...taskPolicy });
 
@@ -1207,7 +1207,7 @@ describe("backup v2 export allow-list", () => {
       now: () => new Date(CREATED_AT),
       audit: async () => undefined,
     });
-    await store.create("main", "", { phrase: TEST_PHRASE });
+    await store.create("main", { phrase: TEST_PHRASE });
     await mkdir(join(home, "agents"), { recursive: true });
     await writeFile(
       join(home, "agents", "defaulted.json"),
@@ -1263,7 +1263,7 @@ describe("backup v2 export allow-list", () => {
       now: () => new Date(CREATED_AT),
       audit: async () => undefined,
     });
-    await store.create("main", "", { phrase: TEST_PHRASE });
+    await store.create("main", { phrase: TEST_PHRASE });
     await writeAgentProfile(home, {
       ...agentFixture("lead"),
       grants: ["read", "delegate", "allocate"],
@@ -1302,7 +1302,7 @@ describe("backup v2 export allow-list", () => {
       now: () => new Date(CREATED_AT),
       audit: async () => undefined,
     });
-    await store.create("main", "", { phrase: TEST_PHRASE, label: "Primary" });
+    await store.create("main", { phrase: TEST_PHRASE, label: "Primary" });
     await store.setCeiling("main", 7_000_000n);
     await store.setRouterRefill("main", { belowUsd: 2.5, tierUsd: 5 });
     await store.setLink("main", {
@@ -1448,7 +1448,7 @@ describe("backup v2 export allow-list", () => {
       now: () => new Date(CREATED_AT),
       audit: async () => undefined,
     });
-    await store.create("main", "", { phrase: TEST_PHRASE });
+    await store.create("main", { phrase: TEST_PHRASE });
     await writeAgentProfile(home, agentFixture("snapshot-barrier"));
 
     const nonce = nonceFor(91);
@@ -1540,7 +1540,7 @@ describe("backup v2 export allow-list", () => {
         now: () => new Date(CREATED_AT),
         audit: async () => undefined,
       });
-      await store.create("main", "", { phrase: TEST_PHRASE });
+      await store.create("main", { phrase: TEST_PHRASE });
 
       const nonce = nonceFor(92);
       const movement = movementFixture("mv_renamerace", CREATED_AT, [{ status, nonce }]);
@@ -1589,7 +1589,7 @@ describe("backup v2 export allow-list", () => {
       now: () => new Date(CREATED_AT),
       audit: async () => undefined,
     });
-    await store.create("main", "", { phrase: TEST_PHRASE });
+    await store.create("main", { phrase: TEST_PHRASE });
 
     const nonce = nonceFor(93);
     const movement = movementFixture("mv_retryrace", CREATED_AT, [{ status: "unknown", nonce }]);

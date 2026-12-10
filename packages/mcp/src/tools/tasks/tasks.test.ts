@@ -1264,7 +1264,7 @@ describe("task wallet and route boundaries", () => {
       client: factory,
       now: () => new Date(clock),
     });
-    await store.create("work", "");
+    await store.create("work");
     await store.setLink("work", {
       apiBase: API_BASE,
       clientId: "agent_work",

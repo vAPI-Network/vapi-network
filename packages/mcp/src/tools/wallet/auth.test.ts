@@ -332,8 +332,8 @@ async function authServer(
   temporaryDirectories.push(home);
   const vaultSecrets = secretsFor(home);
   const store = await WalletStore.open(home, { secrets: vaultSecrets });
-  const created = await store.create("main", "");
-  await store.create("work", "");
+  const created = await store.create("main");
+  await store.create("work");
   const account = created.account;
   const secretStore = overrides.secretStore ?? vaultSecrets;
   const fetchImpl = vi.fn<typeof fetch>(async () => {

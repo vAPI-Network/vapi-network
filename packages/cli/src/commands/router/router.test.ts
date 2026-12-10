@@ -534,7 +534,7 @@ describe("vapi router clear-pending", () => {
     async (operation) => {
       const home = await initializedHome();
       const store = await WalletStore.open(home, { secrets: currentSecretStore() });
-      await store.create("other", PASSPHRASE);
+      await store.create("other");
       await store.setDefault("other");
       await store.setRouterPendingPurchase(WALLET, pendingPurchase());
       const change = () =>
@@ -2079,7 +2079,7 @@ async function initializedHome({ linked = false } = {}): Promise<string> {
   process.env.VAPI_HOME = home;
   const secrets = secretStoreStub();
   const store = await WalletStore.open(home, { secrets });
-  await store.create(WALLET, PASSPHRASE);
+  await store.create(WALLET);
   if (linked) {
     await store.setLink(WALLET, pendingPurchase().link);
     // Caps that allow a $5 Router tier; the CLI refuses a larger tier before unlocking.

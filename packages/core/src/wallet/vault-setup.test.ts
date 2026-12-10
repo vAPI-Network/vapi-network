@@ -160,7 +160,7 @@ describe("createVault", () => {
     const secrets = memorySecretStore();
     await createVault(home, { secrets });
     const store = await WalletStore.open(home, { secrets });
-    await store.create("claude", "");
+    await store.create("claude");
     expect(store.names()).toEqual(["claude"]);
     expect(store.defaultName).toBe("claude");
   });
@@ -185,7 +185,7 @@ describe("WalletStore#createEmptyVault", () => {
     expect(Reflect.get(store, "cachedVault")).toBeUndefined();
     expect(Reflect.get(store, "vaultKey")).toBeUndefined();
     expect(await secrets.has(VAULT_KEY_ACCOUNT)).toBe(true);
-    await store.create("claude", "");
+    await store.create("claude");
     expect(store.names()).toEqual(["claude"]);
     expect(store.defaultName).toBe("claude");
   });

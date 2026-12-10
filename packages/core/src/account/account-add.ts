@@ -102,7 +102,7 @@ export async function createAccount(args: {
   const {
     name: createdName,
     account: { address },
-  } = await args.store.create(name, "", {
+  } = await args.store.create(name, {
     spendCaps,
     ...(args.label === undefined ? {} : { label: args.label }),
   });

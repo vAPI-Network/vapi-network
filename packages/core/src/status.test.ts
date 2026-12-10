@@ -141,8 +141,8 @@ describe("buildStatus", () => {
   it("builds the complete two-account report in registry order", async () => {
     const home = await makeHome();
     const wallets = await openStore(home);
-    await wallets.create("main", "");
-    await wallets.create("researcher", "");
+    await wallets.create("main");
+    await wallets.create("researcher");
     const caps = { perCallAtomic: "50000", perDayAtomic: "1000000" };
     await wallets.setSpendCaps("main", caps);
     await wallets.setSpendCaps("researcher", caps);
@@ -219,7 +219,7 @@ describe("buildStatus", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const home = await makeHome();
     const wallets = await openStore(home);
-    await wallets.create("main", "");
+    await wallets.create("main");
     await wallets.setLink("main", linkedAccount());
     let aborted = false;
     const chain = vi.fn(
@@ -267,8 +267,8 @@ describe("buildStatus", () => {
   it("degrades rejected agent calls and skips router usage for an unlinked account", async () => {
     const home = await makeHome();
     const wallets = await openStore(home);
-    await wallets.create("main", "");
-    await wallets.create("researcher", "");
+    await wallets.create("main");
+    await wallets.create("researcher");
     await wallets.setLink("main", linkedAccount());
     const routerUsage = vi.fn<StatusDeps["agents"]["routerUsage"]>(
       async () => await Promise.reject(new Error("router unavailable")),
@@ -318,7 +318,7 @@ describe("buildStatus", () => {
   it("reports a protected vault as unlocked only with a password or live session", async () => {
     const home = await makeHome();
     const initial = await openStore(home);
-    await initial.create("main", "");
+    await initial.create("main");
     await protectVault({
       path: join(home, "vault.json"),
       secrets: secretsFor(home),
@@ -353,7 +353,7 @@ describe("buildStatus", () => {
   it("never includes vault secrets in the report", async () => {
     const home = await makeHome();
     const wallets = await openStore(home);
-    await wallets.create("main", "");
+    await wallets.create("main");
     const encodedKey = await secretsFor(home).get(VAULT_KEY_ACCOUNT);
     expect(encodedKey).toBeDefined();
     const phrase = await exportVaultPhrase({

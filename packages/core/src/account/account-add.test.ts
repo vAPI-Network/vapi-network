@@ -73,7 +73,7 @@ async function initializedStore(): Promise<{
   const home = await temporaryHome();
   const secrets = memorySecretStore();
   const store = await WalletStore.open(home, { secrets, env: {} });
-  await store.create("main", "", { phrase: TEST_PHRASE });
+  await store.create("main", { phrase: TEST_PHRASE });
   return { home, store, secrets };
 }
 

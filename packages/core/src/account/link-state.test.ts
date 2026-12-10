@@ -24,8 +24,8 @@ async function fixture() {
   homes.push(home);
   const secrets = memorySecretStore();
   const store = await WalletStore.open(home, { secrets });
-  await store.create("claude", "");
-  await store.create("research", "");
+  await store.create("claude");
+  await store.create("research");
   const addresses = {
     claude: getAddress((await store.readAddress("claude"))!),
     research: getAddress((await store.readAddress("research"))!),

@@ -9,7 +9,6 @@ import { RouterClientError } from "@vapi-network/core/router-client";
 
 import { runCli, type CliDependencies, type CliIo } from "../../cli.js";
 
-const PASSPHRASE = "test-only-passphrase";
 const WALLET = "researcher";
 const OWNER = "0x1111111111111111111111111111111111111111";
 const STAKE_URL = "https://api.vapinetwork.ai/stake";
@@ -181,7 +180,7 @@ async function initializedHome(): Promise<string> {
   homes.push(home);
   process.env.VAPI_HOME = home;
   const store = await WalletStore.open(home, { secrets: homeSecrets(home) });
-  await store.create(WALLET, PASSPHRASE);
+  await store.create(WALLET);
   return home;
 }
 

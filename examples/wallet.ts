@@ -35,8 +35,7 @@ if (store.has(name)) {
   console.log(`\nWallet ${name} already exists; lowering its caps instead of creating it.`);
 } else {
   console.log(`\nCreating wallet ${name} in the device vault.`);
-  // The passphrase argument is ignored: vault accounts are encrypted with the device key.
-  const created = await store.create(name, "", {
+  const created = await store.create(name, {
     label: "created by examples/wallet.ts",
     spendCaps: { perCallAtomic: String(usdToAtomic(0.05)), perDayAtomic: String(usdToAtomic(1)) },
   });

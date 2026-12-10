@@ -49,7 +49,7 @@ async function fixture(tools = ["claude", "codex"]) {
     remove: async (key) => secrets.delete(key),
   };
   const store = await WalletStore.open(process.env.VAPI_HOME, { secrets: secretStore });
-  await store.create("daily", "test-passphrase");
+  await store.create("daily");
   const line = vi.fn(async () => "yes");
   const deps: CliDependencies = {
     interactive: false,

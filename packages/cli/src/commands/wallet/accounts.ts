@@ -413,7 +413,7 @@ export async function walletCreateCommand(
   }
 
   if (!json) io.stdout(CUSTODY_NOTICE);
-  const created = await store.create(name, "", {
+  const created = await store.create(name, {
     ...(label === undefined ? {} : { label }),
   });
   await recordAudit(dependencies, "wallet.create", { wallet: created.name });
@@ -488,7 +488,7 @@ export async function accountsImportCommand(
   const validated = validatePrivateKey(privateKey);
   const label = parsed.one("--label");
   const store = await openWalletStore(dependencies);
-  const imported = await store.importKey(name, "", validated, {
+  const imported = await store.importKey(name, validated, {
     ...(label === undefined ? {} : { label }),
   });
   await recordAudit(dependencies, "wallet.import", { wallet: imported.name });

@@ -1478,7 +1478,7 @@ describe("vapi agent run", () => {
   it("attributes a detached each-mode member run to its swarm without treasury grants", async () => {
     const home = await homeWithAgent({ grants: ["read", "delegate", "allocate"] });
     const store = await WalletStore.open(home, { secrets: currentSecretStore() });
-    const treasury = await store.create("team-treasury", PASSPHRASE);
+    const treasury = await store.create("team-treasury");
     await writeRuntimeSwarm(home, store, treasury.account.address);
     const parentRunId = "run_cccccccccccccccccccccccc";
     const createDeps = vi.fn<typeof createAgentRunDeps>((input) => createAgentRunDeps(input));
@@ -1521,7 +1521,7 @@ describe("vapi agent run", () => {
   it("refuses a detached swarm profile whose wallet was changed to the treasury", async () => {
     const home = await homeWithAgent({ wallet: "team-treasury" });
     const store = await WalletStore.open(home, { secrets: currentSecretStore() });
-    const treasury = await store.create("team-treasury", PASSPHRASE);
+    const treasury = await store.create("team-treasury");
     await writeRuntimeSwarm(home, store, treasury.account.address);
     const captured = captureIo();
 
@@ -1715,7 +1715,7 @@ describe("vapi agent lifecycle", () => {
     const home = await temporaryHome();
     process.env.VAPI_KEYSTORE_PASSWORD = PASSPHRASE;
     const store = await WalletStore.open(home, { secrets: currentSecretStore() });
-    await store.create("researcher", PASSPHRASE, {
+    await store.create("researcher", {
       spendCaps: { perCallAtomic: "1000000", perDayAtomic: "2000000" },
     });
     await store.updateTaskPolicy("researcher", () => ({
@@ -1787,7 +1787,7 @@ describe("vapi agent lifecycle", () => {
       const home = await temporaryHome();
       process.env.VAPI_KEYSTORE_PASSWORD = PASSPHRASE;
       const store = await WalletStore.open(home, { secrets: currentSecretStore() });
-      await store.create("researcher", PASSPHRASE, {
+      await store.create("researcher", {
         spendCaps: { perCallAtomic: "1000000", perDayAtomic: "2000000" },
       });
       await store.updateTaskPolicy("researcher", () => ({ maxPerTaskUsd: 10, approveAboveUsd: 0 }));
@@ -2054,7 +2054,7 @@ async function homeWithAgent(overrides: Partial<AgentProfile> = {}): Promise<str
   const home = await temporaryHome();
   process.env.VAPI_KEYSTORE_PASSWORD = PASSPHRASE;
   const store = await WalletStore.open(home, { secrets: currentSecretStore() });
-  await store.create("researcher", PASSPHRASE, {
+  await store.create("researcher", {
     spendCaps: { perCallAtomic: "1000000", perDayAtomic: "2000000" },
   });
   await writeAgentProfile(home, profile(overrides));

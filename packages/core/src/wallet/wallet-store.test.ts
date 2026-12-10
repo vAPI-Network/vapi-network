@@ -157,7 +157,7 @@ it("treats an Object.prototype name as absent until a wallet with that name exis
   }
 
   // The valid name must be creatable, not blocked as if it already existed.
-  const created = await store.create("constructor", PASSPHRASE, { phrase: TEST_PHRASE });
+  const created = await store.create("constructor", { phrase: TEST_PHRASE });
   expect(created.name).toBe("constructor");
   expect(store.names()).toEqual(["constructor"]);
   expect(store.entry("constructor")).toEqual(created.entry);
@@ -169,7 +169,7 @@ it("treats an Object.prototype name as absent until a wallet with that name exis
 it("refuses an Object.prototype name on the registry write paths", async () => {
   const home = await makeHome();
   const store = await openStore(home);
-  await store.create("main", PASSPHRASE, { phrase: TEST_PHRASE });
+  await store.create("main", { phrase: TEST_PHRASE });
   const refusal = "No wallet named constructor. This machine has: main.";
 
   await expect(store.setSpendCaps("constructor", DEFAULT_SPEND_CAPS)).rejects.toThrow(refusal);
@@ -197,7 +197,7 @@ it("opens the requested home's file-backed vault when VAPI_HOME points at anothe
     const secrets = fileSecretStore({ path, env });
     await secrets.set(VAULT_KEY_ACCOUNT, Buffer.alloc(32, index + 1).toString("base64"));
     const store = await WalletStore.open(home, { secrets, env });
-    await store.create("main", "", { phrase: TEST_PHRASE });
+    await store.create("main", { phrase: TEST_PHRASE });
   }
   vi.stubEnv("VAPI_HOME", firstHome);
   vi.stubEnv("VAPI_VAULT_PASSWORD", PASSPHRASE);
@@ -384,7 +384,7 @@ describe("wallet layout migration", () => {
       const home = await makeHome();
       const paths = getVapiPaths(home);
       const store = await openStore(home);
-      const created = await store.create("main", PASSPHRASE);
+      const created = await store.create("main");
       await symlink(join("wallets", "main.json"), paths.keystore);
 
       expect((await openStore(home)).snapshot().wallets.main?.createdAt).toBe(
@@ -547,8 +547,8 @@ describe("wallet selection", () => {
     async () => {
       const home = await makeHome();
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
-      await store.create("agent", PASSPHRASE);
+      await store.create("main");
+      await store.create("agent");
 
       expect(store.resolve().name).toBe("main");
       process.env.VAPI_WALLET = "agent";
@@ -566,7 +566,7 @@ describe("wallet selection", () => {
     async () => {
       const home = await makeHome();
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
+      await store.create("main");
 
       expect(() => store.resolve({ name: "agent" })).toThrow(/No wallet named agent.*main/s);
       expect(() => store.resolve({ name: "../escape" })).toThrow(KeystoreError);
@@ -586,10 +586,10 @@ describe("wallet store", () => {
   it("retires the cached key on registry refresh and clears it after both signer constructions finish", async () => {
     const home = await makeHome();
     const server = await openStore(home);
-    await server.create("main", "", { phrase: TEST_PHRASE });
+    await server.create("main", { phrase: TEST_PHRASE });
     await server.reload();
     const terminal = await openStore(home);
-    await terminal.create("fresh", "");
+    await terminal.create("fresh");
 
     const first = pauseSigner();
     const second = pauseSigner();
@@ -636,7 +636,7 @@ describe("wallet store", () => {
   it("retires an entry replaced by a concurrent cache miss and clears each key after its own last user", async () => {
     const home = await makeHome();
     const store = await openStore(home);
-    const { account } = await store.create("main", "", { phrase: TEST_PHRASE });
+    const { account } = await store.create("main", { phrase: TEST_PHRASE });
     await store.reload();
 
     const pauseOpen = () => ({
@@ -690,7 +690,7 @@ describe("wallet store", () => {
   it("reports only accounts stored in the vault", async () => {
     const home = await makeHome();
     const store = await openStore(home);
-    await store.create("vaulted", PASSPHRASE, { phrase: TEST_PHRASE });
+    await store.create("vaulted", { phrase: TEST_PHRASE });
     await createKeystoreFromPrivateKey(PASSPHRASE, store.pathFor("legacy"), {
       privateKey: PRIVATE_KEY,
     });
@@ -804,7 +804,7 @@ describe("wallet store", () => {
   it("setSpendCaps rejects an unknown account and writes nothing", async () => {
     const home = await makeHome();
     const store = await openStore(home);
-    await store.create("main", PASSPHRASE, { phrase: TEST_PHRASE });
+    await store.create("main", { phrase: TEST_PHRASE });
     const registryPath = join(home, "wallets.json");
     const before = await readFile(registryPath);
     const beforeMtime = (await stat(registryPath)).mtimeMs;
@@ -873,10 +873,10 @@ describe("wallet store", () => {
     const home = await makeHome();
     const store = await openStore(home);
 
-    await expect(store.importKey("main", PASSPHRASE, key)).rejects.toThrow(KeystoreError);
+    await expect(store.importKey("main", key)).rejects.toThrow(KeystoreError);
     await expect(stat(join(home, "vault.json"))).rejects.toMatchObject({ code: "ENOENT" });
     expect(store.names()).toEqual([]);
-    await expect(store.importKey("main", PASSPHRASE, PRIVATE_KEY)).resolves.toMatchObject({
+    await expect(store.importKey("main", PRIVATE_KEY)).resolves.toMatchObject({
       account: { address: LEGACY_ADDRESS },
     });
   });
@@ -889,7 +889,7 @@ describe("wallet store", () => {
         now: () => new Date("2026-09-19T12:00:00.000Z"),
       });
 
-      const main = await store.create("main", PASSPHRASE, { label: "Owner" });
+      const main = await store.create("main", { label: "Owner" });
       expect(main.recoveryPhrase.split(" ")).toHaveLength(12);
       expect(store.defaultName).toBe("main");
       expect(main.entry).toEqual({
@@ -899,19 +899,17 @@ describe("wallet store", () => {
         ceilingAtomic: DEFAULT_CEILING_ATOMIC.toString(),
       });
 
-      const agent = await store.importKey("agent", PASSPHRASE, PRIVATE_KEY, {
+      const agent = await store.importKey("agent", PRIVATE_KEY, {
         spendCaps: { perCallAtomic: "1000", perDayAtomic: "5000" },
       });
       expect(agent.account.address).toBe(LEGACY_ADDRESS);
       expect(store.defaultName).toBe("main");
 
-      const researcher = await store.create("researcher", PASSPHRASE);
+      const researcher = await store.create("researcher");
       expect(researcher.recoveryPhrase).toBe(main.recoveryPhrase);
 
-      await expect(store.create("main", PASSPHRASE)).rejects.toThrow(/already exists/);
-      await expect(store.importKey("agent", PASSPHRASE, PRIVATE_KEY)).rejects.toThrow(
-        /already exists/,
-      );
+      await expect(store.create("main")).rejects.toThrow(/already exists/);
+      await expect(store.importKey("agent", PRIVATE_KEY)).rejects.toThrow(/already exists/);
 
       expect(await store.readAddress("agent")).toBe(LEGACY_ADDRESS);
       expect((await store.unlock("agent", PASSPHRASE)).address).toBe(LEGACY_ADDRESS);
@@ -960,7 +958,7 @@ describe("wallet store", () => {
     async () => {
       const home = await makeHome();
       const store = await openStore(home);
-      const created = await store.create("main", PASSPHRASE);
+      const created = await store.create("main");
       await protectVault({
         path: join(home, "vault.json"),
         secrets: secretsFor(home),
@@ -980,7 +978,7 @@ describe("wallet store", () => {
         name: "KeystoreError",
         message: VAULT_LOCKED_MESSAGE,
       });
-      await expect(locked.create("agent", "x")).rejects.toMatchObject({
+      await expect(locked.create("agent")).rejects.toMatchObject({
         name: "KeystoreError",
         message: VAULT_LOCKED_MESSAGE,
       });
@@ -1004,7 +1002,7 @@ describe("wallet store", () => {
       const home = await makeHome();
       let now = new Date("2026-09-28T12:00:00.000Z");
       const initial = await openStore(home, { now: () => now });
-      const created = await initial.create("main", PASSPHRASE);
+      const created = await initial.create("main");
       await protectVault({
         path: join(home, "vault.json"),
         secrets: secretsFor(home),
@@ -1062,8 +1060,8 @@ describe("wallet store", () => {
         { mode: 0o600 },
       );
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE, { phrase: TEST_PHRASE });
-      await store.importKey("agent", PASSPHRASE, PRIVATE_KEY);
+      await store.create("main", { phrase: TEST_PHRASE });
+      await store.importKey("agent", PRIVATE_KEY);
 
       const audit = await readFile(join(home, "audit.log"), "utf8");
       const registry = await readFile(join(home, "wallets.json"), "utf8");
@@ -1102,7 +1100,7 @@ describe("wallet store", () => {
     async (baseline) => {
       const home = await makeHome();
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
+      await store.create("main");
       const pending = {
         receiptId: "baseline-journal",
         status: "settled" as const,
@@ -1133,8 +1131,8 @@ describe("wallet store", () => {
     async (operation) => {
       const home = await makeHome();
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
-      await store.create("agent", PASSPHRASE);
+      await store.create("main");
+      await store.create("agent");
       const stale = await openStore(home);
       const pending = {
         receiptId: "account-change-guard",
@@ -1179,8 +1177,8 @@ describe("wallet store", () => {
     async (operation) => {
       const home = await makeHome();
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
-      await store.create("agent", PASSPHRASE);
+      await store.create("main");
+      await store.create("agent");
       const stale = await openStore(home);
       let attempted!: () => void;
       const attempting = new Promise<void>((resolve) => {
@@ -1226,8 +1224,8 @@ describe("wallet store", () => {
       const home = await makeHome();
       const paths = getVapiPaths(home);
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
-      const agent = await store.importKey("agent", PASSPHRASE, PRIVATE_KEY);
+      await store.create("main");
+      const agent = await store.importKey("agent", PRIVATE_KEY);
       await appendReceipt(receipt("legacy-1"), paths.receipts);
       await appendReceipt(receipt("agent-1"), paths.receipts, { wallet: "agent" });
 
@@ -1259,7 +1257,7 @@ describe("wallet store", () => {
   it("completes a wallet rename when the receipt directory sync fails after replacement", async () => {
     const home = await makeHome();
     const store = await openStore(home);
-    await store.create("main", PASSPHRASE);
+    await store.create("main");
     const paths = getVapiPaths(home);
     await appendReceipt(receipt("renamed-receipt", "main"), paths.receipts);
     let directorySyncs = 0;
@@ -1294,8 +1292,8 @@ describe("wallet store", () => {
     async () => {
       const home = await makeHome();
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
-      await store.create("agent", PASSPHRASE);
+      await store.create("main");
+      await store.create("agent");
       const receiptsPath = getVapiPaths(home).receipts;
       await appendReceipt(receipt("agent-receipt", "agent"), receiptsPath);
       const competingStore = await openStore(home);
@@ -1304,7 +1302,7 @@ describe("wallet store", () => {
         const renameAttempt = store.rename("agent", "renamed-agent");
         await new Promise((resolve) => setTimeout(resolve, 100));
         await competingStore.reload();
-        const recreateAttempt = competingStore.create("agent", PASSPHRASE);
+        const recreateAttempt = competingStore.create("agent");
 
         const [renameResult, recreateResult] = await Promise.allSettled([
           renameAttempt,
@@ -1372,9 +1370,9 @@ describe("wallet store", () => {
       };
       secretStores.set(home, secrets);
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
-      await store.create("sender", PASSPHRASE);
-      await store.create("recipient", PASSPHRASE);
+      await store.create("main");
+      await store.create("sender");
+      await store.create("recipient");
       await store.setLink("sender", {
         apiBase: "https://api.vapinetwork.ai",
         clientId: "rename-race",
@@ -1460,8 +1458,8 @@ describe("wallet store", () => {
     async () => {
       const home = await makeHome();
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
-      await store.create("source", PASSPHRASE);
+      await store.create("main");
+      await store.create("source");
 
       let releaseTarget!: () => void;
       const targetGate = new Promise<void>((resolve) => {
@@ -1511,7 +1509,7 @@ describe("wallet store", () => {
       await removedLock;
       await expect(removing).resolves.toMatchObject({ name: "renamed" });
 
-      await store.create("busy", PASSPHRASE);
+      await store.create("busy");
       await withAccountMovementLock(home, "busy", undefined, async () => {
         await expect(store.remove("busy", { force: true })).rejects.toThrow(
           "Account busy is busy with another capital movement. Wait for it to finish, then retry vapi accounts remove busy.",
@@ -1541,8 +1539,8 @@ describe("wallet store", () => {
     async () => {
       const home = await makeHome();
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
-      await store.importKey("agent", PASSPHRASE, PRIVATE_KEY, { label: "Claude" });
+      await store.create("main");
+      await store.importKey("agent", PRIVATE_KEY, { label: "Claude" });
       const entry = store.entry("agent");
 
       await expect(store.remove("main")).rejects.toThrow(
@@ -1590,8 +1588,8 @@ describe("wallet store", () => {
   it("keeps the vault key of an in-flight vault change when the same store reloads concurrently", async () => {
     const home = await makeHome();
     const store = await openStore(home);
-    await store.create("main", PASSPHRASE);
-    await store.create("agent", PASSPHRASE);
+    await store.create("main");
+    await store.create("agent");
 
     const removed = await store.remove("agent", {
       balanceReader: async () => {
@@ -1608,8 +1606,8 @@ describe("wallet store", () => {
   it("restores an account when the store reloads just after vault acquisition", async () => {
     const home = await makeHome();
     const store = await openStore(home);
-    await store.create("main", PASSPHRASE, { phrase: TEST_PHRASE });
-    await store.importKey("agent", PASSPHRASE, PRIVATE_KEY);
+    await store.create("main", { phrase: TEST_PHRASE });
+    await store.importKey("agent", PRIVATE_KEY);
     await store.remove("agent", { force: true });
 
     const internals = store as unknown as {
@@ -1636,8 +1634,8 @@ describe("wallet store", () => {
   it("keeps the restore key until reinstatement finishes after a reload", async () => {
     const home = await makeHome();
     const store = await openStore(home);
-    await store.create("main", PASSPHRASE);
-    const { account } = await store.create("agent", PASSPHRASE);
+    await store.create("main");
+    const { account } = await store.create("agent");
     await store.remove("agent", { force: true });
     await store.reload();
 
@@ -1659,9 +1657,9 @@ describe("wallet store", () => {
     async () => {
       const home = await makeHome();
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
-      await store.create("swarm-account", PASSPHRASE);
-      await store.create("movement-account", PASSPHRASE);
+      await store.create("main");
+      await store.create("swarm-account");
+      await store.create("movement-account");
       await mkdir(join(home, "swarms"), { recursive: true });
       await writeFile(
         join(home, "swarms", "team.json"),
@@ -1690,9 +1688,9 @@ describe("wallet store", () => {
     async () => {
       const home = await makeHome();
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
-      await store.create("swarm-source", PASSPHRASE);
-      await store.create("movement-source", PASSPHRASE);
+      await store.create("main");
+      await store.create("swarm-source");
+      await store.create("movement-source");
       await mkdir(join(home, "swarms"), { recursive: true });
       await writeFile(
         join(home, "swarms", "team.json"),
@@ -1721,11 +1719,11 @@ describe("wallet store", () => {
     async () => {
       const home = await makeHome();
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
-      await store.create("remove-sender", PASSPHRASE);
-      await store.create("rename-recipient", PASSPHRASE);
-      await store.create("rename-sender", PASSPHRASE);
-      await store.create("remove-recipient", PASSPHRASE);
+      await store.create("main");
+      await store.create("remove-sender");
+      await store.create("rename-recipient");
+      await store.create("rename-sender");
+      await store.create("remove-recipient");
       await writeUnfinishedMovement(home, "remove-sender", "rename-recipient", {
         status: "failed",
         retryable: false,
@@ -1754,9 +1752,9 @@ describe("wallet store", () => {
     async () => {
       const home = await makeHome();
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
-      const sender = await store.create("signed-sender", PASSPHRASE);
-      const recipient = await store.create("signed-recipient", PASSPHRASE);
+      await store.create("main");
+      const sender = await store.create("signed-sender");
+      const recipient = await store.create("signed-recipient");
       await writeUnfinishedMovement(home, "signed-sender", "signed-recipient", {
         status: "failed",
         retryable: false,
@@ -1812,9 +1810,9 @@ describe("wallet store", () => {
     async () => {
       const home = await makeHome();
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
-      await store.create("restored-sender", PASSPHRASE);
-      await store.create("restored-recipient", PASSPHRASE);
+      await store.create("main");
+      await store.create("restored-sender");
+      await store.create("restored-recipient");
       await writeUnfinishedMovement(home, "restored-sender", "restored-recipient", {
         status: "failed",
         retryable: false,
@@ -1838,10 +1836,10 @@ describe("wallet store", () => {
     async (operation) => {
       const home = await makeHome();
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
-      await store.create("coordinator", PASSPHRASE);
-      await store.create("alpha", PASSPHRASE);
-      await store.create("bravo", PASSPHRASE);
+      await store.create("main");
+      await store.create("coordinator");
+      await store.create("alpha");
+      await store.create("bravo");
       const directory = join(home, "movements");
       const movementPath = join(directory, "mv_multisender.json");
       await mkdir(directory, { recursive: true });
@@ -1895,9 +1893,9 @@ describe("wallet store", () => {
     async (operation) => {
       const home = await makeHome();
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
-      await store.create("sender", PASSPHRASE);
-      await store.create("replacement", PASSPHRASE);
+      await store.create("main");
+      await store.create("sender");
+      await store.create("replacement");
       await writeUnfinishedMovement(home, "sender", "replacement", { status: "cancelled" });
 
       if (operation === "remove") {
@@ -1916,10 +1914,10 @@ describe("wallet store", () => {
     async () => {
       const home = await makeHome();
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
-      await store.create("sender", PASSPHRASE);
-      await store.create("recipient", PASSPHRASE);
-      await store.create("spare", PASSPHRASE);
+      await store.create("main");
+      await store.create("sender");
+      await store.create("recipient");
+      await store.create("spare");
       await writeUnfinishedMovement(home, "sender", "recipient", {
         status: "failed",
         retryable: true,
@@ -1951,8 +1949,8 @@ describe("wallet store", () => {
       const home = await makeHome();
       const now = new Date("2026-09-28T12:00:00.000Z");
       const store = await openStore(home, { now: () => now });
-      await store.create("main", PASSPHRASE);
-      await store.importKey("agent", PASSPHRASE, PRIVATE_KEY);
+      await store.create("main");
+      await store.importKey("agent", PRIVATE_KEY);
       const blockedPath = join(home, "wallets", ".trash", `agent-${now.toISOString()}.json`);
       await mkdir(blockedPath, { recursive: true });
 
@@ -1974,15 +1972,15 @@ describe("wallet store", () => {
     async () => {
       const home = await makeHome();
       const store = await openStore(home);
-      await store.create("main", PASSPHRASE);
-      const agent = await store.create("agent", PASSPHRASE);
+      await store.create("main");
+      const agent = await store.create("agent");
       const vaultPath = join(home, "vault.json");
       const legacyVault = JSON.parse(await readFile(vaultPath, "utf8")) as Record<string, unknown>;
       delete legacyVault.nextDerivedIndex;
       await writeFile(vaultPath, `${JSON.stringify(legacyVault, null, 2)}\n`, { mode: 0o600 });
 
       await store.remove("agent", { force: true });
-      await store.create("other", PASSPHRASE);
+      await store.create("other");
       await expect(store.restore("agent")).resolves.toMatchObject({ name: "agent" });
 
       expect((await store.unlock("agent", PASSPHRASE)).address).toBe(agent.account.address);
