@@ -276,13 +276,20 @@ function nextActions(
       ? [nextLine("vapi setup", `link ${selected.name} to your owner wallet`)]
       : []),
     nextLine("vapi pay <ref> --max 0.02", `pay an API from ${selected.name}`),
-    nextLine('vapi router chat "hello"', `talk to a model on ${selected.name}'s allowance`),
+    nextLine(
+      'vapi router chat --model <id> "hello"',
+      `talk to a model on ${selected.name}'s allowance`,
+    ),
     nextLine("vapi accounts add <name>", "add an account"),
   ];
 }
 
+/** Width of the command column in `next`; the longest hint is `vapi router chat --model <id> "hello"`. */
+const NEXT_COMMAND_WIDTH = 37;
+
 function nextLine(command: string, description: string): string {
-  return command.padEnd(34) + description;
+  // Two spaces always separate the columns, even if a hint outgrows the width.
+  return `${command.padEnd(NEXT_COMMAND_WIDTH)}  ${description}`;
 }
 
 function stripTrailingSlash(value: string): string {

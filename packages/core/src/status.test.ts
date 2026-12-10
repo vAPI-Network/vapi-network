@@ -112,7 +112,7 @@ function deps(home: string, wallets: WalletStore, overrides: Partial<StatusDeps>
 }
 
 function nextLine(command: string, description: string): string {
-  return command.padEnd(34) + description;
+  return `${command.padEnd(37)}  ${description}`;
 }
 
 describe("buildStatus", () => {
@@ -209,7 +209,7 @@ describe("buildStatus", () => {
       unfinishedMovements: [],
       next: [
         nextLine("vapi pay <ref> --max 0.02", "pay an API from main"),
-        nextLine('vapi router chat "hello"', "talk to a model on main's allowance"),
+        nextLine('vapi router chat --model <id> "hello"', "talk to a model on main's allowance"),
         nextLine("vapi accounts add <name>", "add an account"),
       ],
     });

@@ -432,13 +432,13 @@ Accounts
   account-1 *  0xf39F…2266   0.00 USDC    Router today —   caps $0.10 / $1.00 per day   ceiling 5 USDC   not linked
 
 Next
-  vapi setup                        link account-1 to your owner wallet
-  vapi pay <ref> --max 0.02         pay an API from account-1
-  vapi router chat "hello"          talk to a model on account-1's allowance
-  vapi accounts add <name>          add an account
+  vapi setup                             link account-1 to your owner wallet
+  vapi pay <ref> --max 0.02              pay an API from account-1
+  vapi router chat --model <id> "hello"  talk to a model on account-1's allowance
+  vapi accounts add <name>               add an account
 ```
 
-Choose whether to link the account when setup asks. The `vapi router chat` hint needs a model id. Run it as `vapi router chat --model <id> "hello"` and list the ids with `vapi router models`.
+Choose whether to link the account when setup asks. List the model ids for the `vapi router chat` hint with `vapi router models`.
 
 ## Agents and secrets / audit log
 

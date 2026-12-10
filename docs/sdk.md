@@ -23,12 +23,12 @@ only for an agent account you created, as in the
 no wallet.
 
 ```ts
-import { createVapiClient, type core } from "vapi-network";
+import { createVapiClient } from "vapi-network";
 
 const vapi = await createVapiClient();
 
 // Works without a link. Search also returns service offers and open requests.
-const hits = (await vapi.call.search("Base DEX volume")) as core.MarketplaceHit[];
+const hits = await vapi.call.search("Base DEX volume");
 let picked: { ref: string; contract: Awaited<ReturnType<typeof vapi.call.inspect>> } | undefined;
 for (const hit of hits) {
   if (hit.kind !== "api") continue;
@@ -180,9 +180,8 @@ payments use the class imported directly from `@vapi-network/core`.
 import { core } from "vapi-network";
 
 try {
-  const [listing] = (await vapi.call.search("weather")) as Array<{
-    ref: string;
-  }>;
+  const listing = (await vapi.call.search("weather")).find((hit) => hit.kind === "api");
+  if (listing === undefined) throw new Error("No API listing found.");
   await vapi.call.pay({ id: listing.ref, maxPriceUsd: 0.05 });
 } catch (error) {
   if (!(error instanceof core.SpendCapExceededError)) throw error;
