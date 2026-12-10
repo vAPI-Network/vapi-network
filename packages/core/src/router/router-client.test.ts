@@ -1670,6 +1670,37 @@ describe("routerChat", () => {
 });
 
 describe("buyRouterBalance", () => {
+  it.each([
+    {
+      label: "per-call",
+      caps: { perCallAtomic: "4999999", perDayAtomic: "50000000" },
+      cap: "per_call",
+      command: "vapi accounts caps main --per-call 5",
+    },
+    {
+      label: "per-day",
+      caps: { perCallAtomic: "50000000", perDayAtomic: "4999999" },
+      cap: "per_day",
+      command: "vapi accounts caps main --per-day 5",
+    },
+  ])(
+    "refuses a tier above the $label cap before any request or reservation",
+    async ({ caps, cap, command }) => {
+      const fetchImpl = vi.fn<typeof fetch>();
+      const deps = await linkedDeps(fetchImpl);
+
+      const failure = await buyRouterBalance({ ...deps, ...refillOptions(deps.wallets, caps) }, 5)
+        .then(() => undefined)
+        .catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(SpendCapExceededError);
+      expect(failure).toMatchObject({ cap, amountUsd: "5", wallet: "main", command });
+      expect((failure as Error).message).toContain(command);
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(deps.wallets.entry("main")?.routerPendingPurchase).toBeUndefined();
+    },
+  );
+
   it("refuses a Router top-up after the remote allowance expires", async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const deps = await linkedDeps(fetchImpl);

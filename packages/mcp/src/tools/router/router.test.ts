@@ -539,24 +539,41 @@ describe("vAPI Router MCP tools", () => {
   ] as const)(
     "refuses a Router balance purchase when the daily cap is %s without paying or fetching",
     async (_case, perDayAtomic, usd) => {
-      const buyRouterBalance = vi.fn<NonNullable<RouterOverrides["buyRouterBalance"]>>();
-      const { server, store, fetchImpl } = await routerServer({ buyRouterBalance });
+      const { server, store, fetchImpl } = await routerServer();
       await store.setSpendCaps("main", { perCallAtomic: "50000000", perDayAtomic });
 
       const result = await server.callTool({ name: "router.buy", arguments: { usd } });
 
       expect(result.isError).toBe(true);
-      expect(JSON.stringify(result.content)).toContain("vapi wallet caps main");
-      expect(buyRouterBalance).not.toHaveBeenCalled();
+      expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+        code: "spend_cap_exceeded",
+        cap: "per_day",
+        command: `vapi accounts caps main --per-day ${usd}`,
+      });
       expect(fetchImpl).not.toHaveBeenCalled();
       expectPublicValue(result);
       await server.close();
     },
   );
 
-  it("reloads the wallet's daily cap before an MCP purchase", async () => {
-    const buyRouterBalance = vi.fn<NonNullable<RouterOverrides["buyRouterBalance"]>>();
-    const { server, store, fetchImpl, vaultSecrets } = await routerServer({ buyRouterBalance });
+  it("refuses a tier above the per-call cap without paying or fetching", async () => {
+    const { server, store, fetchImpl } = await routerServer();
+    await store.setSpendCaps("main", { perCallAtomic: "1000000", perDayAtomic: "50000000" });
+
+    const result = await server.callTool({ name: "router.buy", arguments: { usd: 5 } });
+
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+      code: "spend_cap_exceeded",
+      cap: "per_call",
+      command: "vapi accounts caps main --per-call 5",
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await server.close();
+  });
+
+  it("reloads the wallet's caps before an MCP purchase", async () => {
+    const { server, store, fetchImpl, vaultSecrets } = await routerServer();
     await store.setSpendCaps("main", {
       perCallAtomic: "50000000",
       perDayAtomic: "50000000",
@@ -567,8 +584,7 @@ describe("vAPI Router MCP tools", () => {
     const result = await server.callTool({ name: "router.buy", arguments: { usd: 1 } });
 
     expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toContain("vapi wallet caps main");
-    expect(buyRouterBalance).not.toHaveBeenCalled();
+    expect(JSON.stringify(result.content)).toContain("vapi accounts caps main");
     expect(fetchImpl).not.toHaveBeenCalled();
     await server.close();
   });

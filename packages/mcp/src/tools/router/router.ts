@@ -1,5 +1,10 @@
 import type { SecretStore, VapiConfig, VapiPaymentAccount, WalletStore } from "@vapi-network/core";
-import { spendCapsForWallet, swarmRunRefillSchema, walletNameSchema } from "@vapi-network/core";
+import {
+  ROUTER_TOPUP_TIERS,
+  spendCapsForWallet,
+  swarmRunRefillSchema,
+  walletNameSchema,
+} from "@vapi-network/core";
 import {
   buyRouterBalance,
   listRouterModels,
@@ -70,8 +75,10 @@ const routerChatInputShape = {
 
 const routerChatInputSchema = z.strictObject(routerChatInputShape);
 
+const [firstTier, ...otherTiers] = ROUTER_TOPUP_TIERS;
+
 const routerBuyInputShape = {
-  usd: z.union([z.literal(1), z.literal(5), z.literal(20), z.literal(50)]),
+  usd: z.union([z.literal(firstTier), ...otherTiers.map((tier) => z.literal(tier))]),
   ...walletArgument,
 };
 
@@ -212,24 +219,13 @@ export function createRouterTools(options: RouterToolsOptions): {
       if (options.wallets === undefined) {
         throw new Error("No wallet store is available, so no linked wallet can be selected.");
       }
+      // Reload so the purchase sees caps changed by another process; core checks the tier against them.
       await options.wallets.reload();
       const wallet = options.session.resolve(parsed.wallet);
-      const caps = options.wallets.entry(wallet.name)?.spendCaps;
-      const requiredAtomic = BigInt(parsed.usd) * 1_000_000n;
-      if (
-        caps === undefined ||
-        BigInt(caps.perDayAtomic) === 0n ||
-        BigInt(caps.perDayAtomic) < requiredAtomic
-      ) {
-        throw new Error(
-          `Wallet ${wallet.name} needs a daily spend cap of at least $${parsed.usd} before it can buy Router balance. Set it with vapi wallet caps ${wallet.name} --per-day ${parsed.usd}.`,
-        );
-      }
-
       const selected = await options.session.payment(wallet.name);
       if (selected.spendCaps === undefined) {
         throw new Error(
-          `Wallet ${wallet.name} has no resolved spend caps. Set them with vapi wallet caps ${wallet.name}.`,
+          `Wallet ${wallet.name} has no resolved spend caps. Set them with vapi accounts caps ${wallet.name}.`,
         );
       }
       const result = await buyBalance(
