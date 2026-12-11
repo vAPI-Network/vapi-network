@@ -33,7 +33,7 @@ reports/              what vapi report writes
 | `VAPI_KEYSTORE_PASSWORD`     | Legacy keystore passphrase; deprecated alias for a vault password                                                                |
 | `VAPI_API_KEY`               | Registry key for human publishing or CI; overrides the OS secret store and config fallback                                       |
 | `VAPI_NO_SECRETS`            | Set to `1` to refuse recovery phrase and private key exports                                                                     |
-| `VAPI_DEVICE`                | Override the device name sent with account link requests                                                                         |
+| `VAPI_DEVICE`                | One-run override for the device name used in account links, swarm records, and cloud backups                                     |
 | `VAPI_DOCS_URL`              | Override the public documentation origin                                                                                         |
 | `VAPI_NO_UPDATE_CHECK`       | Set to `1` to disable the interactive npm update check                                                                           |
 | `VAPI_ARC_GAS_HEADROOM_USDC` | Reserve a non-negative USDC amount (up to 6 decimals) for gas during Arc sweeps; defaults to `0.05`                              |
@@ -47,7 +47,7 @@ reports/              what vapi report writes
 | `registryFallbacks`            | Optional pairs of service and ranked discovery URLs                                   |
 | `networks`                     | Network-keyed RPC URLs, USDC addresses, optional deposit guidance and EIP-712 domains |
 | `spendCaps`                    | Legacy fallback caps; current account caps live in `wallets.json`                     |
-| `device`                       | Device name for account linking                                                       |
+| `device`                       | Persistent device name used in account links, swarm records, and cloud backups        |
 | `allowPrivateNetwork`          | Allow private destinations for a development registry; defaults to false              |
 | `tasksEscrowFactoryOverrides`  | Trusted escrow factory by chain ID for legacy Tasks V1                                |
 | `tasksEscrowDurationOverrides` | Trusted work and review durations by chain ID for legacy Tasks V1                     |
