@@ -41,7 +41,7 @@ import {
 import type { WalletName } from "../wallet/wallet-name.js";
 import type { TaskFundingApproval } from "./actions.js";
 import type { TasksChainOptions } from "./chain-options.js";
-import { isCodedTasksRefusal, TasksClientError } from "./client.js";
+import { isCodedTasksRefusal, TasksClientError, type TasksClient } from "./client.js";
 import {
   TaskOperationError,
   taskRequest,
@@ -400,6 +400,20 @@ export async function executeTaskV2(context: TaskOperationContext, input: TaskV2
     }
     throw error;
   }
+}
+
+/**
+ * Read status after confirmation and preparation cleanup. A failed status read must leave
+ * the completed outcome intact. The marker indicates unavailable status without hosted details.
+ */
+async function refreshCompletedTask(getOrder: TasksClient["getOrder"], orderId: string) {
+  try {
+    const view = await getOrder(orderId);
+    if (view.workOrder.id === orderId) return { view, ...publicTaskV2Progress(view) };
+  } catch {
+    // Hosted errors can contain ballot data.
+  }
+  return { view: undefined, lifecycle: null, nextAction: null, statusRefreshed: false as const };
 }
 
 /** Exact hosted plans, durable signed bytes, and hosted finality. No ABI encoding occurs here. */
@@ -984,13 +998,16 @@ export function createTaskV2Executor(options: TasksChainOptions) {
               if (op.step !== finalStep)
                 fail("An approval alone cannot complete the requested action.");
               await pending.completePreparation(input.id, verb);
-              const fresh = await client.getOrder(input.id);
+              const { view: fresh, ...status } = await refreshCompletedTask(
+                (id) => client.getOrder(id),
+                input.id,
+              );
               return {
                 ok: true as const,
                 money,
                 orderId: result.orderId,
                 operation: publicTaskV2Operation(result.operation, secret),
-                ...publicTaskV2Progress(fresh),
+                ...status,
                 ...(action.action === "approve" || action.action === "finalize"
                   ? releaseTaskShare(result, fresh, input.id, action.i)
                   : {}),
@@ -1259,8 +1276,16 @@ export async function recoverTaskV2(
             pending.completeBountyEntryPreparation!(input.id, step, input.operationId, actor),
           );
       }
-      const view = await hosted(() => context.client.getOrder(input.id));
-      return { ...publicTaskV2Recovery(response, input.step), ...publicTaskV2Progress(view) };
+      const { lifecycle, nextAction, statusRefreshed } = await refreshCompletedTask(
+        (id) => context.client.getOrder(id),
+        input.id,
+      );
+      return {
+        ...publicTaskV2Recovery(response, input.step),
+        lifecycle,
+        nextAction,
+        ...(statusRefreshed === false ? { statusRefreshed } : {}),
+      };
     }
     await (
       context.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))

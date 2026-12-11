@@ -28,6 +28,7 @@ import {
   taskId,
   taskIndexTimeout,
   taskOutput,
+  taskStatusRefreshLines,
   waitAfterPoolAction,
 } from "./task-context.js";
 import { parseArguments, UsageError } from "../../args.js";
@@ -152,7 +153,10 @@ export async function taskV2Command(
     io.stdout(
       json
         ? JSON.stringify({ command: "task status", ...result })
-        : `Operation ${operationId}: ${result.operation?.state ?? "abandoned"}.`,
+        : [
+            `Operation ${operationId}: ${result.operation?.state ?? "abandoned"}.`,
+            ...taskStatusRefreshLines(id, result, result.operation?.state === "confirmed"),
+          ].join("\n"),
     );
     return;
   }
@@ -401,5 +405,6 @@ export async function taskV2Command(
   );
   if (!json && verb === "release" && result.ok && "share" in result)
     for (const line of taskShareLines(result.share)) io.stdout(line);
+  if (!json) for (const line of taskStatusRefreshLines(id, result)) io.stdout(line);
   return result.ok ? undefined : "approval" in result ? 3 : 2;
 }

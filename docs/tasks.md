@@ -474,9 +474,12 @@ the CLI accepts `--yes` under the existing policy rules.
 
 Human output shows gross · fee · net before signing. JSON stdout contains one
 result; the money line goes to stderr and the result includes `money`,
-`lifecycle`, `nextAction`, and the operation ID/state. For running orders the fee
-comes from the hosted immutable V2 snapshot. Missing required money data refuses
-the action. Stable hosted errors such as `v2_writes_disabled`,
+`lifecycle`, `nextAction`, and the operation ID/state. If the status read after
+confirmation fails, the step stays confirmed and the result includes
+`statusRefreshed: false` with `lifecycle` and `nextAction` set to `null`. Run
+`vapi task show <id>` to read the status and avoid repeating the confirmed step.
+For running orders the fee comes from the hosted immutable V2 snapshot.
+Missing required money data refuses the action. Stable hosted errors such as `v2_writes_disabled`,
 `chain_preflight_unavailable`, `v2_binding_mismatch`,
 `v2_funding_snapshot_unavailable` and `v1_order` retain their codes.
 
@@ -492,6 +495,9 @@ never prints a completion line on that path. `status --operation --step` resumes
 hosted recovery scans; a prepared result means rerun the original action to sign
 the remaining plan. Abandon scans until the API permits abandonment or returns a
 recovered operation. It never clears local signed bytes or spend reservations.
+If the status read after recovery or abandon fails, the result retains the
+recovery outcome and includes `statusRefreshed: false` with `lifecycle` and
+`nextAction` set to `null`. Run `vapi task show <id>` to read the status.
 
 The corresponding local tools are `tasks.milestone {id,action,i,proof?,reason?}`,
 `tasks.cancel {id,scope}`, `tasks.award {id,worker|winners}`,

@@ -16,7 +16,7 @@ import { registeredAgentProfileSchema } from "@vapi-network/mcp";
 
 import { parseArguments, UsageError } from "../../args.js";
 import { getEnvironment, type CliDependencies, type CliIo } from "../../cli-context.js";
-import { signedIn, taskContext } from "./task-context.js";
+import { signedIn, taskContext, taskStatusRefreshLines } from "./task-context.js";
 
 type Parsed = ReturnType<typeof parseArguments>;
 
@@ -151,7 +151,7 @@ export async function taskJuryCommand(
   io.stdout(
     json
       ? JSON.stringify({ command: `task ${verb}`, wallet: target.name, ...result })
-      : lines.join("\n"),
+      : [...lines, ...taskStatusRefreshLines(id!, result)].join("\n"),
   );
   return result.ok ? undefined : "approval" in result ? 3 : 2;
 }

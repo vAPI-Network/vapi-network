@@ -95,6 +95,7 @@ import {
   taskIndexTimeout,
   taskOutput,
   taskRequest,
+  taskStatusRefreshLines,
   waitAfterPoolAction,
   type TaskContext,
 } from "./task-context.js";
@@ -657,6 +658,7 @@ async function taskCommandInner(
           v2Funding.ok
             ? "Hosted funding confirmed."
             : "Funding requires policy approval or was refused.",
+          ...taskStatusRefreshLines(orderId, v2Funding),
         ],
       );
       return v2Funding.ok ? undefined : "approval" in v2Funding ? 3 : 2;
