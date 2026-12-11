@@ -109,7 +109,7 @@ export async function startDeviceLink(args: {
     "agent link request",
     args.timeoutMs ?? START_DEVICE_LINK_TIMEOUT_MS,
     (signal) => requestDeviceLink(args, scopes, signal),
-    { signal: args.signal, timeoutReason: "The agent link start timed out." },
+    { signal: args.signal, timeoutReason: "The agent link start timed out.", unrefTimer: true },
   );
 }
 
@@ -688,13 +688,15 @@ async function withAgentDeadline<T>(
     signal?: AbortSignal | undefined;
     controller?: AbortController | undefined;
     timeoutReason?: string;
+    unrefTimer?: boolean;
   },
 ): Promise<T> {
   const timedOut = new Error(options.timeoutReason ?? `The ${request} timed out.`);
   // Revocation shares its controller with the refresh so both deadlines abort the same signal.
   const deadline = options.controller ?? new AbortController();
   const timer = setTimeout(() => deadline.abort(timedOut), timeoutMs);
-  timer.unref();
+  // A stalled refresh needs to reject and release its credential locks before Node exits.
+  if (options.unrefTimer) timer.unref();
   const signal =
     options.signal === undefined
       ? deadline.signal

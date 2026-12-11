@@ -1323,7 +1323,7 @@ describe("agentAccessToken", () => {
     2_000,
   );
 
-  it("arms the deadline inside the credential lock and clears it before storing rotated tokens", async () => {
+  it("keeps the deadline referenced under the credential lock and clears it before storing rotated tokens", async () => {
     const args = await expiredLink();
     const locked = deferred();
     const release = deferred();
@@ -1342,15 +1342,18 @@ describe("agentAccessToken", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const waiting = deferred();
     const schedule = setTimeout;
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
     const timerSpy = vi
       .spyOn(globalThis, "setTimeout")
       .mockImplementation((callback, delay, ...args) => {
         const timer = schedule(callback, delay, ...args);
         if (delay === 20) waiting.resolve();
+        if (delay === 1_000) deadlineTimer = timer;
         return timer;
       });
     let fetchSignal: AbortSignal | null | undefined;
     let timersDuringRequest: number | undefined;
+    let deadlineReferenced: boolean | undefined;
     let heldLocks: string[] = [];
     const refresh = agentAccessToken({
       ...args,
@@ -1358,6 +1361,7 @@ describe("agentAccessToken", () => {
       fetchImpl: async (_input, init) => {
         fetchSignal = init?.signal;
         timersDuringRequest = vi.getTimerCount();
+        deadlineReferenced = deadlineTimer?.hasRef();
         heldLocks = (await readdir(args.home)).filter((name) => name.endsWith(".agent-link.lock"));
         return Response.json({
           access_token: "rotated-access",
@@ -1375,6 +1379,7 @@ describe("agentAccessToken", () => {
       await expect(refresh).resolves.toBe("rotated-access");
       expect(timersWhileWaiting).toBe(1); // Only the lock poll is scheduled.
       expect(timersDuringRequest).toBe(1);
+      expect(deadlineReferenced).toBe(true);
       expect(heldLocks).toHaveLength(1);
       expect(timersDuringStore).toBe(0);
       expect(fetchSignal?.aborted).toBe(false);
