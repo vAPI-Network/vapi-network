@@ -2801,6 +2801,39 @@ describe("hosted-prepared V2 participant tools", () => {
       });
     },
   );
+  it.each([undefined, false] as const)(
+    "preserves the V2 action refresh marker in both payloads (statusRefreshed %s)",
+    async (statusRefreshed) => {
+      const executeV2 = vi.fn().mockResolvedValue({
+        ok: true,
+        orderId: ID,
+        operation: { id: ESCROW, state: "confirmed" },
+        lifecycle: null,
+        nextAction: null,
+        ...(statusRefreshed === false ? { statusRefreshed } : {}),
+      });
+      const { server } = await watchServer({
+        client: {} as TasksClient,
+        chain: { ...missingTasksChain, executeV2 },
+        now: () => new Date(NOW),
+      });
+      const result = await server.callTool({
+        name: "tasks.milestone",
+        arguments: { id: ID, action: "approve", i: 0 },
+      });
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        ok: true,
+        operation: { state: "confirmed" },
+      });
+      const text = JSON.parse((result.content as Array<{ text: string }>)[0]!.text);
+      expect(text).toEqual(result.structuredContent);
+      if (statusRefreshed === false)
+        expect(result.structuredContent).toHaveProperty("statusRefreshed", false);
+      else expect(result.structuredContent).not.toHaveProperty("statusRefreshed");
+    },
+  );
+
   it.each([
     { action: "commit" as const, proposalId: ESCROW },
     { action: "commit" as const },
@@ -3127,6 +3160,11 @@ describe("V2 jury and reviewer tools", () => {
         value: "0",
       },
     };
+    const getOrder = vi.fn(async () => ({
+      workOrder: { id: ID },
+      lifecycle: null,
+      nextAction: null,
+    }));
     const { server } = await watchServer({
       client: {
         operationV2: vi.fn(async () => ({
@@ -3136,7 +3174,7 @@ describe("V2 jury and reviewer tools", () => {
           scanComplete: true,
           debug: echo,
         })),
-        getOrder: vi.fn(async () => ({ workOrder: { id: ID }, lifecycle: null, nextAction: null })),
+        getOrder,
       } as unknown as TasksClient,
       chain: fake.chain,
       now: () => new Date(NOW),
@@ -3168,6 +3206,24 @@ describe("V2 jury and reviewer tools", () => {
       operation: { plan: { data: "[redacted: reveal calldata]" } },
     });
     expect(leaks(status)).toBe(false);
+    expect(status.structuredContent).not.toHaveProperty("statusRefreshed");
+    getOrder.mockRejectedValueOnce(new Error(`refresh echo ${SALT}`));
+    const unavailable = await server.callTool({
+      name: "tasks.status",
+      arguments: { id: ID, operationId: ESCROW, step: "v2-reveal-vote" },
+    });
+    expect(unavailable.isError).not.toBe(true);
+    expect(unavailable.structuredContent).toMatchObject({
+      recovered: false,
+      operation: { state: "prepared" },
+      statusRefreshed: false,
+      lifecycle: null,
+      nextAction: null,
+    });
+    expect(JSON.parse((unavailable.content as Array<{ text: string }>)[0]!.text)).toEqual(
+      unavailable.structuredContent,
+    );
+    expect(leaks(unavailable)).toBe(false);
   });
 
   it("validates jury and vote arguments before any signing", async () => {

@@ -263,6 +263,13 @@ export async function taskRequest<T>(
   );
 }
 
+export function taskStatusRefreshLines(id: string, result: object, confirmed = true): string[] {
+  if (!("statusRefreshed" in result) || result.statusRefreshed !== false) return [];
+  return [
+    `${confirmed ? "The step is confirmed. " : ""}Task status could not be read. Run vapi task show ${id}.`,
+  ];
+}
+
 export function taskOutput(
   io: CliIo,
   json: boolean,

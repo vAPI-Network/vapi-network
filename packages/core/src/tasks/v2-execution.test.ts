@@ -598,7 +598,85 @@ describe("recorded T11 operation boundaries", () => {
 });
 
 describe("local V2 execution", () => {
-  it.each(["refreshed milestone", "operation milestone"] as const)(
+  it.each([
+    ["a 503", new TasksClientError("http", "status unavailable", 503)],
+    ["a non-client error", new TypeError("malformed order view")],
+    ["an order mismatch", undefined],
+  ] as const)("keeps funding confirmed after %s in the status refresh", async (_label, error) => {
+    const baseline = await fixture("v2-fund");
+    const baselineResult = await baseline.execute({ ...baseline.input, write: { action: "fund" } });
+    expect(baselineResult).toMatchObject({
+      ok: true,
+      lifecycle: baseline.view.lifecycle,
+      nextAction: baseline.view.nextAction,
+    });
+    expect(baselineResult).not.toHaveProperty("statusRefreshed");
+
+    const f = await fixture("v2-fund");
+    const complete = vi.spyOn(f.pending, "completePreparation");
+    f.client.getOrder.mockResolvedValueOnce(f.view);
+    if (error) f.client.getOrder.mockRejectedValueOnce(error);
+    else
+      f.client.getOrder.mockResolvedValueOnce({
+        ...f.view,
+        workOrder: { ...f.view.workOrder, id: V2_WRITE_OPERATION },
+      });
+    const result = f.execute({ ...f.input, write: { action: "fund" } });
+    await expect(result).resolves.toMatchObject({
+      ok: true,
+      money: { gross: { baseUnits: "100000000" } },
+      orderId: V2_WRITE_ORDER,
+      operation: { state: "confirmed" },
+      lifecycle: null,
+      nextAction: null,
+      statusRefreshed: false,
+    });
+    expect(f.client.getOrder).toHaveBeenCalledTimes(2);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(f.rpc.sendRawTransaction).toHaveBeenCalledTimes(1);
+    expect(complete.mock.invocationCallOrder[0]).toBeLessThan(
+      f.client.getOrder.mock.invocationCallOrder[1]!,
+    );
+    const ledger = await readSpendLedger(f.input.ledgerPath, f.options.now!(), f.input.wallet);
+    expect(ledger.spentAtomic).toBe("100000000");
+    expect(ledger).toEqual(
+      await readSpendLedger(
+        baseline.input.ledgerPath,
+        baseline.options.now!(),
+        baseline.input.wallet,
+      ),
+    );
+  });
+
+  it("still rejects when only the funding approval is confirmed", async () => {
+    const f = await fixture("v2-approve-usdc");
+    f.prepared.operation.plan.to = USDC;
+    f.prepared.operation.plan.data = encodeFunctionData({
+      abi: parseAbi(["function approve(address,uint256) returns (bool)"]),
+      functionName: "approve",
+      args: [state.escrow, 100000000n],
+    });
+    const complete = vi.spyOn(f.pending, "completePreparation");
+    await expect(f.execute({ ...f.input, write: { action: "fund" } })).rejects.toThrow(
+      "An approval alone cannot complete the requested action.",
+    );
+    expect(complete).not.toHaveBeenCalled();
+    expect(f.client.getOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it("still rejects if completing the preparation fails", async () => {
+    const f = await fixture();
+    vi.spyOn(f.pending, "completePreparation").mockRejectedValueOnce(new Error("disk unavailable"));
+    await expect(f.execute(f.input)).rejects.toMatchObject({ code: "chain_error" });
+    expect(f.rpc.sendRawTransaction).toHaveBeenCalledTimes(1);
+    expect(f.client.getOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    "refreshed milestone",
+    "operation milestone",
+    "operation milestone without status",
+  ] as const)(
     "returns only documented share fields from the confirmed release's %s",
     async (source) => {
       const f = await fixture();
@@ -634,8 +712,11 @@ describe("local V2 execution", () => {
           ],
         },
       };
-      f.client.getOrder.mockResolvedValueOnce(f.view).mockResolvedValueOnce(refreshed);
-      if (source === "operation milestone") {
+      f.client.getOrder.mockResolvedValueOnce(f.view);
+      if (source === "operation milestone without status")
+        f.client.getOrder.mockRejectedValueOnce(new TypeError("status unavailable"));
+      else f.client.getOrder.mockResolvedValueOnce(refreshed);
+      if (source !== "refreshed milestone") {
         const respond = f.client.operationV2.getMockImplementation()!;
         f.client.operationV2.mockImplementation(async (id, mode, body) => {
           const response = await respond(id, mode, body);
@@ -644,6 +725,9 @@ describe("local V2 execution", () => {
       }
       const result = await f.execute(f.input);
       expect(result).toMatchObject({ ok: true, operation: { state: "confirmed" } });
+      if (source === "operation milestone without status")
+        expect(result).toMatchObject({ statusRefreshed: false, lifecycle: null, nextAction: null });
+      else expect(result).not.toHaveProperty("statusRefreshed");
       expect("share" in result && result.share).toEqual(share);
       expect("shareVariants" in result && result.shareVariants).toEqual(shareVariants);
       expect(f.client.getOrder).toHaveBeenCalledTimes(2);
@@ -916,6 +1000,47 @@ describe("local V2 execution", () => {
       }),
     ).rejects.toThrow("another task");
   });
+  it.each(["503", "other order", "success"] as const)(
+    "returns completed recovery when the status refresh gives %s",
+    async (refresh) => {
+      const f = await fixture();
+      f.client.operationV2.mockResolvedValue({
+        ...v2WriteConfirmed,
+        recovered: true,
+        scanComplete: true,
+      });
+      if (refresh === "503")
+        f.client.getOrder.mockRejectedValueOnce(
+          new TasksClientError("http", "status unavailable", 503),
+        );
+      else if (refresh === "other order")
+        f.client.getOrder.mockResolvedValueOnce({
+          ...f.view,
+          workOrder: { ...f.view.workOrder, id: V2_WRITE_OPERATION },
+        });
+      const result = await recoverTaskV2(
+        {
+          client: f.options.client,
+          chain: missingTasksChain,
+          randomUUID: () => V2_WRITE_OPERATION,
+          baseUrl: "https://tasks.example",
+          signInHint: "test",
+        },
+        { id: V2_WRITE_ORDER, operationId: V2_WRITE_OPERATION, step: "v2-approve" },
+      );
+      expect(result).toMatchObject({ recovered: true, operation: { state: "confirmed" } });
+      if (refresh === "success") {
+        expect(result).toMatchObject({
+          lifecycle: f.view.lifecycle,
+          nextAction: f.view.nextAction,
+        });
+        expect(result).not.toHaveProperty("statusRefreshed");
+      } else {
+        expect(result).toMatchObject({ statusRefreshed: false, lifecycle: null, nextAction: null });
+      }
+      expect(f.client.getOrder).toHaveBeenCalledTimes(1);
+    },
+  );
   it("keeps an old adapter on the V1 path without making a V2 request", async () => {
     const getOrder = vi.fn();
     expect(

@@ -1086,32 +1086,66 @@ describe("hosted echoes on vote paths", () => {
     expect(leaks(direct), JSON.stringify(direct)).toBe(false);
   });
 
-  it("sanitizes an echoed order refresh failure during recovery and abandon", async () => {
-    const { f, prepared } = await splitBallot();
-    f.client.operationV2.mockImplementation((async (_id: string, mode: string) =>
-      mode === "abandon"
-        ? { orderId: V2_WRITE_ORDER, outcome: "abandoned", operation: null }
-        : { ...prepared, recovered: true, scanComplete: true }) as never);
-    for (const failure of [
-      () => new TasksClientError("http", `order ${JSON.stringify(ECHO)}`, 409, SALT.slice(2)),
-      () => new Error(`fetch failed: response ${JSON.stringify(ECHO)}`),
-    ])
-      for (const [step, code] of [
-        ["v2-reveal-vote", "v2_vote_rejected"],
-        ["v2-approve", "v2_recovery_failed"],
-      ] as const)
-        for (const abandon of [false, true]) {
-          f.client.getOrder.mockRejectedValueOnce(failure());
-          const error = await recoverTaskV2(f.context, {
-            id: V2_WRITE_ORDER,
-            operationId: V2_WRITE_OPERATION,
-            step,
-            abandon,
-          }).catch((caught: unknown) => caught);
-          expect(error, `${step} ${abandon}`).toMatchObject({ code });
-          expect(leaks(errorView(error)), `${step} ${abandon}`).toBe(false);
-        }
+  it("keeps a reveal confirmed without exposing the failed refresh response", async () => {
+    const { f } = await splitBallot();
+    f.client.getOrder.mockClear();
+    f.client.getOrder
+      .mockResolvedValueOnce(f.order) // Open the local ballot for this case.
+      .mockResolvedValueOnce(f.order) // Verify the prepared write.
+      .mockRejectedValueOnce(
+        new TasksClientError("http", `refresh echo ${SALT}`, 503, `refresh echo ${SALT}`),
+      );
+    const result = await runTaskV2Vote(f.context, { ...f.base, i: 0, action: "reveal" });
+    expect(result).toMatchObject({
+      ok: true,
+      operation: { state: "confirmed" },
+      statusRefreshed: false,
+      lifecycle: null,
+      nextAction: null,
+    });
+    expect(f.client.getOrder).toHaveBeenCalledTimes(3);
+    expect(f.rpc.sendRawTransaction).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(result)).not.toContain("refresh echo");
+    expect(leaks(result)).toBe(false);
   });
+
+  it.each([false, true])(
+    "keeps a secret recovery result after a failed refresh (abandon %s)",
+    async (abandon) => {
+      const { f, prepared } = await splitBallot();
+      f.client.getOrder.mockClear();
+      f.client.operationV2.mockResolvedValue(
+        (abandon
+          ? { orderId: V2_WRITE_ORDER, outcome: "abandoned", operation: null }
+          : {
+              ...prepared,
+              recovered: true,
+              scanComplete: true,
+              operation: { ...prepared.operation, state: "confirmed" },
+            }) as never,
+      );
+      f.client.getOrder.mockRejectedValueOnce(
+        new TasksClientError("http", `refresh echo ${SALT}`, 503, `refresh echo ${SALT}`),
+      );
+      const result = await recoverTaskV2(f.context, {
+        id: V2_WRITE_ORDER,
+        operationId: V2_WRITE_OPERATION,
+        step: "v2-reveal-vote",
+        abandon,
+      });
+      expect(result).toMatchObject({
+        ...(abandon
+          ? { outcome: "abandoned" }
+          : { recovered: true, operation: { state: "confirmed" } }),
+        statusRefreshed: false,
+        lifecycle: null,
+        nextAction: null,
+      });
+      expect(f.client.getOrder).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(result)).not.toContain("refresh echo");
+      expect(leaks(result)).toBe(false);
+    },
+  );
 
   it("sanitizes an echoed recovery or abandon failure when a non-secret step is named", async () => {
     const { f } = await splitBallot();
@@ -1154,6 +1188,17 @@ describe("V2 jury, bond and owed steps", () => {
       { code: "evidence_window_open" },
     );
     expect(f.client.prepareV2).not.toHaveBeenCalled();
+  });
+
+  it("carries the failed status refresh through a confirmed jury draw", async () => {
+    const f = await fixture();
+    f.chain.caseStates = [3];
+    f.client.getOrder
+      .mockResolvedValueOnce(f.order)
+      .mockRejectedValueOnce(new Error("unavailable"));
+    const result = await runTaskV2Jury(f.context, { ...f.base, i: 0, step: "draw" });
+    expect(result).toMatchObject({ ok: true, rounds: 1, statusRefreshed: false });
+    expect(f.client.getOrder).toHaveBeenCalledTimes(2);
   });
 
   it("runs draw without moving USDC", async () => {

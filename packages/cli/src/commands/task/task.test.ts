@@ -5296,6 +5296,41 @@ describe("Tasks V2 jury and reviewer verbs", () => {
     expect(leaks(failed.stdout.join("\n") + failed.stderr.join("\n"))).toBe(false);
   });
 
+  it.each(["confirmed", "abandoned"] as const)(
+    "reports %s recovery when the task status could not be read",
+    async (state) => {
+      const getOrder = vi.fn().mockRejectedValue(new Error("status unavailable"));
+      const { dependencies } = await fixture(
+        true,
+        fakeClient({
+          getOrder,
+          operationV2: vi.fn(async () =>
+            state === "confirmed"
+              ? { orderId: ID, operation: v2TestOperation(), recovered: true, scanComplete: true }
+              : { orderId: ID, outcome: "abandoned" as const, operation: null },
+          ),
+        }),
+      );
+      const args = ["status", ID, "--operation", KEY, "--step", "v2-approve"];
+      if (state === "abandoned") args.push("--abandon");
+      const human = await invoke(args, dependencies, false);
+      expect(human.code).toBe(0);
+      expect(human.stdout.join("\n")).toBe(
+        [
+          `Operation ${KEY}: ${state}.`,
+          `${state === "confirmed" ? "The step is confirmed. " : ""}Task status could not be read. Run vapi task show ${ID}.`,
+        ].join("\n"),
+      );
+      const json = await invoke(args, dependencies);
+      expect(json.code).toBe(0);
+      expect(json.value).toMatchObject({
+        statusRefreshed: false,
+        lifecycle: null,
+        nextAction: null,
+      });
+    },
+  );
+
   it("redacts a recovered prepared reveal in task status JSON", async () => {
     const operation = {
       ...v2TestOperation(),
@@ -6547,36 +6582,46 @@ describe("pool result contract", () => {
     },
   );
 
-  it("keeps confirmed operation progress when the order refresh after post funding fails", async () => {
-    const { f, getOrder, view, submitted, operationV2, sign, signTyped, send } =
-      await submittedPoolFunding();
-    let confirmed = false;
-    operationV2.mockReset().mockImplementation(async () => {
-      confirmed = true;
-      return { ...submitted, operation: { ...submitted.operation, state: "confirmed" } };
-    });
-    getOrder.mockImplementation(async () => {
-      if (confirmed)
-        throw new TasksClientError("http", "Order refresh unavailable", 503, "order_unavailable");
-      return view;
-    });
-    const result = await invoke(poolPost, f.dependencies);
-    expect(result.code).toBe(1);
-    expect(result.value).toMatchObject({
-      ok: false,
-      workOrder: { id: ID },
-      error: {
-        code: "order_unavailable",
-        operation: { id: submitted.operation.id, step: "v2-fund", state: "confirmed" },
-      },
-      funding: { state: "unknown" },
-      next: { command: `vapi task show ${ID}` },
-    });
-    expect(operationV2).toHaveBeenCalledOnce();
-    expect(sign).not.toHaveBeenCalled();
-    expect(signTyped).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-  });
+  it.each([true, false])(
+    "keeps post funding confirmed when the status refresh fails (JSON %s)",
+    async (json) => {
+      const { f, getOrder, view, submitted, operationV2, sign, signTyped, send } =
+        await submittedPoolFunding();
+      let confirmed = false;
+      operationV2.mockReset().mockImplementation(async () => {
+        confirmed = true;
+        return { ...submitted, operation: { ...submitted.operation, state: "confirmed" } };
+      });
+      getOrder.mockImplementation(async () => {
+        if (confirmed)
+          throw new TasksClientError("http", "Order refresh unavailable", 503, "order_unavailable");
+        return view;
+      });
+      const result = await invoke(poolPost, f.dependencies, json);
+      expect(result.code).toBe(0);
+      if (json) {
+        expect(result.value).toMatchObject({
+          ok: true,
+          workOrder: { id: ID },
+          operation: { id: submitted.operation.id, step: "v2-fund", state: "confirmed" },
+          lifecycle: null,
+          nextAction: null,
+          statusRefreshed: false,
+          funding: { ok: true, statusRefreshed: false },
+        });
+      } else {
+        expect(result.stdout.slice(-2)).toEqual([
+          "Hosted funding confirmed.",
+          `The step is confirmed. Task status could not be read. Run vapi task show ${ID}.`,
+        ]);
+        expect(result.stdout.join("\n")).not.toContain("Next action");
+      }
+      expect(operationV2).toHaveBeenCalledOnce();
+      expect(sign).not.toHaveBeenCalled();
+      expect(signTyped).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
 
   it("resumes a failed post's saved funding under its original key without creating another task or paying again", async () => {
     const {
@@ -7252,54 +7297,64 @@ describe("task share cards and visibility", () => {
     },
   );
 
-  it("prints a V2 release card from the existing result without reading again", async () => {
-    const view = order();
-    view.workOrder.terms = {
-      shape: "task",
-      milestones: [
-        {
-          index: 1,
-          amountBaseUnits: "100000000",
-          acceptance: "A useful delivery",
-          deadlineAt: "2026-10-15T12:00:00.000Z",
-        },
-      ],
-    };
-    const operation = v2TestOperation();
-    const getOrder = vi.fn(async () => view);
-    const { dependencies } = await fixture(
-      true,
-      fakeClient({
-        getOrder,
-        prepareV2: vi.fn(async () => ({ orderId: ID, operation })),
-      }),
-    );
-    dependencies.tasks!.chain = fakeChain({
-      executeV2: vi.fn(async () => ({
-        ok: true as const,
-        orderId: ID,
-        operation,
-        money: v2TestMoney(),
-        lifecycle: null,
-        nextAction: null,
-        share,
-        shareVariants,
-      })),
-    });
-    const human = await invoke(["release", ID], dependencies, false);
-    expect(human.code).toBe(0);
-    expect(human.stdout.slice(-3)).toEqual([
-      `Hosted confirmed for task ${ID}.`,
-      String.raw`Just paid 5 USDC.\nSecond line`,
-      share.receiptUrl,
-    ]);
-    expect(getOrder).toHaveBeenCalledTimes(2);
-    expect((await invoke(["release", ID], dependencies)).value).toMatchObject({
-      share,
-      shareVariants,
-    });
-    expect(getOrder).toHaveBeenCalledTimes(4);
-  });
+  it.each([undefined, false] as const)(
+    "prints a V2 release card without reading again (statusRefreshed %s)",
+    async (statusRefreshed) => {
+      const view = order();
+      view.workOrder.terms = {
+        shape: "task",
+        milestones: [
+          {
+            index: 1,
+            amountBaseUnits: "100000000",
+            acceptance: "A useful delivery",
+            deadlineAt: "2026-10-15T12:00:00.000Z",
+          },
+        ],
+      };
+      const operation = v2TestOperation();
+      const getOrder = vi.fn(async () => view);
+      const { dependencies } = await fixture(
+        true,
+        fakeClient({
+          getOrder,
+          prepareV2: vi.fn(async () => ({ orderId: ID, operation })),
+        }),
+      );
+      dependencies.tasks!.chain = fakeChain({
+        executeV2: vi.fn(async () => ({
+          ok: true as const,
+          orderId: ID,
+          operation,
+          money: v2TestMoney(),
+          lifecycle: null,
+          nextAction: null,
+          share,
+          shareVariants,
+          ...(statusRefreshed === false ? { statusRefreshed } : {}),
+        })),
+      });
+      const human = await invoke(["release", ID], dependencies, false);
+      expect(human.code).toBe(0);
+      const lines = [
+        `Hosted confirmed for task ${ID}.`,
+        String.raw`Just paid 5 USDC.\nSecond line`,
+        share.receiptUrl,
+        ...(statusRefreshed === false
+          ? [`The step is confirmed. Task status could not be read. Run vapi task show ${ID}.`]
+          : []),
+      ];
+      expect(human.stdout.slice(-lines.length)).toEqual(lines);
+      expect(human.stdout.join("\n")).not.toContain("Next action");
+      expect(getOrder).toHaveBeenCalledTimes(2);
+      const json = await invoke(["release", ID], dependencies);
+      expect(json.code).toBe(0);
+      expect(json.value).toMatchObject({ share, shareVariants });
+      if (statusRefreshed === false) expect(json.value).toHaveProperty("statusRefreshed", false);
+      else expect(json.value).not.toHaveProperty("statusRefreshed");
+      expect(getOrder).toHaveBeenCalledTimes(4);
+    },
+  );
 
   it("shows cards only for resolved milestones and keeps nested JSON", async () => {
     const settled = milestoneOrder({ milestoneState: "released", resolution: "release" });

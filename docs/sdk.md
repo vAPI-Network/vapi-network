@@ -244,6 +244,9 @@ The bundled distribution exports them through its `tasks` namespace; `createVapi
 | Guardian readiness                                               | `readTaskV2ReviewerStatus`                                                                |
 | Recover or abandon an operation                                  | `recoverTaskV2`                                                                           |
 
+If the task status read fails after `executeTaskV2` confirms a step or `recoverTaskV2` returns a recovery outcome, the result includes `statusRefreshed: false` with `lifecycle` and `nextAction` set to `null`.
+Read the task separately with `showTask` and avoid repeating a confirmed step.
+
 Chain 8453 resolves through `getTrustedTasksV2Deployment` without operator overrides.
 Base Sepolia still requires a complete explicit override and emits an untrusted-override notice.
 See [Tasks](./tasks.md) for contract addresses, launch windows and Guardian requirements.

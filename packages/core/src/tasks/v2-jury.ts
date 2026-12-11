@@ -513,6 +513,7 @@ function publicVoteResult(
     ...(typeof result.operationState === "string" ? { operationState: result.operationState } : {}),
     lifecycle: publicTaskLifecycle(result.lifecycle),
     nextAction: publicTaskNextAction(result.nextAction),
+    ...(result.statusRefreshed === false ? { statusRefreshed: false as const } : {}),
     ballot,
   };
 }
