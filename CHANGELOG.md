@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+## 0.19.0 - 2026-12-11
+
+Setup creates one wallet with optional account linking, the client covers more of Tasks (reward pool claims, bounty commits and award consent) and reads Stake status, and the experimental Railway runtime is removed so that no key leaves the machine.
+
 ### Breaking
 
 - `WalletStore.create(name, options)` and `WalletStore.importKey(name, privateKey, options)` no longer take a `passphrase` as their second argument. It has been ignored since vault accounts are encrypted with the device key. Drop the argument: `store.create(name, "", opts)` becomes `store.create(name, opts)`.
@@ -30,8 +34,7 @@ sentence under it is the summary shown on the
 - Bounty entrants can commit a stored signed entry and withdraw an active commitment onchain with `vapi task submit <id> --action commit` or `--action withdraw`, SDK `commitBountyEntryTask` and `withdrawBountyCommitmentTask`, and MCP `tasks.submit` with `action`. Both actions support V2 operation recovery and cost gas without moving USDC. When vAPI hides a bounty's private matching location from the entrant, so the escrow's terms hash cannot be checked, the client refuses with `bounty_terms_hidden` and signs nothing.
 - A Tasks poster can ask a worker with a pending offer to sign award consent from the client: `vapi task award <id> --worker <addr> --action request-consent`, SDK `requestAwardConsentTask` and MCP `tasks.award` with `action: "request-consent"`. It matches "Ask to sign" on the website, signs nothing and moves no money. A worker who was not invited directly can sign only after this request: the worker then runs `vapi task sign <id> --action award-consent` and the poster awards while that consent lasts (up to 30 minutes, never past the award cutoff). `vapi task pending` and MCP `tasks.pending` now list the `request-consent` and `sign-consent` prompts instead of dropping them.
 - A Tasks starter kit in `examples/tasks` runs the poster and worker sides of a task, a bounty and a pool from the CLI, SDK and local MCP. Each step prints what happened and the BaseScan link of any transaction sent.
-
-- Core exports `readBoundedBytes` and `ResponseTooLargeError`. They read a response body up to a byte limit and cancel the stream past it. The x402 challenge, SIWX, Solana RPC and docs readers, MCP `call.pay`/`call.read` and `vapi call check` now share them instead of seven copies of the same loop.
+- Core exports `readBoundedBytes` and `ResponseTooLargeError`. They read a response body up to a byte limit and cancel the stream past it. The x402 challenge, SIWX, Solana RPC and docs readers, MCP `call.pay`/`call.read` and `vapi check` now share them instead of seven copies of the same loop.
 - `vapi setup` accepts `--yes` to accept defaults, `--no-link` to keep the wallet local, and `--import` to import the first wallet through a hidden private-key prompt.
 - MCP `wallet.status` reads the active wallet's address, link state and Base USDC balance when available.
 - SDK `client.wallet.status()` reads the selected wallet's current address and link state.

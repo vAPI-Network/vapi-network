@@ -7,7 +7,7 @@ import { DEFAULT_REGISTRY_URL, getVapiPaths } from "./config.js";
 import { createPublicFetch, type LookupFn } from "./pay/net-guard.js";
 import { readReceipts } from "./pay/receipts.js";
 
-export const VAPI_CLIENT_VERSION = "0.18.1";
+export const VAPI_CLIENT_VERSION = "0.19.0";
 
 export type SupportSystemInfo = {
   platform: string;
