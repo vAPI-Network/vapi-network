@@ -31,6 +31,7 @@ import { safeTaskRetryAfter } from "./retry-after.js";
 import { terminalText } from "./terminal-text.js";
 import { TaskInputError, TaskOperationError } from "./task-errors.js";
 import {
+  boardQuerySchema,
   type EventsResponse,
   type GetOrderResponse,
   type PoolClaimProof,
@@ -275,6 +276,7 @@ export const TASK_LIMITS = {
   deliveryNoteMax: 32000,
   messageMin: 1,
   messageMax: 10000,
+  searchTypes: boardQuerySchema.shape.type.unwrap().options,
   searchTabs: ["trending", "new", "closing", "paid"],
   disputeEvidenceHash: /^0x[0-9a-fA-F]{64}$/u,
   uploadBytesMin: 1,

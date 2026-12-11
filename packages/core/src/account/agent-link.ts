@@ -51,6 +51,7 @@ export class AgentLinkError extends Error {
       | "expired_token"
       | "invalid_agent_signature"
       | "invalid_scope"
+      | "invalid_label"
       | "not_linked"
       | "http"
       | "invalid_response",
@@ -60,6 +61,8 @@ export class AgentLinkError extends Error {
     this.name = "AgentLinkError";
   }
 }
+
+const AGENT_LINK_LABEL_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 export const DEFAULT_AGENT_SCOPES = ["mcp:call", "router.use"] as const;
 
@@ -79,6 +82,15 @@ const START_DEVICE_LINK_TIMEOUT_MS = 20_000;
 const AGENT_TOKEN_REFRESH_TIMEOUT_MS = 20_000;
 const AGENT_TOKEN_REFRESH = "agent token refresh";
 
+export function validateAgentLinkLabel(label: string): void {
+  if (!AGENT_LINK_LABEL_PATTERN.test(label)) {
+    throw new AgentLinkError(
+      "invalid_label",
+      "The agent link label must use lowercase letters, digits and hyphens, start with a letter or digit, and be at most 32 characters. Pass --label with a valid label.",
+    );
+  }
+}
+
 export async function startDeviceLink(args: {
   apiBase: string;
   account: {
@@ -97,6 +109,7 @@ export async function startDeviceLink(args: {
   timeoutMs?: number;
   signal?: AbortSignal;
 }): Promise<DeviceLinkStart> {
+  validateAgentLinkLabel(args.label);
   if (args.device !== undefined && !DEVICE_NAME_PATTERN.test(args.device)) {
     throw new AgentLinkError("http", "The device name is invalid.");
   }

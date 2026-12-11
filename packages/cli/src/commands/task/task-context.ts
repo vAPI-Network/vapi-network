@@ -277,6 +277,7 @@ export function taskOutput(
   verb: string,
   value: object,
   lines: string[],
+  verbatimFields?: object,
 ): void {
   value = normalizeTaskV2Outcomes(value);
   lines = [...lines, ...taskV2OutcomeLines(value)];
@@ -286,6 +287,7 @@ export function taskOutput(
         command: `task ${verb}`,
         ...(context.target === undefined ? {} : { wallet: context.target.name }),
         ...value,
+        ...verbatimFields,
       }),
     );
     return;

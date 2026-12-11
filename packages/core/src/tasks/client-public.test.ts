@@ -230,6 +230,41 @@ describe("tasks client public reads", () => {
     expect(recorder.requests.every((request) => !request.headers.has("authorization"))).toBe(true);
   });
 
+  it.each(["offers", "all"] as const)(
+    "sends board type %s and preserves additive offer fields",
+    async (type) => {
+      const offer = {
+        id: "offer-1",
+        type: "offer" as const,
+        title: "Review an API",
+        description: "Check the API contract.",
+        network: "eip155:8453",
+        asset: "USDC",
+        packages: [
+          {
+            tier: "basic",
+            summary: "One endpoint",
+            priceBaseUnits: "1500000",
+            deliveryTimeSeconds: 86400,
+          },
+        ],
+        proofSpec: [],
+        skills: ["review"],
+        createdAt: "2026-10-08T12:00:00.000Z",
+        worker: { address: ADDRESS, score: null, countedOutcomes: 0 },
+        extra: { public: true },
+      };
+      const response = { ...board, offers: [offer] };
+      const recorder = recordedFetch(json(response));
+      const client = createTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch });
+
+      await expect(client.board({ type })).resolves.toEqual(response);
+      expect(recorder.requests.map((request) => request.url)).toEqual([
+        `https://tasks.example/api/board?type=${type}`,
+      ]);
+    },
+  );
+
   it("omits undefined public query values and credentials when no token exists", async () => {
     const recorder = recordedFetch(
       json(board),
@@ -239,7 +274,7 @@ describe("tasks client public reads", () => {
       json(earn),
     );
     const client = createTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch });
-    await client.board();
+    await expect(client.board()).resolves.toEqual(board);
     await client.feed();
     await client.publicTask(ID);
     await client.receipt(ESCROW);

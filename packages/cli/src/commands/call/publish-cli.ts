@@ -63,7 +63,7 @@ const PUBLISH_NEEDS_TERMINAL =
 /**
  * The provider side of the registry. `vapi publish <url>` probes, lets the
  * person choose, signs one payout line with the local wallet and creates the
- * listing; the three subcommands move it afterwards. Returns the exit code
+ * listing; status subcommands move it afterwards. Returns the exit code
  * itself, because a probe the registry refuses is a `2` with the registry's
  * own words rather than a thrown error.
  */
@@ -90,6 +90,17 @@ export async function publishCommand(
       argv.slice(1),
       "request_verification",
       "vapi publish verify-request <slug>",
+      json,
+      io,
+      dependencies,
+    );
+    return 0;
+  }
+  if (subcommand === "revise") {
+    await publishStatusCommand(
+      argv.slice(1),
+      "revise",
+      "vapi publish revise <slug>",
       json,
       io,
       dependencies,
@@ -416,7 +427,7 @@ function formatPublishedEndpoint(endpoint: PublishedEndpoint): string {
   return `  ${label.padEnd(7)} ${endpoint.name}\t${endpoint.method} ${endpoint.url}\t${detail}`;
 }
 
-/** Moves one listing through the registry's states: live, or up for review. */
+/** Updates one listing's status in the registry. */
 async function publishStatusCommand(
   argv: string[],
   action: ListingStatusAction,
@@ -781,6 +792,7 @@ function formatListingStatus(
       "vAPI reviews it; until then it stays out of the default search and is tagged [requested].",
     );
   }
+  if (action === "revise") lines.push("The rejected listing is back in draft.");
   return lines.join("\n");
 }
 

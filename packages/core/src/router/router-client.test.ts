@@ -2490,6 +2490,53 @@ describe("console Router endpoints", () => {
     });
   });
 
+  it("explains when stake status requires an agent link", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      expect(String(input)).toBe(`${API_BASE}/api/agents/self/stake`);
+      expect(init?.method).toBe("GET");
+      expect(new Headers(init?.headers).get("authorization")).toMatch(/^Bearer /u);
+      return Response.json({ error: "forbidden" }, { status: 403 });
+    });
+
+    await expect(stakeStatus(await linkedDeps(fetchImpl))).rejects.toMatchObject({
+      code: "http",
+      status: 403,
+      message:
+        "Stake status is read through an agent link. Link this wallet with vapi login (MCP: auth.link).",
+    });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["a proxy page", "<html>Forbidden</html>"],
+    ["another error code", JSON.stringify({ error: "other" })],
+    ["an oversized response", JSON.stringify({ error: "forbidden", padding: "x".repeat(5000) })],
+  ])("keeps the HTTP message for a stake 403 with %s", async (_case, body) => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(body, { status: 403 }));
+
+    await expect(stakeStatus(await linkedDeps(fetchImpl))).rejects.toMatchObject({
+      code: "http",
+      status: 403,
+      message: "The vAPI stake request returned HTTP 403.",
+    });
+  });
+
+  it("keeps the existing sign-in message on a stake 401", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) =>
+      String(input).endsWith("/oauth/token")
+        ? Response.json({ error: "invalid_grant" }, { status: 400 })
+        : Response.json({ error: "unauthorized" }, { status: 401 }),
+    );
+    await expect(stakeStatus(await linkedDeps(fetchImpl))).rejects.toMatchObject({
+      code: "not_linked",
+      message: AGENT_LINK_REVOKED_MESSAGE,
+    });
+    expect(fetchImpl.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual([
+      "/api/agents/self/stake",
+      "/oauth/token",
+    ]);
+  });
+
   it("projects owner stake into the public status in CLI JSON field order", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       expect(String(input)).toBe(`${API_BASE}/api/agents/self/stake`);

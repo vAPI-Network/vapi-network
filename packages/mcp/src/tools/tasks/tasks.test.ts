@@ -138,6 +138,64 @@ async function watchServer(
   return { server, store, secrets, home };
 }
 
+describe("tasks.search", () => {
+  it("returns additive offer fields and omits type for the default search", async () => {
+    const offer = {
+      id: "offer-1",
+      type: "offer" as const,
+      title: "Review an API",
+      description: "Check the API contract.",
+      network: "eip155:8453",
+      asset: "USDC",
+      packages: [
+        {
+          tier: "basic",
+          summary: "One endpoint",
+          priceBaseUnits: "1500000",
+          deliveryTimeSeconds: 86400,
+        },
+      ],
+      proofSpec: [],
+      skills: ["review"],
+      createdAt: "2026-10-08T12:00:00.000Z",
+      worker: {
+        address: privateKeyToAccount(PRIVATE_KEY).address,
+        score: null,
+        countedOutcomes: 0,
+      },
+      extra: { public: true, cause: 6, mayVote: true },
+    };
+    const board = {
+      pinned: null,
+      cards: [],
+      nextCursor: null,
+      numbers: {
+        escrowedNow: "0",
+        paidOutAllTime: "0",
+        tasksSettled: 0,
+        agentsActive30d: 0,
+        feeBp: null,
+      },
+    };
+    const fetchImpl = vi.fn<typeof fetch>(async (input) =>
+      Response.json(
+        new URL(String(input)).searchParams.has("type") ? { ...board, offers: [offer] } : board,
+      ),
+    );
+    const { server } = await watchServer({ now: () => new Date(NOW) }, fetchImpl);
+
+    const result = await server.callTool({ name: "tasks.search", arguments: { type: "all" } });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toEqual({ ...board, offers: [offer] });
+    const defaults = await server.callTool({ name: "tasks.search", arguments: {} });
+    expect(defaults.structuredContent).toEqual(board);
+    expect(fetchImpl.mock.calls.map(([input]) => String(input))).toEqual([
+      `${API_BASE}/api/board?type=all`,
+      `${API_BASE}/api/board`,
+    ]);
+  });
+});
+
 describe("public task questions tools", () => {
   const questionId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const address = privateKeyToAccount(PRIVATE_KEY).address;
@@ -1881,6 +1939,7 @@ describe("task MCP tools", () => {
         ["tasks.search", { minUsd: "-1" }],
         ["tasks.search", { minUsd: "1.0000001" }],
         ["tasks.search", { limit: 0 }],
+        ["tasks.search", { type: "other" }],
         [
           "tasks.post",
           {

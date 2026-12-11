@@ -40,6 +40,25 @@ afterEach(async () => {
 });
 
 describe("auth.link", () => {
+  it("rejects a hosted-invalid label before fetching", async () => {
+    const { server, fetchImpl } = await authServer();
+    const result = await server.callTool({
+      name: "auth.link",
+      arguments: { label: "release-smoke-0.19.0" },
+    });
+    expect(result).toEqual({
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: "The agent link label must use lowercase letters, digits and hyphens, start with a letter or digit, and be at most 32 characters. Pass --label with a valid label.",
+        },
+      ],
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await server.close();
+  });
+
   it("returns one reusable public code, requests only default scopes, and never exposes a secret", async () => {
     const pending = deferred<LinkResult>();
     const startDeviceLink = vi.fn<StartDeviceLink>(async () => deviceStart());

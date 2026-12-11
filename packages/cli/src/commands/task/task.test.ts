@@ -1177,6 +1177,65 @@ describe("vapi task", () => {
     expect(result.value!.pinned).toBeNull();
   });
 
+  it("renders service offers safely and keeps hosted offer fields in JSON", async () => {
+    const offer = {
+      id: "offer-1",
+      type: "offer" as const,
+      title: "Review\u001b[31m an API\nnow",
+      description: "Check the API contract.",
+      network: "eip155:8453",
+      asset: "USDC",
+      packages: [
+        {
+          tier: "basic",
+          summary: "One endpoint",
+          priceBaseUnits: "1500000",
+          deliveryTimeSeconds: 86400,
+        },
+      ],
+      proofSpec: [],
+      skills: ["review"],
+      createdAt: "2026-10-08T12:00:00.000Z",
+      worker: { address: ADDRESS, score: null, countedOutcomes: 0 },
+      extra: { public: true, cause: 6, mayVote: true },
+    };
+    const client = fakeClient();
+    const board = { ...(await client.board()), pinned: null, cards: [], offers: [offer] };
+    const fetchImpl = vi.fn<typeof fetch>(async () => Response.json(board));
+    const { dependencies, store } = await fixture(
+      false,
+      createTasksClient({
+        baseUrl: "https://tasks.example",
+        fetch: fetchImpl,
+      }),
+    );
+    const args = ["search", "--type", "offers"];
+
+    const human = await invoke(args, dependencies, false);
+    expect(human.code).toBe(0);
+    expect(human.stdout).toEqual([
+      `Wallet: worker (${await store.readAddress("worker")})`,
+      "Service offers",
+      `offer-1 · Review\\u001b[31m an API\\nnow · ${ADDRESS} · basic: 1500000 USDC base units`,
+    ]);
+
+    const json = await invoke(args, dependencies);
+    expect(json.code).toBe(0);
+    expect(json.value?.offers).toEqual([offer]);
+    expect(fetchImpl.mock.calls.map(([input]) => String(input))).toEqual([
+      "https://tasks.example/api/board?type=offers",
+      "https://tasks.example/api/board?type=offers",
+    ]);
+
+    const invalid = await invoke(["search", "--type", "other"], dependencies);
+    expect(invalid.code).toBe(1);
+    expect(invalid.value?.error).toMatchObject({
+      code: "usage_error",
+      message: "--type must be tasks|offers|all.",
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it("uses each card's nullable fee and handles cards without an amount", async () => {
     const client = fakeClient();
     const board = await client.board();

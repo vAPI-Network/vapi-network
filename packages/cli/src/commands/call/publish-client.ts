@@ -26,7 +26,7 @@ export const PROBE_MODES = ["origin", "endpoint", "openapi"] as const;
 export type ProbeMode = (typeof PROBE_MODES)[number];
 
 /** The states `vapi publish` can ask a listing to move to. */
-export type ListingStatusAction = "activate" | "request_verification" | "suspend";
+export type ListingStatusAction = "activate" | "request_verification" | "revise" | "suspend";
 
 /** Payouts settle in USDC on Base, so the payout signature is bound to Base. */
 const PAYOUT_CHAIN_ID = "eip155:8453" as const;

@@ -110,7 +110,7 @@ import {
 import { TASK_POOL_ACCESS_OPTIONS, taskPoolAccessCommand } from "./task-pool-access.js";
 
 export const TASK_HELP = `Usage:
-  vapi task search [--open] [--min <usd>] [--tab trending|new|closing|paid] [--limit <n>] [--json]
+  vapi task search [--type tasks|offers|all] [--open] [--min <usd>] [--tab trending|new|closing|paid] [--limit <n>] [--json]
   vapi task show <id> [--account <name>] [--json]
   vapi task pending [--account <name>] [--json]
   vapi task checkin <id> --status on-track|blocked|need-input [--note <text>] [--link <url>] [--account <name>] [--json]
@@ -286,7 +286,7 @@ async function taskCommandInner(
         ? ["--counterparty"]
         : []),
       ...(verb === "search"
-        ? ["--min", "--tab", "--limit"]
+        ? ["--type", "--min", "--tab", "--limit"]
         : verb === "post"
           ? [
               "--title",
@@ -410,6 +410,7 @@ async function taskCommandInner(
     return await escrowTaskCommand(verb!, id!, parsed, json, io, dependencies, now);
   }
   if (verb === "search") {
+    const type = enumOption(parsed.one("--type"), TASK_LIMITS.searchTypes, "--type");
     const tab = parsed.one("--tab");
     if (tab !== undefined && !(TASK_LIMITS.searchTabs as readonly string[]).includes(tab))
       throw new UsageError("--tab must be trending, new, closing or paid.");
@@ -418,20 +419,53 @@ async function taskCommandInner(
       parsed.one("--min") === undefined ? undefined : usd(parsed.one("--min")!, "--min", true);
     const context = await taskContext(parsed, io, dependencies, true);
     const board = await searchTasks(context, {
+      ...(type === undefined ? {} : { type }),
       ...(tab === undefined ? {} : { tab: tab as (typeof TASK_LIMITS.searchTabs)[number] }),
       ...(limit === undefined ? {} : { limit }),
       ...(parsed.has("--open") ? { open: true } : {}),
       ...(min === undefined ? {} : { min }),
     });
-    const { cards, pinned } = board;
-    taskOutput(io, json, context, verb, { ...board, cards, pinned }, [
-      ...(pinned ? [`Pinned task: ${pinned.id} · ${pinned.title}`] : []),
-      ...cards.map(
-        (task) =>
-          `${task.id} · ${task.title} · ${task.amount === null ? "amount unavailable" : taskMoney(task.amount.gross, task.amount.feeBp).line} · ${task.state}`,
-      ),
-      ...(cards.length || pinned ? [] : ["No tasks found."]),
-    ]);
+    const { offers, ...tasks } = board;
+    const { cards, pinned } = tasks;
+    taskOutput(
+      io,
+      json,
+      context,
+      verb,
+      tasks,
+      [
+        ...(pinned
+          ? [
+              `Pinned task: ${terminalText(pinned.id, "label")} · ${terminalText(pinned.title, "label")}`,
+            ]
+          : []),
+        ...cards.map(
+          (task) =>
+            `${terminalText(task.id, "label")} · ${terminalText(task.title, "label")} · ${task.amount === null ? "amount unavailable" : taskMoney(task.amount.gross, task.amount.feeBp).line} · ${task.state}`,
+        ),
+        ...(cards.length || pinned || type === "offers" ? [] : ["No tasks found."]),
+        ...(offers?.length
+          ? [
+              "Service offers",
+              ...offers.map((offer) => {
+                const prices = offer.packages.map(
+                  ({ tier, priceBaseUnits }) =>
+                    `${terminalText(tier, "label")}: ${terminalText(priceBaseUnits, "label")} ${terminalText(offer.asset, "label")} base units`,
+                );
+                return [
+                  terminalText(offer.id, "label"),
+                  terminalText(offer.title, "label"),
+                  terminalText(offer.worker.address, "label"),
+                  ...prices,
+                ].join(" · ");
+              }),
+            ]
+          : type === "offers" || type === "all"
+            ? ["No service offers found."]
+            : []),
+      ],
+      offers === undefined ? undefined : { offers },
+    );
     return;
   }
   if (verb === "post") {
