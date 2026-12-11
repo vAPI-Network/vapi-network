@@ -208,19 +208,19 @@ export function tasksHttpError(
   const { message, plainText } = refusal;
   const { singleLine } = options;
   const bearerToken = options.bearerToken?.trim();
-  const protectMessage = status === 403 || singleLine;
-  const code =
-    protectMessage && bearerToken && refusal.code?.includes(bearerToken) ? undefined : refusal.code;
+  // A hosted refusal may echo the caller's bearer token on any status. It is never displayed.
+  const echoesToken = (text: string | undefined) =>
+    Boolean(bearerToken && text?.includes(bearerToken));
+  const code = echoesToken(refusal.code) ? undefined : refusal.code;
   const auth = status === 401 || (status === 403 && !code);
   const fullMessage = message || plainText || "";
   const mayEchoVote = !auth && (refusal.invalidCode || ECHOED_VOTE.test(fullMessage));
   let display = code ?? fallback;
   // Authentication bodies can include credentials. Check the full refusal before displaying it.
-  if (!auth) {
+  if (!auth && !echoesToken(fullMessage)) {
     if ((status === 403 && code) || singleLine) {
       const text = fullMessage || display;
-      if (!(bearerToken && text.includes(bearerToken)) && !/\bBearer\s+\S+/iu.test(text))
-        display = terminalText(text.slice(0, 300)).slice(0, 300);
+      if (!/\bBearer\s+\S+/iu.test(text)) display = terminalText(text.slice(0, 300)).slice(0, 300);
     } else {
       display = message || plainText?.replace(/\s+/gu, " ").trim().slice(0, 300) || fallback;
     }

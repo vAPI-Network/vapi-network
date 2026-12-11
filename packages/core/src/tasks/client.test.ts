@@ -5,6 +5,7 @@ import { missingTasksChain } from "./chain-port.js";
 import {
   createTasksClient,
   parseTasksRefusal,
+  tasksHttpError,
   TasksClientError,
   type TasksClient,
 } from "./client.js";
@@ -1112,6 +1113,36 @@ describe("public task questions", () => {
 });
 
 describe("tasks client errors and transport safety", () => {
+  it.each([
+    ["exact token in the message", 422, "secret-token", { message: "Echo: secret-token" }],
+    ["token configured with a newline", 422, "secret-token\n", { message: "Echo: secret-token" }],
+    ["plain text body", 500, " secret-token", "upstream said secret-token"],
+    ["token as the code", 409, "secret-token\n", { code: "secret-token", message: "Denied" }],
+    ["token in a legacy string error", 400, "secret-token", { error: "bad secret-token" }],
+  ] as const)(
+    "never shows an echoed bearer token on a refusal outside 403: %s",
+    (_name, status, bearerToken, body) => {
+      const raw = typeof body === "string" ? body : JSON.stringify(body);
+      const error = tasksHttpError(status, parseTasksRefusal(raw), `HTTP ${status}`, undefined, {
+        bearerToken,
+      });
+      expect(error.status).toBe(status);
+      expect(JSON.stringify([error.message, error.serverCode])).not.toContain("secret-token");
+    },
+  );
+
+  it("keeps an ordinary refusal message outside 403 when a bearer token is configured", () => {
+    const refusal = parseTasksRefusal(
+      JSON.stringify({ code: "invite_limit", message: "Too many codes" }),
+    );
+    for (const bearerToken of ["secret-token", "   ", ""])
+      expect(tasksHttpError(400, refusal, "HTTP 400", undefined, { bearerToken })).toMatchObject({
+        status: 400,
+        serverCode: "invite_limit",
+        message: "Too many codes",
+      });
+  });
+
   it("preserves Retry-After on retryable operation conflicts", async () => {
     const recorder = recordedFetch(
       json(
@@ -1833,7 +1864,7 @@ describe("plain show and status keep unrevealed ballots out (hosted echoes)", ()
   });
   const revealed = { reviewer: ADDRESS, outcome: 2, toWorker: SPLIT, revealed: true };
   const context = (fetch: typeof globalThis.fetch) => ({
-    client: createTasksClient({ baseUrl: "https://tasks.example", fetch, token: "t" }),
+    client: createTasksClient({ baseUrl: "https://tasks.example", fetch, token: "tasks-token" }),
     chain: missingTasksChain,
     baseUrl: "https://tasks.example",
     randomUUID: () => KEY,
