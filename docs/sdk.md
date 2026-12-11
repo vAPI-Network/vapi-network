@@ -68,6 +68,14 @@ for (const warning of purchase.warnings ?? []) console.warn(warning.message);
 
 Never repeat a purchase because of a warning; the receipt is the proof of payment.
 
+Use `client.stake.status()` with a linked wallet to read `owner`, `stake`,
+`stakeFormatted`, `computeTodayUsd` and `stakeUrl`. The method is read-only.
+Stake and unstake on the website at `stakeUrl`.
+
+```ts
+const stake = await vapi.stake.status();
+```
+
 Read the selected wallet's current address and link state with
 `client.wallet.status()`. It returns `{ name, address, linked, owner }`.
 The owner is `null` when the wallet has no link or the service reports a revoked

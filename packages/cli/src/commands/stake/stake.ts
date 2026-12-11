@@ -1,6 +1,5 @@
 import { activeAgentMarker } from "@vapi-network/core";
-import { ownerStake } from "@vapi-network/core/router-client";
-import { formatUnits } from "viem";
+import { STAKE_URL, stakeStatus } from "@vapi-network/core/router-client";
 
 import { UsageError, WALLET_OPTION, parseArguments } from "../../args.js";
 import { getEnvironment, type CliDependencies, type CliIo } from "../../cli-context.js";
@@ -8,8 +7,6 @@ import { openInBrowser } from "../../platform.js";
 import { withRouterError } from "../../require-link.js";
 import { routerDeps } from "../router/index.js";
 import { targetWallet } from "../../wallet-session.js";
-
-const STAKE_URL = "https://api.vapinetwork.ai/stake";
 
 export async function stakeCommand(
   argv: string[],
@@ -41,26 +38,17 @@ async function statusCommand(
     maximumPositionals: 0,
   });
   const target = await targetWallet(parsed, dependencies);
-  const readStake = dependencies.router?.ownerStake ?? ownerStake;
   const result = await withRouterError(
-    async () => readStake(await routerDeps(target, dependencies)),
+    async () =>
+      stakeStatus(await routerDeps(target, dependencies), dependencies.router?.ownerStake),
     { preserveRefill: false },
   );
-  const stakeFormatted = formatUnits(BigInt(result.stake), 18);
   if (json) {
-    io.stdout(
-      JSON.stringify({
-        owner: result.owner,
-        stake: result.stake,
-        stakeFormatted,
-        computeTodayUsd: result.computeTodayUsd,
-        stakeUrl: STAKE_URL,
-      }),
-    );
+    io.stdout(JSON.stringify(result));
     return;
   }
   io.stdout(
-    `Owner ${result.owner}  Stake ${stakeFormatted} vAPI  Compute today $${result.computeTodayUsd.toFixed(
+    `Owner ${result.owner}  Stake ${result.stakeFormatted} vAPI  Compute today $${result.computeTodayUsd.toFixed(
       2,
     )}`,
   );

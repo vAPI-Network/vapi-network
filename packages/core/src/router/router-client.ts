@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { z } from "zod";
-import { encodeFunctionData } from "viem";
+import { encodeFunctionData, formatUnits } from "viem";
 
 import {
   AGENT_LINK_REVOKED_MESSAGE,
@@ -1658,6 +1658,31 @@ export async function ownerStake(deps: RouterClientDeps): Promise<{
     stake: parsed.data.stake,
     computeTodayUsd: parsed.data.computeTodayUsd,
     stakeUrl: parsed.data.stakeUrl,
+  };
+}
+
+export const STAKE_URL = "https://api.vapinetwork.ai/stake";
+
+export type StakeStatus = {
+  owner: string;
+  stake: string;
+  stakeFormatted: string;
+  computeTodayUsd: number;
+  stakeUrl: string;
+};
+
+/** Returns read-only stake status. Staking and unstaking happen on the website. */
+export async function stakeStatus(
+  deps: RouterClientDeps,
+  read: typeof ownerStake = ownerStake,
+): Promise<StakeStatus> {
+  const { owner, stake, computeTodayUsd } = await read(deps);
+  return {
+    owner,
+    stake,
+    stakeFormatted: formatUnits(BigInt(stake), 18),
+    computeTodayUsd,
+    stakeUrl: STAKE_URL,
   };
 }
 

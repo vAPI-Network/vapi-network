@@ -38,8 +38,10 @@ import {
   routerChat,
   routerCredentials,
   routerUsage,
+  stakeStatus,
   type RouterClientDeps,
   type RouterTopupTier,
+  type StakeStatus,
 } from "@vapi-network/core/router-client";
 import {
   callService,
@@ -100,6 +102,10 @@ export type VapiClient = {
      */
     openai(): Promise<{ baseURL: string; apiKey: string }>;
   };
+  stake: {
+    /** Read-only. Staking and unstaking happen on the website at `stakeUrl`. */
+    status(): Promise<StakeStatus>;
+  };
   agent: {
     run(
       profileName: string,
@@ -114,7 +120,7 @@ export type VapiClient = {
   };
 };
 
-/** A wallet-bound SDK facade over vAPI Call, vAPI Router, and local agents. */
+/** A wallet-bound SDK facade over vAPI Call, Router, Stake and local agents. */
 export async function createVapiClient(options: VapiClientOptions = {}): Promise<VapiClient> {
   if (options.wallet !== undefined) warnWalletOption();
   const env = options.env ?? process.env;
@@ -309,6 +315,12 @@ export async function createVapiClient(options: VapiClientOptions = {}): Promise
         return await routerCredentials(deps);
       },
     },
+    stake: {
+      async status() {
+        await requireAccountLink();
+        return await stakeStatus(deps);
+      },
+    },
     agent: {
       async run(profileName, task, runOptions = {}) {
         await requireAccountLink();
@@ -400,6 +412,11 @@ function docsOnlyClient(docs: VapiClient["docs"]): VapiClient {
         return unavailable();
       },
       async openai() {
+        return unavailable();
+      },
+    },
+    stake: {
+      async status() {
         return unavailable();
       },
     },

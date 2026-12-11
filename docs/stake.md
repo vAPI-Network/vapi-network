@@ -46,6 +46,7 @@ vapi stake open --no-browser
 
 Compute belongs to the owner account and comes from its staked vAPI, counted at 00:00 UTC. An account with no stake has no Compute, and a linked agent cannot spend any. Each linked wallet spends Compute up to the allowance the owner set for it, then Router uses bought Router balance. [Reading `vapi router usage`](./router.md#reading-vapi-router-usage) explains each field.
 
-From an agent, the MCP tool `router.usage` returns the same stake next to the Router usage, as `stake.owner`, `stake.stake` and `stake.computeTodayUsd`. MCP has no tool that stakes or unstakes.
+MCP `stake.status` returns the same object as `vapi stake status --json`. The `router.usage` tool still shows stake alongside Router usage. Staking and unstaking happen on the website.
+The SDK method `client.stake.status()` returns the same object as `vapi stake status --json`.
 
 Stake also counts for Tasks reviewers. A vAPI Guardian needs 10,000 vAPI staked and a vAPI ID; [Tasks](./tasks.md#tasks-v2-on-base-mainnet) lists the other requirements.

@@ -50,6 +50,7 @@ export const TOOL_PRESENTATION: Readonly<Record<string, ToolPresentation>> = {
   "router.usage": { title: "Show Router usage", annotations: readOnly },
   "router.chat": { title: "Chat through the vAPI Router", annotations: destructive },
   "router.buy": { title: "Buy Router balance", annotations: destructive },
+  "stake.status": { title: "Show your stake", annotations: readOnly },
   "tasks.search": { title: "Browse tasks", annotations: readOnly },
   "tasks.show": { title: "Show a task", annotations: readOnly },
   "tasks.pending": { title: "List pending task actions", annotations: readOnly },
