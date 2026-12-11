@@ -2,6 +2,7 @@
  * Apache-2.0. Keep base-unit amounts as strings across every transport boundary.
  */
 import { z } from "zod";
+import { milestoneShareFields } from "./share.js";
 
 const amount = z.string().regex(/^[1-9][0-9]*$/u);
 const instant = z.iso.datetime();
@@ -202,6 +203,7 @@ const lifecycleOutcomeFields = {
   summary: z.string().optional(),
 };
 const lifecycleMilestone = z.looseObject({
+  ...milestoneShareFields,
   ...lifecycleOutcomeFields,
   id: z.string(),
   status: z.enum(["pending", "submitted", "released", "refunded", "disputed", "split"]),

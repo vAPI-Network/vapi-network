@@ -165,8 +165,8 @@ jq '.payment' eth.json
 
 ## Tasks
 
-Use `vapi task --help` for task verbs, including `post --fund`, `milestone`, `dispute` and `refund`.
-MCP exposes the matching `tasks.*` tools, including `tasks.post`, `tasks.milestone`, `tasks.dispute` and `tasks.refund`.
+Use `vapi task --help` for task verbs, including `post --fund`, `milestone`, `share`, `dispute` and `refund`.
+MCP exposes the matching `tasks.*` tools, including `tasks.post`, `tasks.milestone`, `tasks.share`, `tasks.dispute` and `tasks.refund`.
 Read [docs/tasks.md](https://github.com/vAPI-Network/vapi-network/blob/main/docs/tasks.md) for the full verb/tool table, Base mainnet launch rules, deployment overrides and recovery.
 
 Tasks V2 is live on Base mainnet (chain 8453). Solidproof signed off the audit on 23 November 2026. The platform fee is 0% at launch; the owner Safe may raise it to at most 20%. Each task and each pool budget is capped at 5,000 USDC. Disputes cost 10% of the milestone, with a 20 USDC minimum and 500 USDC maximum.

@@ -2,12 +2,18 @@ import { taskReadWithoutBallots } from "./v2-public.js";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import { missingTasksChain } from "./chain-port.js";
-import { createTasksClient, TasksClientError, type TasksClient } from "./client.js";
+import {
+  createTasksClient,
+  parseTasksRefusal,
+  TasksClientError,
+  type TasksClient,
+} from "./client.js";
 import { TaskOperationError } from "./operation-support.js";
 import { showTask, taskStatus } from "./operations.js";
 import { freezeScopeTerms } from "./scope-terms.js";
 import { tasksResponseSchemas } from "./types.js";
-import type { TaskNextAction } from "./v2.js";
+import { taskLifecycleSchema, type TaskNextAction } from "./v2.js";
+import { taskV2OperationResponseSchema } from "./v2-write.js";
 import type {
   CreateOrderInput,
   DeliverEscrowInput,
@@ -921,6 +927,7 @@ describe("tasks client recorded HTTP contract", () => {
       "reply",
       "resolveUnmatchedEscrow",
       "sendMessage",
+      "setShare",
       "signScope",
       "submit",
     ]);
@@ -2009,5 +2016,143 @@ describe("plain show and status keep unrevealed ballots out (hosted echoes)", ()
       lifecycle: null,
       nextAction: { action: "none" },
     });
+  });
+});
+
+describe("share transport", () => {
+  const variant = {
+    text: "Just got paid 5 USDC.",
+    imageUrl: "https://tasks.example/receipt/og.png",
+    receiptUrl: "https://tasks.example/receipt",
+  };
+  const share = { ...variant, role: "worker" };
+  const shareVariants = { worker: share, poster: { ...variant, text: "Just paid 5 USDC." } };
+
+  it.each([
+    { name: "valid", fields: { share, shareVariants }, expected: { share, shareVariants } },
+    { name: "absent", fields: {}, expected: {} },
+    {
+      name: "malformed",
+      fields: { share: { ...share, role: "outsider" }, shareVariants: [] },
+      expected: {},
+    },
+    {
+      name: "insecure",
+      fields: {
+        share: { ...share, receiptUrl: "http://tasks.example/receipt" },
+        shareVariants: {
+          ...shareVariants,
+          worker: { ...share, imageUrl: "https://user:secret@tasks.example" },
+        },
+      },
+      expected: {},
+    },
+  ])("parses milestone views with $name share fields", async ({ fields, expected }) => {
+    const recorder = recordedFetch(
+      json({
+        workOrder: {
+          ...privateOrder,
+          milestones: [{ ...milestone, state: "released", ...fields }],
+        },
+      }),
+    );
+    const result = await createTasksClient({
+      baseUrl: "https://tasks.example",
+      fetch: recorder.fetch,
+    }).getOrder(ID);
+    const milestones = result.workOrder.milestones;
+    expect(milestones).toEqual([{ ...milestone, state: "released", ...expected }]);
+    if (fields.share === undefined && Array.isArray(milestones))
+      expect(milestones[0]).not.toHaveProperty("share");
+  });
+
+  it("parses optional cards in escrow responses, V2 writes and V2 lifecycle milestones", () => {
+    const fields = { share, shareVariants };
+    expect(
+      tasksResponseSchemas.releaseEscrow.parse({
+        ...operation,
+        milestone: { ...operation.milestone, ...fields },
+      }).milestone,
+    ).toMatchObject(fields);
+
+    const v2 = {
+      orderId: ID,
+      operation: {
+        id: OTHER_ID,
+        kind: "tasks-v2-write",
+        state: "confirmed",
+        step: "v2-approve",
+        expectedActor: ADDRESS,
+        transactionHash: HASH,
+        plan: null,
+      },
+      milestone: { id: OTHER_ID, ...fields },
+    };
+    expect(taskV2OperationResponseSchema.parse(v2).milestone).toEqual(v2.milestone);
+    expect(taskV2OperationResponseSchema.parse({ ...v2, share: false }).share).toBeUndefined();
+
+    const lifecycle = {
+      shape: "task",
+      state: "Settled",
+      milestones: [{ id: OTHER_ID, status: "released", amountBaseUnits: "5000000", ...fields }],
+    };
+    expect(taskLifecycleSchema.parse(lifecycle)).toEqual(lifecycle);
+    expect(
+      taskLifecycleSchema.parse({
+        ...lifecycle,
+        milestones: [{ ...lifecycle.milestones[0], share: false, shareVariants: "old server" }],
+      }),
+    ).toMatchObject({ milestones: [{ id: OTHER_ID, share: undefined, shareVariants: undefined }] });
+  });
+
+  it("patches only the share setting with the poster bearer", async () => {
+    const recorder = recordedFetch(json({ share: { public: false } }));
+    const client = createTasksClient({
+      baseUrl: "https://tasks.example",
+      token: "poster",
+      fetch: recorder.fetch,
+    });
+    await expect(client.setShare(ID, { public: true })).resolves.toEqual({
+      share: { public: false },
+    });
+    const [request] = recorder.requests;
+    expect(request?.method).toBe("PATCH");
+    expect(request?.url).toBe(`https://tasks.example/v1/work-orders/${ID}`);
+    expect(request?.headers.get("authorization")).toBe("Bearer poster");
+    expect(request?.headers.has("idempotency-key")).toBe(false);
+    expect(await request?.text()).toBe('{"share":{"public":true}}');
+
+    const invalid = { public: true, other: true };
+    await expect(async () => client.setShare(ID, invalid)).rejects.toMatchObject({
+      code: "invalid_input",
+    });
+    expect(recorder.requests).toHaveLength(1);
+  });
+
+  it.each([
+    [{ code: "share_on_child_order", parentOrderId: OTHER_ID }, OTHER_ID],
+    [{ error: { code: "share_on_child_order", parentOrderId: OTHER_ID } }, OTHER_ID],
+    [
+      { parentOrderId: ID, error: { code: "share_on_child_order", parentOrderId: OTHER_ID } },
+      OTHER_ID,
+    ],
+    [{ parentOrderId: ID, error: { code: "share_on_child_order", parentOrderId: 42 } }, ID],
+    [{ code: "share_on_child_order", parentOrderId: "--public" }, undefined],
+  ])("exposes only validated parent order IDs from conflicts", async (body, parentOrderId) => {
+    const recorder = recordedFetch(Response.json(body, { status: 409 }));
+    const client = createTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch });
+    await expect(client.setShare(ID, { public: false })).rejects.toMatchObject({
+      status: 409,
+      serverCode: "share_on_child_order",
+      parentOrderId,
+    });
+  });
+
+  it("decodes a nested string parent ID before the flat field", () => {
+    expect(
+      parseTasksRefusal(
+        JSON.stringify({ parentOrderId: ID, error: { parentOrderId: "--public" } }),
+      ),
+    ).toMatchObject({ parentOrderId: "--public" });
   });
 });

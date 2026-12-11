@@ -16,6 +16,7 @@ sentence under it is the summary shown on the
 
 - `vapi task pool-allowlist` and MCP `tasks.pool-allowlist` read or replace a pool's private allowlist. SDK: `tasks.poolAllowlistTask`, `tasks.replacePoolAllowlistTask` and `tasks.editPoolAllowlistTask`.
 - `vapi task pool-invites` and MCP `tasks.pool-invites` list or create bearer invite codes. SDK: `tasks.poolInvitesTask` and `tasks.createPoolInvitesTask`. Both pool access commands require the poster's own sign-in. Agent links cannot manage allowlists or invites yet.
+- `vapi task release` and `vapi task show` display share cards for confirmed payouts with a public receipt. Posters can change visibility with `vapi task share` or `tasks.share`.
 
 ### Fixed
 

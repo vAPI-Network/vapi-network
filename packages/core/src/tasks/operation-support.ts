@@ -28,6 +28,7 @@ import {
 import type { PendingTransactions } from "./pending-transactions.js";
 import { parseFeeBp, taskMoney, type TaskMoney } from "./money.js";
 import { safeTaskRetryAfter } from "./retry-after.js";
+import { terminalText } from "./terminal-text.js";
 import { TaskInputError, TaskOperationError } from "./task-errors.js";
 import {
   type EventsResponse,
@@ -208,7 +209,9 @@ export async function taskRequest<T>(
       const retryAfter = safeTaskRetryAfter(refusal.retryAfter);
       throw new TaskOperationError(
         refusal.serverCode ?? (refusal.status ? `http_${refusal.status}` : refusal.code),
-        refusal.message,
+        route === "setShare" && refusal.status !== 403
+          ? terminalText(refusal.message)
+          : refusal.message,
         undefined,
         retryAfter === undefined ? chainOutcome : { ...chainOutcome, retryAfter },
       );

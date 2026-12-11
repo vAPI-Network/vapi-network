@@ -23,6 +23,7 @@ import {
   replyTaskInputSchema,
   submitInputSchema,
   tasksResponseSchemas,
+  taskShareSettingSchema,
 } from "./types.js";
 import type {
   AcceptProposalInput,
@@ -49,6 +50,8 @@ import type {
   SendMessageInput,
   SignScopeInput,
   TaskSubmissionInput,
+  TaskShareSetting,
+  SetTaskShareResponse,
   UploadFileInput,
 } from "./types.js";
 
@@ -133,6 +136,7 @@ export class TasksClientError extends Error {
     readonly questionId?: string,
     /** A public read must check for vote material even beyond the displayed text. */
     readonly mayEchoVote?: boolean,
+    readonly parentOrderId?: string,
   ) {
     super(message);
     this.name = "TasksClientError";
@@ -154,12 +158,14 @@ const serverErrorSchema = z.object({
       z.string(),
       z.object({
         code: z.string().optional().catch(undefined),
+        parentOrderId: z.string().optional().catch(undefined),
         message: z.string().optional().catch(undefined),
       }),
     ])
     .optional()
     .catch(undefined),
   code: z.string().optional().catch(undefined),
+  parentOrderId: z.string().optional().catch(undefined),
   message: z.string().optional().catch(undefined),
   status: z.number().int().min(400).max(599).optional().catch(undefined),
   retryAfter: z.string().optional().catch(undefined),
@@ -182,6 +188,7 @@ export function parseTasksRefusal(raw: string) {
     code: validCode,
     invalidCode: code !== validCode,
     nested: nested !== undefined,
+    parentOrderId: nested?.parentOrderId ?? server?.parentOrderId,
     message:
       typeof server?.error === "string"
         ? server.error || server.message
@@ -225,6 +232,7 @@ export function tasksHttpError(
     retryAfter,
     undefined,
     mayEchoVote || undefined,
+    z.uuid().safeParse(refusal.parentOrderId).data,
   );
 }
 
@@ -604,6 +612,12 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
         tasksResponseSchemas.acceptProposal,
         { ...call, body: input },
       );
+    },
+    setShare(id: string, setting: TaskShareSetting, call: TasksRequestOptions = {}) {
+      return request(`/v1/work-orders/${segment(id)}`, "PATCH", tasksResponseSchemas.setShare, {
+        ...(call.signal ? { signal: call.signal } : {}),
+        body: { share: input(taskShareSettingSchema, setting) },
+      });
     },
     getScopes(id: string, call: TasksRequestOptions = {}) {
       return request(
@@ -1124,6 +1138,11 @@ export type TasksClient = {
     input: AcceptProposalInput,
     call: TasksMutationOptions,
   ): Promise<TaskResponse<"acceptProposal">>;
+  setShare?(
+    id: string,
+    setting: TaskShareSetting,
+    call?: TasksRequestOptions,
+  ): Promise<SetTaskShareResponse>;
   getScopes(id: string, call?: TasksRequestOptions): Promise<TaskResponse<"getScopes">>;
   proposeScope(
     id: string,
@@ -1268,6 +1287,7 @@ export type TasksClientV2 = TasksClient &
       TasksClient,
       | "fundingChallenge"
       | "show"
+      | "setShare"
       | "post"
       | "checkin"
       | "pending"

@@ -21,6 +21,7 @@ export const TASKS_CLIENT_VERBS = [
   "fund",
   "deliver",
   "release",
+  "share",
   "refund",
   "dispute",
   "counter-evidence",

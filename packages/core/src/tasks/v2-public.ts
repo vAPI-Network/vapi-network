@@ -10,6 +10,7 @@ import { normalizeTaskV2Outcomes } from "./v2-events.js";
 import { ECHOED_VOTE } from "./terminal-text.js";
 import { TasksClientError } from "./client.js";
 import { TaskInputError, TaskOperationError } from "./operation-support.js";
+import { taskShareSchema, taskShareVariantsSchema } from "./share.js";
 import { safeTaskRetryAfter } from "./retry-after.js";
 import { disputeResolverV3Abi } from "./v2-abi.js";
 import { nextActionSchema, type TaskLifecycle, type TaskNextAction } from "./v2.js";
@@ -140,6 +141,12 @@ const milestoneStatus = z.enum([
 const baseUnits = z.string().regex(/^[0-9]{1,78}$/u);
 const shownInstant = z.iso.datetime();
 const milestoneId = z.string().max(128);
+const publicShareSchema = z.object(taskShareSchema.shape);
+const publicShareVariantSchema = z.object(taskShareVariantsSchema.shape.worker.shape);
+const publicShareVariantsSchema = z.object({
+  worker: publicShareVariantSchema,
+  poster: publicShareVariantSchema,
+});
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -181,6 +188,8 @@ export function publicTaskLifecycle(value: unknown): TaskLifecycle | null {
                 ...pick(m, "status", milestoneStatus),
                 ...pick(m, "amountBaseUnits", baseUnits),
                 ...pick(m, "dueAt", shownInstant),
+                ...pick(m, "share", publicShareSchema),
+                ...pick(m, "shareVariants", publicShareVariantsSchema),
               },
             ]
           : [];

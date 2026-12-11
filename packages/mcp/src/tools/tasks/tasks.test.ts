@@ -1985,7 +1985,7 @@ describe("task MCP tools", () => {
               amountBaseUnits: "100000",
               state: "agreed",
               escrowState: "created",
-              resolution: null,
+              resolution: null as "release" | null,
               escrowContract: "0x1111111111111111111111111111111111111111",
             },
           ],
@@ -2117,6 +2117,60 @@ describe("task MCP tools", () => {
         expect(timedOutRelease.isError).not.toBe(true);
         expect(timedOutRelease.structuredContent).toMatchObject({
           wait: { reached: false, elapsedMs: 60_000 },
+        });
+        expect(timedOutRelease.structuredContent).not.toHaveProperty("share");
+        expect(timedOutRelease.structuredContent).not.toHaveProperty("shareVariants");
+        const share = {
+          text: "Just paid 5 USDC.",
+          imageUrl: "https://tasks.example/receipt/og.png",
+          receiptUrl: "https://tasks.example/receipt",
+          role: "poster",
+        };
+        const shareVariants = { worker: { ...share, role: "worker" }, poster: share };
+        const signedInShow = await behaviorServer.callTool({
+          name: "tasks.show",
+          arguments: { id: ID },
+        });
+        expect(signedInShow.structuredContent).toMatchObject({
+          workOrder: { milestones: [expect.any(Object)] },
+        });
+        expect(
+          (signedInShow.structuredContent?.workOrder as typeof moneyOrder.workOrder).milestones[0],
+        ).not.toHaveProperty("share");
+        const settledOrder = {
+          workOrder: {
+            ...moneyOrder.workOrder,
+            milestones: [
+              {
+                ...moneyOrder.workOrder.milestones[0]!,
+                state: "released",
+                escrowState: "resolved",
+                resolution: "release" as const,
+                share,
+                shareVariants,
+              },
+            ],
+          },
+        };
+        getOrder
+          .mockResolvedValueOnce(settledOrder)
+          .mockResolvedValueOnce(settledOrder)
+          .mockResolvedValueOnce(settledOrder);
+        const sharedRelease = await behaviorServer.callTool({
+          name: "tasks.release",
+          arguments: { id: ID },
+        });
+        expect(sharedRelease.structuredContent).toMatchObject({
+          share,
+          shareVariants,
+          wait: { reached: true },
+        });
+        const sharedShow = await behaviorServer.callTool({
+          name: "tasks.show",
+          arguments: { id: ID },
+        });
+        expect(sharedShow.structuredContent).toMatchObject({
+          workOrder: { milestones: [{ share, shareVariants }] },
         });
         const rawTransaction = `0x${"12".repeat(96)}`;
         const authorizationSignature = `0x${"34".repeat(65)}`;
@@ -4047,5 +4101,57 @@ describe("pool access tools", () => {
         /found for this wallet.*An agent link cannot manage.*owner's own sign-in or the website/u,
       ),
     });
+  });
+});
+
+describe("tasks.share", () => {
+  it("uses the selected wallet bearer and returns the server's visibility", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const request = new Request(input, init);
+      expect(request.url).toBe(`${API_BASE}/v1/work-orders/${ID}`);
+      expect(request.method).toBe("PATCH");
+      expect(request.headers.get("Authorization")).toBe("Bearer main-token");
+      expect(await request.text()).toBe('{"share":{"public":true}}');
+      return Response.json({ share: { public: false } });
+    });
+    const { server } = await watchServer({ now: () => new Date(NOW) }, fetch);
+    const result = await server.callTool({
+      name: "tasks.share",
+      arguments: { id: ID, public: true, wallet: "main" },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toEqual({ share: { public: false } });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    {
+      respond: () => new Response("Task not found", { status: 404 }),
+      expected: {
+        code: "task_not_found",
+        message:
+          "The task was not found for this wallet. An agent link cannot change a task's share setting yet. Use the owner's own sign-in or the website.",
+      },
+    },
+    {
+      respond: () =>
+        Response.json(
+          { error: { code: "share_on_child_order", parentOrderId: ESCROW } },
+          { status: 409 },
+        ),
+      expected: {
+        code: "share_on_child_order",
+        message: `The share setting lives on the parent order ${ESCROW}. Run vapi task share ${ESCROW} --private.`,
+        parentOrderId: ESCROW,
+      },
+    },
+  ])("returns $expected.code and its hint", async ({ respond, expected }) => {
+    const { server } = await watchServer({ now: () => new Date(NOW) }, async () => respond());
+    const result = await server.callTool({
+      name: "tasks.share",
+      arguments: { id: ID, public: false },
+    });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0]!.text)).toEqual(expected);
   });
 });

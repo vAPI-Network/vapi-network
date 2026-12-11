@@ -72,6 +72,7 @@ export const TOOL_PRESENTATION: Readonly<Record<string, ToolPresentation>> = {
   "tasks.fund": { title: "Fund escrow", annotations: destructive },
   "tasks.deliver": { title: "Deliver work", annotations: write },
   "tasks.release": { title: "Release escrow", annotations: destructive },
+  "tasks.share": { title: "Set task share visibility", annotations: write },
   "tasks.refund": { title: "Refund escrow", annotations: destructive },
   "tasks.dispute": { title: "Open a dispute", annotations: destructive },
   "tasks.counter-evidence": { title: "Add counter-evidence", annotations: write },

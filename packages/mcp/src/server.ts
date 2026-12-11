@@ -60,6 +60,7 @@ import {
   tasksFundTool,
   tasksDeliverTool,
   tasksReleaseTool,
+  tasksShareTool,
   tasksRefundTool,
   tasksDisputeTool,
   tasksCounterEvidenceTool,
@@ -570,6 +571,7 @@ export function createVapiServer(options: VapiServerOptions = {}) {
   server.registerTool("tasks.fund", tasksFundTool, tasks.fund);
   server.registerTool("tasks.deliver", tasksDeliverTool, tasks.deliver);
   server.registerTool("tasks.release", tasksReleaseTool, tasks.release);
+  server.registerTool("tasks.share", tasksShareTool, tasks.share);
   server.registerTool("tasks.refund", tasksRefundTool, tasks.refund);
   server.registerTool("tasks.dispute", tasksDisputeTool, tasks.dispute);
   server.registerTool("tasks.counter-evidence", tasksCounterEvidenceTool, tasks.counterEvidence);

@@ -27,6 +27,7 @@ The task SDK in `@vapi-network/core/tasks` talks to the vAPI task API and builds
 | `fund`               | Locks USDC in escrow.                                                        | Yes                    |
 | `deliver`            | Delivers files and a note through a manifest hash.                           | No                     |
 | `release`            | Pays the worker from escrow.                                                 | Yes                    |
+| `share`              | Sets the task’s share visibility as the poster.                              | No                     |
 | `refund`             | Returns escrowed USDC to the poster.                                         | Yes                    |
 | `dispute`            | Raises a dispute and charges the contract dispute fee.                       | Yes                    |
 | `counter-evidence`   | Submits counter-evidence and pays the verified dispute fee.                  | Yes                    |
@@ -79,6 +80,7 @@ vapi task sign <id> [--action award-consent|split-consent|bump-consent-nonce --i
 vapi task fund <id> [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
 vapi task deliver <id> --files <path...> --note <text> [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
 vapi task release <id> [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
+vapi task share <id> --public | --private [--account <name>] [--json]
 vapi task refund <id> [--counterparty <0x…>] [--account <name>] [--json]
 vapi task dispute <id> [--evidence-hash <0x + 64 hex>|--index N --evidence <text>] [--action raise|resolve-unmatched|split --to-worker <base-units>] [--yes] [--counterparty <0x…>] [--account <name>] [--json]
 vapi task counter-evidence <id> [--evidence-hash <0x + 64 hex>|--index N --evidence <text>] [--yes] [--counterparty <0x…>] [--account <name>] [--json]
@@ -166,6 +168,12 @@ A route this server does not offer reports `<verb> is not available on this serv
 At exit `1`, invalid usage has JSON `{ok:false,error:{code:"usage_error",message}}`. At exit `2`, policy refusal JSON has `ok:false`, `reason: "policy.perTask"` or `reason: "policy.perDay"`, and `money`. Other thrown task errors use the same nested error object with their specific code. Funding and fee approval exits use `{ok:false,approval:true,money}`. Scope signing without non-interactive consent exits `3` as `{ok:false,approval:true,reason:"approval_needed",terms}` plus the standard task output metadata.
 
 Sign, fund, deliver and release wait up to `120s` for vAPI to index a confirmed transaction. `--no-wait` skips polling, while `--timeout` changes the limit. An indexing timeout prints a status command and keeps exit code `0` because the transaction succeeded.
+
+### Share a payout
+
+A share card appears once vAPI has a public receipt and confirmed settlement for the milestone. `vapi task release <id>` prints the share text and receipt link when the response includes a card. `vapi task show <id>` can show the card later if vAPI is still indexing the payout at release time. JSON includes `share` and `shareVariants` when available.
+
+The poster can run `vapi task share <id> --public` or `vapi task share <id> --private` to change visibility. The command requires the owner's own sign-in with `tasks:write`. An agent link cannot change a task's share setting yet. Use the owner's own sign-in or the website. For a child order, change the setting on the parent order.
 
 ## Tasks V2 on Base mainnet
 
@@ -361,6 +369,7 @@ The CLI and MCP share the same policy and core functions. Each CLI verb maps to 
 | `fund`               | `tasks.fund`               |
 | `deliver`            | `tasks.deliver`            |
 | `release`            | `tasks.release`            |
+| `share`              | `tasks.share`              |
 | `refund`             | `tasks.refund`             |
 | `dispute`            | `tasks.dispute`            |
 | `counter-evidence`   | `tasks.counter-evidence`   |
@@ -780,7 +789,8 @@ The hosted canonical read/post adapter is `createHostedTasksClient` from `@vapi-
 | Provider profile, photo and verification status        | `profile`                                                    | `providerProfileTask`                                | `tasks.profile`                                             | OK. The name and skills of a live profile cannot be changed yet                                                                                                                                                                                                                                                                                                                  |
 | Create, update or pause a provider's service           | `offer`                                                      | `providerOfferTask`                                  | `tasks.offer`                                               | OK. Portfolio files, FAQ and tags are website only                                                                                                                                                                                                                                                                                                                               |
 | Hire an offer package                                  | Unavailable                                                  | Unavailable                                          | Unavailable                                                 | Gap: hire transport and consent flow; hosted V2 hire can refuse                                                                                                                                                                                                                                                                                                                  |
-| Release share payload                                  | Unavailable                                                  | Unavailable                                          | Unavailable                                                 | Gap: share response and transport                                                                                                                                                                                                                                                                                                                                                |
+| Release share payload                                  | `release`, `show`                                            | Release result and milestone share fields            | `tasks.release`, `tasks.show`                               | Available once vAPI has a public receipt and confirmed settlement.                                                                                                                                                                                                                                                                                                               |
+| Set share visibility                                   | `share --public`, `share --private`                          | `shareTask`                                          | `tasks.share`                                               | Poster only.                                                                                                                                                                                                                                                                                                                                                                     |
 | Propose terms                                          | `propose`                                                    | `proposeTask`                                        | `tasks.propose`                                             | OK as an offer the poster can read, while vAPI reports Tasks as available. Awarding it with `award <proposalId>` is V1 only                                                                                                                                                                                                                                                      |
 | Submit or edit stored bounty entry                     | `submit`                                                     | `submitTask`                                         | `tasks.submit`                                              | OK for storing an entry. Staged replacement of a committed entry is hosted only.                                                                                                                                                                                                                                                                                                 |
 | Withdraw stored bounty entry                           | `submit --withdraw`                                          | `submitTask` with `withdraw`                         | `tasks.submit` with `withdraw: true`                        | OK after any onchain commitment has been withdrawn and the withdrawal has reached finality.                                                                                                                                                                                                                                                                                      |
@@ -840,6 +850,8 @@ Version 0.16.0 refused every signed step against Base mainnet; use 0.16.1 or lat
 The [hosted availability](#hosted-availability) rule decides which of these steps wait while vAPI reports Tasks as unavailable. The [Tasks starter kit](../examples/tasks) runs these flows step by step, with both the poster and the worker side from this client.
 
 ### Gaps
+
+An agent link cannot change a task’s share setting yet. Use the owner’s own sign-in or the website.
 
 Two small aliases now route hosted action names to the existing verified executor.
 Closing through milestone and nonce revocation through sign retain the dedicated verbs.

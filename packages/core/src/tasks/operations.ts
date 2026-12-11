@@ -35,6 +35,7 @@ export type {
 } from "./operation-support.js";
 
 import { isAddressEqual, type Address } from "viem";
+import { z } from "zod";
 
 import {
   disputeTask,
@@ -1083,6 +1084,45 @@ export async function releaseTaskOperation(
         ...(input.counterparty === undefined ? {} : { counterparty: input.counterparty }),
         idempotencyKey: context.randomUUID,
       }),
+    context,
+  );
+}
+export async function shareTask(
+  context: TaskOperationContext,
+  input: { id: string; public: boolean },
+) {
+  return await taskRequest(
+    "share",
+    "setShare",
+    async () => {
+      try {
+        return await requireTaskMethod(context.client, "setShare")(input.id, {
+          public: input.public,
+        });
+      } catch (error) {
+        if (error instanceof TasksClientError) {
+          if (error.status === 404)
+            throw new TaskOperationError(
+              "task_not_found",
+              "The task was not found for this wallet. An agent link cannot change a task's share setting yet. Use the owner's own sign-in or the website.",
+            );
+          if (error.status === 409 && error.serverCode === "share_on_child_order") {
+            const parent = z.uuid().safeParse(error.parentOrderId);
+            const message = "The share setting lives on the parent order";
+            const flag = input.public ? "--public" : "--private";
+            throw new TaskOperationError(
+              "share_on_child_order",
+              parent.success
+                ? `${message} ${parent.data}. Run vapi task share ${parent.data} ${flag}.`
+                : `${message}.`,
+              undefined,
+              parent.success ? { parentOrderId: parent.data } : undefined,
+            );
+          }
+        }
+        throw error;
+      }
+    },
     context,
   );
 }
