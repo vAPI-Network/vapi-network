@@ -38,7 +38,6 @@ sentence under it is the summary shown on the
 
 ### Changed
 
-- CI installs each staged npm tarball on its own and verifies its exports and CLI version offline.
 - The core package's source is organised into wallet, account, pay, call, router, tasks and experimental folders; public imports are unchanged.
 - `vapi help` lists the main commands only. `vapi help all` lists every command except the experimental ones, and `vapi help experimental` lists `agent`, `swarm`, `send`, `sweep` and `accounts distribute`, which keep working. `vapi help --json` adds a `topic` field.
 - The MCP server lists `accounts.send` and the `swarm.*` tools only when `VAPI_EXPERIMENTAL=1` is set or the vAPI home already holds a swarm or an agent profile. The tools behave as before once listed.

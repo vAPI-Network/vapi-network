@@ -183,6 +183,7 @@ async function smoke() {
       if (installed.name === "@vapi-network/cli" || installed.name === "vapi-network") {
         if (typeof installed.bin === "string") bins.push(installed.name.split("/").at(-1));
         else bins.push(...Object.keys(installed.bin ?? {}));
+        if (bins.length === 0) throw new Error(`${installed.name}: the tarball installs no bin`);
         for (const bin of bins) {
           const label = `${installed.name} bin "${bin}" --version`;
           const version = run(
