@@ -16,6 +16,7 @@ import {
   saveAgentLink,
   startDeviceLink,
   trustedLinkBearer,
+  validateAgentLinkLabel,
   withAgentCredentialLock,
 } from "@vapi-network/core/agent-link";
 
@@ -57,8 +58,9 @@ export async function runLoginFlow(
   });
   const paths = getVapiPaths(options.home);
   const target = await targetWallet(parsed, dependencies, paths.directory);
-  const { account } = await unlockTarget(target, dependencies);
   const label = parsed.one("--label") ?? target.name;
+  validateAgentLinkLabel(label);
+  const { account } = await unlockTarget(target, dependencies);
   const scopes = [
     ...DEFAULT_AGENT_SCOPES,
     "tasks:read",

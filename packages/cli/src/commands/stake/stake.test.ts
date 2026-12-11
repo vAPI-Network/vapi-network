@@ -5,7 +5,11 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { type SecretStore, WalletStore } from "@vapi-network/core";
-import { RouterClientError } from "@vapi-network/core/router-client";
+import { agentSecretAccounts } from "@vapi-network/core/agent-link";
+import {
+  RouterClientError,
+  STAKE_AGENT_LINK_REQUIRED_MESSAGE,
+} from "@vapi-network/core/router-client";
 
 import { runCli, type CliDependencies, type CliIo } from "../../cli.js";
 
@@ -51,6 +55,52 @@ describe("vapi stake status", () => {
       computeTodayUsd: 2.5,
       stakeUrl: STAKE_URL,
     });
+  });
+
+  it("keeps the agent-link advice for a coded stake 403 in human and JSON output", async () => {
+    const home = await initializedHome();
+    const secretStore = homeSecrets(home);
+    const store = await WalletStore.open(home, { secrets: secretStore });
+    const apiBase = "https://console.example";
+    const scopes = ["router.use"];
+    await store.setLink(WALLET, {
+      apiBase,
+      clientId: "agent_researcher",
+      owner: OWNER,
+      label: WALLET,
+      scopes,
+      linkedAt: "2026-11-06T00:00:00.000Z",
+    });
+    await secretStore.set(
+      agentSecretAccounts(WALLET).tokens,
+      JSON.stringify({
+        accessToken: "test-access",
+        refreshToken: "test-refresh",
+        expiresAt: Number.MAX_SAFE_INTEGER,
+        scopes,
+      }),
+    );
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      Response.json({ error: "forbidden" }, { status: 403 }),
+    );
+    const dependencies = commandDependencies({ fetchImpl });
+    const args = ["stake", "status", "--account", WALLET];
+    const human = captureIo();
+    expect(await runCli(args, human.io, dependencies)).toBe(1);
+    expect(human.stdout).toEqual([]);
+    expect(human.stderr).toEqual([STAKE_AGENT_LINK_REQUIRED_MESSAGE]);
+
+    const json = captureIo();
+    expect(await runCli([...args, "--json"], json.io, dependencies)).toBe(1);
+    expect(json.stderr).toEqual([]);
+    expect(JSON.parse(json.stdout[0]!)).toEqual({
+      error: STAKE_AGENT_LINK_REQUIRED_MESSAGE,
+      exitCode: 1,
+    });
+    expect(fetchImpl.mock.calls.map(([input, init]) => [String(input), init?.method])).toEqual([
+      [`${apiBase}/api/agents/self/stake`, "GET"],
+      [`${apiBase}/api/agents/self/stake`, "GET"],
+    ]);
   });
 
   it("normalizes an unlinked wallet error", async () => {

@@ -203,6 +203,8 @@ vapi publish verify-request weather-call # ask for the review that ends the [unv
 vapi publish list
 ```
 
+Use `vapi publish revise <slug>` to return a rejected listing to draft.
+
 `vapi publish` takes an origin, a single endpoint, or an OpenAPI document, plus
 `--mode` when the registry should not have to guess which. It prints every
 probe step; on a refusal it prints the code, the reason and the hint, and exits

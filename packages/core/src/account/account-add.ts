@@ -8,6 +8,7 @@ import {
   saveAgentLink as storeAgentLink,
   startDeviceLink as beginDeviceLink,
   trustedLinkBearer,
+  validateAgentLinkLabel,
   type LinkResult,
 } from "./agent-link.js";
 import { DEFAULT_SPEND_CAPS, getVapiPaths, isMissingFile, type SpendCaps } from "../config.js";
@@ -253,6 +254,7 @@ export async function startAccountLink(args: StartAccountLinkArgs): Promise<Acco
   let start: Awaited<ReturnType<typeof beginDeviceLink>>;
   let bearer: string | undefined;
   try {
+    validateAgentLinkLabel(label);
     const device = await ensureDeviceName({
       ...(args.env === undefined ? {} : { env: args.env }),
       ...(args.hostname === undefined ? {} : { hostname: args.hostname }),

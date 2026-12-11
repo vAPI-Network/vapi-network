@@ -19,6 +19,8 @@ import {
 
 import { runCli, type CliDependencies, type CliIo } from "../../cli.js";
 
+import { runLoginFlow } from "./login.js";
+
 // A pass-through spy: tests read the options a command gives the address guard.
 vi.mock("@vapi-network/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@vapi-network/core")>();
@@ -67,6 +69,56 @@ afterEach(async () => {
 });
 
 describe("vapi login", () => {
+  it.each([false, true])(
+    "reports an invalid --label before fetching with JSON mode %s",
+    async (json) => {
+      await initializedHome();
+      const fetchImpl = vi.fn<typeof fetch>(async () =>
+        Response.json({ error: "invalid_request" }, { status: 400 }),
+      );
+      const captured = captureIo();
+      const message =
+        "The agent link label must use lowercase letters, digits and hyphens, start with a letter or digit, and be at most 32 characters. Pass --label with a valid label.";
+      const code = await runCli(
+        [
+          "login",
+          "--account",
+          "researcher",
+          "--label",
+          "release-smoke-0.19.0",
+          ...(json ? ["--json"] : []),
+        ],
+        captured.io,
+        { interactive: false, env: {}, secretStore: secretStoreStub(), fetchImpl },
+      );
+
+      expect(code).toBe(1);
+      if (json) {
+        expect(captured.stderr).toEqual([]);
+        expect(JSON.parse(captured.stdout[0]!)).toEqual({ error: message, exitCode: 1 });
+      } else {
+        expect(captured.stdout).toEqual([]);
+        expect(captured.stderr).toEqual([message]);
+      }
+      expect(fetchImpl).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not treat invalid labels as an unavailable linking service during setup", async () => {
+    await initializedHome();
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(
+      runLoginFlow(
+        ["--account", "researcher", "--label", "release-smoke-0.19.0"],
+        false,
+        captureIo().io,
+        { interactive: false, env: {}, secretStore: secretStoreStub(), fetchImpl },
+        { allowUnavailableService: true },
+      ),
+    ).rejects.toMatchObject({ code: "invalid_label" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("links a wallet, opens the approval page for a person, and requests default scopes", async () => {
     await initializedHome();
     const entries: Record<string, string> = {};

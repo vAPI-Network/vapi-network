@@ -55,7 +55,12 @@ export const authLinkTool = {
   description:
     "Start linking a local account to a person's vAPI account. The session's active account is the default. The person approves in their browser, and only the default permissions are requested.",
   inputSchema: {
-    label: z.string().trim().min(1).max(80).optional(),
+    label: z
+      .string()
+      .optional()
+      .describe(
+        "Agent link label, up to 32 lowercase letters, digits or hyphens, starting with a letter or digit.",
+      ),
     account: walletNameSchema
       .optional()
       .describe(

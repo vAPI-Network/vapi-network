@@ -407,6 +407,7 @@ export const operationStepInputSchema = z
 export const configureWebhookInputSchema = z.object({ url: z.url().max(2048).nullable() }).strict();
 
 export const boardQuerySchema = z.object({
+  type: z.enum(["tasks", "offers", "all"]).optional(),
   tab: z.enum(["trending", "new", "closing", "paid"]).optional(),
   limit: z.number().int().positive().optional(),
   cursor: z.string().optional(),
@@ -1096,7 +1097,33 @@ export const publicTaskDetailSchema = publicTaskCardSchema.extend({
   ),
 });
 
+const boardOfferSchema = z.looseObject({
+  id: z.string(),
+  type: z.literal("offer"),
+  title: z.string(),
+  description: z.string(),
+  network: z.string(),
+  asset: z.string(),
+  packages: z.array(
+    z.looseObject({
+      tier: z.string(),
+      summary: z.string(),
+      priceBaseUnits: z.string(),
+      deliveryTimeSeconds: z.number(),
+    }),
+  ),
+  proofSpec: z.json(),
+  skills: z.array(z.string()),
+  createdAt: z.string(),
+  worker: z.looseObject({
+    address: z.string(),
+    score: z.number().nullable(),
+    countedOutcomes: z.number(),
+  }),
+});
+
 export const boardResponseSchema = z.looseObject({
+  offers: z.array(boardOfferSchema).optional(),
   pinned: publicTaskCardSchema.nullable(),
   numbers: boardNumbersSchema,
   cards: z.array(publicTaskCardSchema),

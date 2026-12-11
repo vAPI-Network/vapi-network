@@ -822,7 +822,7 @@ describe("vapi publish for a large catalog", () => {
   });
 });
 
-describe("vapi publish activate, verify-request and list", () => {
+describe("vapi publish activate, verify-request, revise and list", () => {
   it("activates a listing and says what comes next", async () => {
     await initializedHome("vapi-publish-activate-");
     process.env.VAPI_API_KEY = KEY;
@@ -889,6 +889,53 @@ describe("vapi publish activate, verify-request and list", () => {
     expect(captured.stderr.join("\n")).toBe(
       "Set every endpoint's payTo to your payout wallet before activating.",
     );
+  });
+
+  it.each([false, true])("revises a rejected listing with JSON mode %s", async (json) => {
+    await initializedHome("vapi-publish-revise-");
+    process.env.VAPI_API_KEY = KEY;
+    const body = { ok: true, status: "draft", verification: "none" };
+    const registry = registryFetch({ "POST /api/call/listings/weather-call/status": { body } });
+    const captured = captureIo();
+
+    expect(
+      await runCli(
+        ["publish", "revise", "weather-call", ...(json ? ["--json"] : [])],
+        captured.io,
+        { ...AGENT, fetchImpl: registry.fetchImpl },
+      ),
+    ).toBe(0);
+    expect(registry.calls).toHaveLength(1);
+    expect(registry.calls[0]?.body).toEqual({ action: "revise" });
+    expect(captured.stderr).toEqual([]);
+    if (json) expect(JSON.parse(captured.stdout[0]!)).toEqual(body);
+    else expect(captured.stdout.join("\n")).toContain("Listing weather-call: draft");
+  });
+
+  it.each([false, true])("shows the revise 409 reason with JSON mode %s", async (json) => {
+    await initializedHome("vapi-publish-revise-409-");
+    process.env.VAPI_API_KEY = KEY;
+    const message = "Only a rejected listing can be returned to draft.";
+    const registry = registryFetch({
+      "POST /api/call/listings/weather-call/status": { status: 409, body: { error: message } },
+    });
+    const captured = captureIo();
+
+    expect(
+      await runCli(
+        ["publish", "revise", "weather-call", ...(json ? ["--json"] : [])],
+        captured.io,
+        { ...AGENT, fetchImpl: registry.fetchImpl },
+      ),
+    ).toBe(1);
+    expect(registry.calls[0]?.body).toEqual({ action: "revise" });
+    if (json) {
+      expect(captured.stderr).toEqual([]);
+      expect(JSON.parse(captured.stdout[0]!)).toEqual({ error: message, exitCode: 1 });
+    } else {
+      expect(captured.stdout).toEqual([]);
+      expect(captured.stderr).toEqual([message]);
+    }
   });
 
   it("lists what this key owns without networkStates", async () => {

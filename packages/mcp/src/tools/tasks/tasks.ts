@@ -174,8 +174,9 @@ function descriptor<Shape extends z.ZodRawShape>(description: string, inputSchem
 }
 
 export const tasksSearchTool = descriptor(
-  "Does not move money. Search the public task board for bounties to take and earn.",
+  "Does not move money. Search the public board for tasks, service offers, or both. Defaults to tasks.",
   {
+    type: z.enum(TASK_LIMITS.searchTypes).optional(),
     open: z.boolean().optional(),
     minUsd: decimal.optional(),
     tab: z.enum(TASK_LIMITS.searchTabs).optional(),
@@ -796,12 +797,11 @@ export function createTasksTools(options: TasksToolsOptions) {
   }
   return {
     async search(input: Input<typeof tasksSearchTool>) {
-      return taskResult(
-        await searchTasks(await context(undefined, true), {
-          ...input,
-          ...(input.minUsd === undefined ? {} : { min: parseUsdToBaseUnits(input.minUsd) }),
-        }),
-      );
+      const { offers, ...tasks } = await searchTasks(await context(undefined, true), {
+        ...input,
+        ...(input.minUsd === undefined ? {} : { min: parseUsdToBaseUnits(input.minUsd) }),
+      });
+      return taskResult(tasks, false, offers === undefined ? undefined : { offers });
     },
     async show(input: Input<typeof tasksShowTool>) {
       await options.wallets?.reload();
@@ -1637,11 +1637,11 @@ function abortableFetch(fetchImpl: typeof fetch, signal: AbortSignal): typeof fe
   };
 }
 
-function taskResult(value: object, isError = false) {
-  value = normalizeTaskV2Outcomes(value);
+function taskResult(value: object, isError = false, verbatimFields?: object) {
+  const result = { ...normalizeTaskV2Outcomes(value), ...verbatimFields };
   return {
     ...(isError ? { isError: true as const } : {}),
-    structuredContent: { ...value },
-    content: [{ type: "text" as const, text: JSON.stringify(value) }],
+    structuredContent: result,
+    content: [{ type: "text" as const, text: JSON.stringify(result) }],
   };
 }

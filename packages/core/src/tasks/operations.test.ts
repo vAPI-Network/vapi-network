@@ -18,6 +18,7 @@ import {
   postTask,
   shareTask,
   proposeTask,
+  searchTasks,
   signTaskScope,
   taskPolicyForWallet,
   taskRequest,
@@ -49,6 +50,57 @@ afterEach(async () => {
   await Promise.all(
     directories.splice(0).map((path) => rm(path, { recursive: true, force: true })),
   );
+});
+
+describe("searchTasks", () => {
+  it("forwards type and applies task filters only to cards and the pinned task", async () => {
+    const offer = {
+      id: "offer-1",
+      type: "offer" as const,
+      title: "Review an API",
+      description: "Check the API contract.",
+      network: "eip155:8453",
+      asset: "USDC",
+      packages: [
+        {
+          tier: "basic",
+          summary: "One endpoint",
+          priceBaseUnits: "1500000",
+          deliveryTimeSeconds: 86400,
+        },
+      ],
+      proofSpec: [],
+      skills: ["review"],
+      createdAt: "2026-10-08T12:00:00.000Z",
+      worker: { address: worker.address, score: null, countedOutcomes: 0 },
+      extra: { public: true },
+    };
+    const closed = { state: "paid", amount: { gross: "100000000" } };
+    const open = { state: "open", amount: { gross: "5000000" } };
+    const response = {
+      pinned: closed,
+      cards: [closed, open, { state: "open", amount: { gross: "1000" } }],
+      offers: [offer],
+      nextCursor: null,
+    };
+    const board = vi.fn(async () => response);
+    const result = await searchTasks(
+      {
+        client: { board } as unknown as TasksClient,
+        chain: missingTasksChain,
+        baseUrl: "https://tasks.example",
+        randomUUID: () => KEY,
+        signInHint: "Run vapi login.",
+      },
+      {
+        type: "all",
+        open: true,
+        min: 1_000_000n,
+      },
+    );
+    expect(board).toHaveBeenCalledExactlyOnceWith({ type: "all" });
+    expect(result).toEqual({ ...response, cards: [open], pinned: null });
+  });
 });
 
 describe("taskRequest", () => {

@@ -18,10 +18,16 @@ sentence under it is the summary shown on the
 - `vapi task pool-invites` and MCP `tasks.pool-invites` list or create bearer invite codes. SDK: `tasks.poolInvitesTask` and `tasks.createPoolInvitesTask`. Both pool access commands require the poster's own sign-in. Agent links cannot manage allowlists or invites yet.
 - `vapi task release` and `vapi task show` display share cards for confirmed payouts with a public receipt. Posters can change visibility with `vapi task share` or `tasks.share`.
 
+- `vapi task search --type`, SDK `tasks.searchTasks` and `tasks.search` can browse public service offers, tasks, or both.
+- `vapi publish revise <slug>` returns a rejected Call listing to draft.
+
 ### Fixed
 
 - Confirmed Tasks V2 steps and completed recoveries keep their outcome when the status refresh fails. Results include `statusRefreshed: false`.
 - Tasks commands such as `vapi task propose`, `vapi task claim`, and `vapi task award`, and the corresponding `tasks.*` MCP tools, keep the server's code and message on a coded HTTP 403. The SDK exposes the code in `TaskOperationError.code`. An uncoded refusal can still ask for sign-in with `not_signed_in`. Follow the hosted message for `provider_owner_wallet_required`, which can ask for either the owner wallet or an agent link.
+
+- `vapi stake status`, SDK `client.stake.status()` and `stake.status` explain how to link the wallet when the hosted stake endpoint requires an agent link.
+- `vapi login --label` and `auth.link` report the allowed label format before requesting a device link.
 
 ## 0.19.0 - 2026-12-11
 

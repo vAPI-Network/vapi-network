@@ -184,7 +184,7 @@ describe("startDeviceLink", () => {
     const start = await startDeviceLink({
       apiBase: API_BASE,
       account,
-      label: "researcher",
+      label: "a".repeat(32),
       fetchImpl,
       now: () => new Date("2026-09-23T10:00:00.000Z"),
     });
@@ -208,6 +208,7 @@ describe("startDeviceLink", () => {
         signature: body.agent_signature as Hex,
       }),
     ).toBe(true);
+    expect(body.label).toBe("a".repeat(32));
     expect(body.scope).toBe("mcp:call router.use");
     expect(body).not.toHaveProperty("device");
     expect(body).not.toHaveProperty("trust_device");
@@ -285,6 +286,33 @@ describe("startDeviceLink", () => {
       startDeviceLink({ apiBase: API_BASE, account, label: "researcher", fetchImpl }),
     ).resolves.toMatchObject({ autoApproved: expected });
   });
+
+  it.each(["release-smoke-0.19.0", "Researcher", "research_team", "a".repeat(33), "-researcher"])(
+    "rejects invalid link label %s before requesting a nonce or signing",
+    async (label) => {
+      const fetchImpl = vi.fn<typeof fetch>(async (url) =>
+        String(url).endsWith("/api/auth/siwe-nonce?purpose=link")
+          ? Response.json({ nonce: "n".repeat(108) })
+          : Response.json({ error: "invalid_request" }, { status: 400 }),
+      );
+      const signMessage = vi.fn(account.signMessage);
+      await expect(
+        startDeviceLink({
+          apiBase: API_BASE,
+          account: { address: account.address, signMessage },
+          label,
+          fetchImpl,
+        }),
+      ).rejects.toMatchObject({
+        code: "invalid_label",
+        message:
+          "The agent link label must use lowercase letters, digits and hyphens, start with a letter or digit, and be at most 32 characters. Pass --label with a valid label.",
+      });
+
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(signMessage).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     [429, { error: "rate_limited" }, "(HTTP 429, rate_limited). Too many link requests"],

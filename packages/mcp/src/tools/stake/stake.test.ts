@@ -4,7 +4,11 @@ import { join } from "node:path";
 
 import { WalletStore, getDefaultConfig, type SecretStore } from "@vapi-network/core";
 import { agentSecretAccounts } from "@vapi-network/core/agent-link";
-import { STAKE_URL, type ownerStake } from "@vapi-network/core/router-client";
+import {
+  STAKE_AGENT_LINK_REQUIRED_MESSAGE,
+  STAKE_URL,
+  type ownerStake,
+} from "@vapi-network/core/router-client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createVapiServer } from "../../server.js";
@@ -34,53 +38,65 @@ afterEach(async () => {
 });
 
 describe("stake.status", () => {
-  it("returns the linked owner's status through one authenticated GET", async () => {
-    const { store, secretStore, ...options } = await serverOptions();
-    const scopes = ["mcp:call", "router.use"];
-    await store.setLink("main", {
-      apiBase: API_BASE,
-      clientId: "agent_main",
-      owner: OWNER,
-      label: "main",
-      scopes,
-      linkedAt: "2026-11-06T00:00:00.000Z",
-      routerBaseUrl: "https://router.example",
-    });
-    await secretStore.set(
-      agentSecretAccounts("main").tokens,
-      JSON.stringify({
-        accessToken: ACCESS_TOKEN,
-        refreshToken: "test-refresh-token",
-        expiresAt: Number.MAX_SAFE_INTEGER,
+  it.each([false, true])(
+    "uses one authenticated GET for stake status with forbidden=%s",
+    async (forbidden) => {
+      const { store, secretStore, ...options } = await serverOptions();
+      const scopes = ["mcp:call", "router.use"];
+      await store.setLink("main", {
+        apiBase: API_BASE,
+        clientId: "agent_main",
+        owner: OWNER,
+        label: "main",
         scopes,
-      }),
-    );
-    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
-      if (String(input) !== `${API_BASE}/api/agents/self/stake`) {
-        throw new Error(`Unexpected test URL ${String(input)}`);
+        linkedAt: "2026-11-06T00:00:00.000Z",
+        routerBaseUrl: "https://router.example",
+      });
+      await secretStore.set(
+        agentSecretAccounts("main").tokens,
+        JSON.stringify({
+          accessToken: ACCESS_TOKEN,
+          refreshToken: "test-refresh-token",
+          expiresAt: Number.MAX_SAFE_INTEGER,
+          scopes,
+        }),
+      );
+      const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+        if (String(input) !== `${API_BASE}/api/agents/self/stake`) {
+          throw new Error(`Unexpected test URL ${String(input)}`);
+        }
+        return forbidden
+          ? Response.json({ error: "forbidden" }, { status: 403 })
+          : Response.json(STAKE_RESPONSE);
+      });
+      const server = createVapiServer({ ...options, store, secretStore, fetchImpl });
+      try {
+        const result = await server.callTool({ name: "stake.status", arguments: {} });
+        if (forbidden) {
+          expect(result).toEqual({
+            isError: true,
+            content: [{ type: "text", text: STAKE_AGENT_LINK_REQUIRED_MESSAGE }],
+          });
+        } else {
+          expect(result.isError, JSON.stringify(result)).not.toBe(true);
+          expect(result.structuredContent).toEqual(STATUS);
+          expect(stakeStatusTool.outputSchema.parse(result.structuredContent)).toEqual(
+            result.structuredContent,
+          );
+          expect(result.content).toEqual([{ type: "text", text: JSON.stringify(STATUS, null, 2) }]);
+        }
+        expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+          `${API_BASE}/api/agents/self/stake`,
+          expect.objectContaining({ method: "GET" }),
+        );
+        expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get("authorization")).toBe(
+          `Bearer ${ACCESS_TOKEN}`,
+        );
+      } finally {
+        await server.close();
       }
-      return Response.json(STAKE_RESPONSE);
-    });
-    const server = createVapiServer({ ...options, store, secretStore, fetchImpl });
-    try {
-      const result = await server.callTool({ name: "stake.status", arguments: {} });
-      expect(result.isError, JSON.stringify(result)).not.toBe(true);
-      expect(result.structuredContent).toEqual(STATUS);
-      expect(stakeStatusTool.outputSchema.parse(result.structuredContent)).toEqual(
-        result.structuredContent,
-      );
-      expect(result.content).toEqual([{ type: "text", text: JSON.stringify(STATUS, null, 2) }]);
-      expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
-        `${API_BASE}/api/agents/self/stake`,
-        expect.objectContaining({ method: "GET" }),
-      );
-      expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get("authorization")).toBe(
-        `Bearer ${ACCESS_TOKEN}`,
-      );
-    } finally {
-      await server.close();
-    }
-  });
+    },
+  );
 
   it("returns the Router sign-in hint for an unlinked wallet without fetching", async () => {
     const options = await serverOptions();

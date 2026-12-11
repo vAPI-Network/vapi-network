@@ -14,6 +14,7 @@ import {
 } from "../account/agent-link.js";
 import type { RunRef } from "../pay/run-ref.js";
 import { FileLockedError } from "../atomic-file.js";
+import { readBoundedBytes } from "../http-response.js";
 import { appendAudit } from "../audit.js";
 import { sweepAboveCeiling } from "../pay/ceiling.js";
 import type { SpendCaps, VapiConfig } from "../config.js";
@@ -127,6 +128,9 @@ export class RouterClientError extends Error {
 
 export const ROUTER_KEY_REVOKED_MESSAGE =
   "The Router key was revoked. Run vapi login to link again, or vapi router key --rotate if the link is still active.";
+
+export const STAKE_AGENT_LINK_REQUIRED_MESSAGE =
+  "Stake status is read through an agent link. Link this wallet with vapi login (MCP: auth.link).";
 
 /** Sent when the Router refuses a request and the owner account has no Compute today.
  * Compute follows the owner's stake at the 00:00 UTC snapshot; the agent's own
@@ -1643,9 +1647,12 @@ export async function ownerStake(deps: RouterClientDeps): Promise<{
     "The vAPI stake request failed.",
   );
   if (!response.ok) {
+    const forbidden = response.status === 403 && (await stakeLinkForbidden(response));
     throw new RouterClientError(
       "http",
-      `The vAPI stake request returned HTTP ${response.status}.`,
+      forbidden
+        ? STAKE_AGENT_LINK_REQUIRED_MESSAGE
+        : `The vAPI stake request returned HTTP ${response.status}.`,
       response.status,
     );
   }
@@ -1659,6 +1666,16 @@ export async function ownerStake(deps: RouterClientDeps): Promise<{
     computeTodayUsd: parsed.data.computeTodayUsd,
     stakeUrl: parsed.data.stakeUrl,
   };
+}
+
+async function stakeLinkForbidden(response: Response): Promise<boolean> {
+  try {
+    const body = await readBoundedBytes(response, 4096, { signal: AbortSignal.timeout(5_000) });
+    const value: unknown = JSON.parse(new TextDecoder().decode(body ?? undefined));
+    return z.object({ error: z.literal("forbidden") }).safeParse(value).success;
+  } catch {
+    return false;
+  }
 }
 
 export const STAKE_URL = "https://api.vapinetwork.ai/stake";
