@@ -2272,7 +2272,8 @@ describe("vapi task", () => {
         retryAfter: "60",
       });
       if (stage === "release arguments") getOrder.mockResolvedValueOnce(v2);
-      expect((await invoke(args, dependencies, false)).stderr).toContain("Retry after 60 seconds.");
+      const human = await invoke(args, dependencies, false);
+      expect(human.stderr.join("\n")).toContain("Retry after 60 seconds.");
     },
   );
 
