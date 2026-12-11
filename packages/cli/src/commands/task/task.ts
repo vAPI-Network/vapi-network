@@ -530,7 +530,7 @@ async function taskCommandInner(
           warn: io.stderr,
         });
         const v2Prepared = taskV2PreparedSchema.safeParse(outcome.funding);
-        if (v2Prepared.success && (await taskUsesV2(context, orderId))) {
+        if (v2Prepared.success && (await taskUsesV2(context, orderId, "post"))) {
           v2Funding = await executeTaskV2(context, {
             id: orderId,
             write: { action: "fund" },
@@ -857,10 +857,15 @@ async function taskCommandInner(
     } else {
       for (const download of downloads) {
         if (download.ok) io.stdout(`Ready: ${terminalText(download.path)}`);
-        else
-          io.stderr(
-            `${terminalText(download.claimId)} / ${terminalText(download.fileId)}: ${terminalText(download.error.message)}`,
+        else {
+          const message = download.error.message.replace(
+            /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu,
+            (character) => terminalText(character),
           );
+          io.stderr(
+            `${terminalText(download.claimId)} / ${terminalText(download.fileId)}: ${terminalText(download.error.code)}: ${message}`,
+          );
+        }
       }
     }
     return firstError === undefined ? undefined : 1;

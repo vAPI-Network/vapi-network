@@ -1,3 +1,4 @@
+import { taskReadWithoutBallots } from "./v2-public.js";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import { missingTasksChain } from "./chain-port.js";
@@ -1197,11 +1198,113 @@ describe("tasks client errors and transport safety", () => {
     expect((error as Error).message).toHaveLength(300);
   });
 
-  it.each([401, 403])("never exposes HTTP %i authentication response bodies", async (status) => {
+  it.each([
+    ["flat", { code: "worker_required", message: "A worker must act." }],
+    ["nested", { error: { code: "worker_required", message: "A worker must act." } }],
+    [
+      "both",
+      {
+        code: "flat_code",
+        message: "Flat reason",
+        error: { code: "worker_required", message: "A worker must act." },
+      },
+    ],
+    ["legacy string", { code: "worker_required", error: "A worker must act." }],
+  ])("keeps the coded 403 message from a %s body", async (_shape, body) => {
+    const recorder = recordedFetch(json(body, { status: 403 }));
+    await expect(
+      createTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch }).deployment(),
+    ).rejects.toMatchObject({
+      status: 403,
+      serverCode: "worker_required",
+      message: "A worker must act.",
+    });
+  });
+
+  it("keeps a coded 403 message safe and bounded after escaping", async () => {
+    const message = `Stop.\n\u001b\u202e${"x".repeat(400)}`;
+    const recorder = recordedFetch(json({ code: "worker_required", message }, { status: 403 }));
+    const error = await createTasksClient({
+      baseUrl: "https://tasks.example",
+      fetch: recorder.fetch,
+    })
+      .deployment()
+      .catch((value: unknown) => value);
+    expect(error).toMatchObject({
+      message: expect.stringMatching(/^Stop\.\\n\\u001b\\u202ex+$/u),
+    });
+    expect((error as Error).message).toHaveLength(300);
+  });
+
+  it.each([0, 290])(
+    "withholds a vote echo at offset %i in a coded public-read 403",
+    async (offset) => {
+      const recorder = recordedFetch(
+        json(
+          {
+            code: "not_allowed",
+            message: `${"x".repeat(offset)} ${"ab".repeat(32)}.`,
+          },
+          { status: 403 },
+        ),
+      );
+      const client = createTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch });
+      await expect(taskReadWithoutBallots("show", () => client.show(ID))).rejects.toMatchObject({
+        serverCode: "not_allowed",
+        message:
+          "The hosted API returned an error for show (HTTP 403); its message was withheld because it may echo a vote. Retry the same command.",
+      });
+    },
+  );
+
+  it("cancels a funding probe's HTTP 503 body and keeps the status diagnostic", async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode('{"code":"overloaded","message":"Hosted detail"}'),
+        );
+        controller.close();
+      },
+      cancel,
+    });
+    const recorder = recordedFetch(new Response(body, { status: 503 }));
+    await expect(
+      createTasksClient({
+        baseUrl: "https://tasks.example",
+        fetch: recorder.fetch,
+      }).fundingChallenge(ID),
+    ).rejects.toMatchObject({
+      status: 503,
+      serverCode: undefined,
+      message: "Task funding probe returned HTTP 503.",
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a funding probe's coded 403 refusal", async () => {
+    const recorder = recordedFetch(
+      json({ error: { code: "worker_required", message: "A worker must act." } }, { status: 403 }),
+    );
+    await expect(
+      createTasksClient({
+        baseUrl: "https://tasks.example",
+        fetch: recorder.fetch,
+      }).fundingChallenge(ID),
+    ).rejects.toMatchObject({
+      status: 403,
+      serverCode: "worker_required",
+      message: "A worker must act.",
+    });
+  });
+
+  it("never exposes HTTP 401 authentication response bodies", async () => {
+    const status = 401;
+
     const recorder = recordedFetch(
       json(
         { error: { code: "token_expired", message: "bearer abc expired" } },
-        { status, statusText: status === 401 ? "Unauthorized" : "Forbidden" },
+        { status, statusText: "Unauthorized" },
       ),
     );
     const error = await createTasksClient({

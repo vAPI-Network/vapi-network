@@ -305,6 +305,42 @@ describe("public task questions tools", () => {
     expect(fetch.mock.calls[0]![1]?.method).toBe("GET");
   });
 
+  it("returns a coded 403 as a Tasks tool error", async () => {
+    const code = "not_allowlisted";
+    const message = "This wallet is not on the list.";
+    const fetch = vi.fn(async () => Response.json({ error: { code, message } }, { status: 403 }));
+    const { server } = await watchServer({ now: () => new Date(NOW) }, fetch);
+    const result = await server.callTool({ name: "tasks.pool-claims", arguments: { id: ID } });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0]!.text)).toEqual({ code, message });
+  });
+
+  it("omits an echoed request token from a coded 403 tool result", async () => {
+    const code = "not_allowlisted";
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+      const authorization = new Headers(init?.headers).get("Authorization");
+      expect(authorization).toBe("Bearer main-token");
+      return Response.json(
+        { error: { code, message: `Refused the token ${authorization!.slice(7)}.` } },
+        { status: 403 },
+      );
+    });
+    const { server } = await watchServer({ now: () => new Date(NOW) }, fetch);
+    const result = await server.callTool({ name: "tasks.pool-claims", arguments: { id: ID } });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0]!.text)).toEqual({ code, message: code });
+  });
+
+  it("keeps a coded 403 from the V2 version lookup", async () => {
+    const code = "not_allowed";
+    const message = "This wallet cannot read the task.";
+    const fetch = vi.fn(async () => Response.json({ error: { code, message } }, { status: 403 }));
+    const { server } = await watchServer({ now: () => new Date(NOW) }, fetch);
+    const result = await server.callTool({ name: "tasks.release", arguments: { id: ID } });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0]!.text)).toEqual({ code, message });
+  });
+
   it("refuses an HTTP pool claim media link", async () => {
     const fileId = "55555555-5555-4555-8555-555555555555";
     const input = { workOrderId: ID, claimId: ESCROW, fileId };

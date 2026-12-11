@@ -7,6 +7,8 @@ import {
   commitBountyEntryTask,
   withdrawBountyCommitmentTask,
   taskUsesV2,
+  isCodedTasksRefusal,
+  taskSignInRefusal,
   taskPolicyForWallet,
   taskV2ActionSchema,
   taskV2ConsentSchema,
@@ -131,7 +133,8 @@ export async function taskV2Command(
             },
           }
         : client;
-    if (!(await taskUsesV2({ client: versionClient }, id))) return null;
+    if (!(await taskUsesV2({ client: versionClient, signInHint: context.signInHint }, id, verb)))
+      return null;
   }
   const waitTimeout =
     (verb === "claim" && !claimSubmit) || poolFunding ? taskIndexTimeout(parsed, now) : undefined;
@@ -315,6 +318,11 @@ export async function taskV2Command(
     } else if (submissionAction === undefined) write = taskV2ActionSchema.parse({ action: verb });
   } catch (error) {
     if (error instanceof UsageError) throw error;
+    if (isCodedTasksRefusal(error))
+      throw (
+        taskSignInRefusal(verb, error, context.signInHint) ??
+        new TaskOperationError(error.serverCode, error.message)
+      );
     throw new UsageError(
       `Invalid V2 ${verb} arguments: ${error instanceof Error ? error.message : "invalid input"}`,
     );

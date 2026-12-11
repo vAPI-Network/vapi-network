@@ -6,6 +6,7 @@ import {
   pendingActionsResponseSchema,
   type CheckinInput,
 } from "./v2.js";
+import { ECHOED_VOTE, terminalText } from "./terminal-text.js";
 import { createPublicFetch } from "../pay/net-guard.js";
 import {
   answerTaskInputSchema,
@@ -128,6 +129,8 @@ export class TasksClientError extends Error {
     readonly retryAfter?: string,
     /** For a failed ask, reuse this ID and the same body to replay the request. */
     readonly questionId?: string,
+    /** A public read must check for vote material even beyond the displayed text. */
+    readonly mayEchoVote?: boolean,
   ) {
     super(message);
     this.name = "TasksClientError";
@@ -156,29 +159,77 @@ const serverErrorSchema = z.object({
     .catch(undefined),
   code: z.string().optional().catch(undefined),
   message: z.string().optional().catch(undefined),
+  status: z.number().int().min(400).max(599).optional().catch(undefined),
+  retryAfter: z.string().optional().catch(undefined),
 });
 
-// Admission codes from work.service.ts and pool-gate.service.ts. Authentication bodies
-// otherwise stay hidden because they can contain credentials.
-const poolEligibilityCodes = new Set([
-  "vapi_id_required",
-  "vapi_id_unavailable",
-  "pool_gate_unavailable",
-  "pool_gate_changed",
-  "paid_outcome_required",
-  "not_allowlisted",
-  "invite_required",
-  "invite_invalid",
-  "invite_used",
-  "x_not_linked",
-  "x_account_too_new",
-  "x_check_unavailable",
-  "phone_not_available",
-  "open_check_required",
-  "invalid_claimant",
-]);
-export function isPoolClaimEligibilityCode(code: string | undefined): code is string {
-  return code !== undefined && (code.startsWith("audience_") || poolEligibilityCodes.has(code));
+/** Decode the nested, flat and legacy string forms of a hosted refusal. */
+export function parseTasksRefusal(raw: string) {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return { plainText: raw };
+  }
+  const parsed = serverErrorSchema.safeParse(value);
+  const server = parsed.success ? parsed.data : undefined;
+  const nested = typeof server?.error === "object" ? server.error : undefined;
+  const code = nested?.code ?? server?.code;
+  const validCode = code && /^[A-Za-z0-9_.:-]{1,64}$/u.test(code) ? code : undefined;
+  return {
+    code: validCode,
+    invalidCode: code !== validCode,
+    nested: nested !== undefined,
+    message:
+      typeof server?.error === "string"
+        ? server.error || server.message
+        : (nested?.message ?? server?.message),
+    status: server?.status,
+    retryAfter: server?.retryAfter,
+  };
+}
+
+export function tasksHttpError(
+  status: number,
+  refusal: ReturnType<typeof parseTasksRefusal>,
+  fallback = `HTTP ${status}`,
+  retryAfter?: string,
+  options: { bearerToken?: string; singleLine?: boolean } = {},
+): TasksClientError {
+  const { message, plainText } = refusal;
+  const { bearerToken, singleLine } = options;
+  const protectMessage = status === 403 || singleLine;
+  const code =
+    protectMessage && bearerToken && refusal.code?.includes(bearerToken) ? undefined : refusal.code;
+  const auth = status === 401 || (status === 403 && !code);
+  const fullMessage = message || plainText || "";
+  const mayEchoVote = !auth && (refusal.invalidCode || ECHOED_VOTE.test(fullMessage));
+  let display = code ?? fallback;
+  // Authentication bodies can include credentials. Check the full refusal before displaying it.
+  if (!auth) {
+    if ((status === 403 && code) || singleLine) {
+      const text = fullMessage || display;
+      if (!(bearerToken && text.includes(bearerToken)) && !/\bBearer\s+\S+/iu.test(text))
+        display = terminalText(text.slice(0, 300)).slice(0, 300);
+    } else {
+      display = message || plainText?.replace(/\s+/gu, " ").trim().slice(0, 300) || fallback;
+    }
+  }
+  return new TasksClientError(
+    "http",
+    display,
+    status,
+    code,
+    retryAfter,
+    undefined,
+    mayEchoVote || undefined,
+  );
+}
+
+export function isCodedTasksRefusal(
+  error: unknown,
+): error is TasksClientError & { serverCode: string } {
+  return error instanceof TasksClientError && error.status === 403 && Boolean(error.serverCode);
 }
 
 /** HTTP transport for Tasks; OAuth reads use tasks:read and writes use tasks:write.
@@ -273,34 +324,12 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
       if (!response.ok && !notFound) {
         const raw = await response.text();
         signal.throwIfAborted();
-        let errorBody: unknown;
-        try {
-          errorBody = JSON.parse(raw) as unknown;
-        } catch {
-          /* Use a bounded plain-text body below. */
-        }
-        const parsed = serverErrorSchema.safeParse(errorBody);
-        const server = parsed.success ? parsed.data : undefined;
-        const nested = typeof server?.error === "object" ? server.error : undefined;
-        const serverCode = nested?.code ?? server?.code;
-        const serverMessage =
-          (typeof server?.error === "string" ? server.error : nested?.message) || server?.message;
-        const fallback = response.statusText || `HTTP ${response.status}`;
-        const message =
-          response.status === 403 && isPoolClaimEligibilityCode(serverCode)
-            ? serverMessage || serverCode
-            : response.status === 401 || response.status === 403
-              ? (serverCode ?? fallback)
-              : serverMessage ||
-                (errorBody === undefined && raw.trim()
-                  ? raw.replace(/\s+/gu, " ").trim().slice(0, 300)
-                  : fallback);
-        throw new TasksClientError(
-          "http",
-          message,
+        throw tasksHttpError(
           response.status,
-          serverCode,
+          parseTasksRefusal(raw),
+          response.statusText || undefined,
           response.headers.get("Retry-After") ?? undefined,
+          { bearerToken: headers.get("Authorization")?.slice("Bearer ".length) },
         );
       }
       let json: unknown;
@@ -468,13 +497,23 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
         });
         const response = await fetchImpl(request);
         if (response.status === 402) return { request, response };
-        await response.body?.cancel();
-        if ([200, 204, 404, 405].includes(response.status)) return null;
-        throw new TasksClientError(
-          "http",
-          `Task funding probe returned HTTP ${response.status}.`,
-          response.status,
-        );
+        const message = `Task funding probe returned HTTP ${response.status}.`;
+        if (response.status === 403) {
+          const raw = await response.text();
+          request.signal.throwIfAborted();
+          const refusal = tasksHttpError(
+            response.status,
+            parseTasksRefusal(raw),
+            message,
+            response.headers.get("Retry-After") ?? undefined,
+            { bearerToken: request.headers.get("Authorization")?.slice("Bearer ".length) },
+          );
+          if (isCodedTasksRefusal(refusal)) throw refusal;
+        } else {
+          await response.body?.cancel();
+          if ([200, 204, 404, 405].includes(response.status)) return null;
+        }
+        throw new TasksClientError("http", message, response.status);
       } catch (error) {
         if (error instanceof TasksClientError) throw error;
         if (timeout.aborted)
@@ -632,6 +671,7 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
           error.serverCode,
           error.retryAfter,
           questionId,
+          error.mayEchoVote,
         );
       }
     },

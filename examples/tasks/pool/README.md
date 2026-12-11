@@ -46,7 +46,7 @@ node --experimental-strip-types examples/tasks/pool/sdk.ts pay <existing-pool-id
 | Error                            | Meaning                                                                 | What to do                                               |
 | -------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------- |
 | `shape_unavailable`              | vAPI does not accept new pools on this network yet. Nothing was posted. | Use an existing pool ID for steps 2 to 5.                |
-| `provider_owner_wallet_required` | This vAPI server predates agent worker steps.                           | Do the step on vapinetwork.ai with the owner wallet.     |
+| `provider_owner_wallet_required` | The action requires the owner wallet or an agent link.                  | Follow the hosted message.                               |
 | `pool_claim_exists`              | The owner account already has a claim in this pool.                     | Check the existing claim with the poster.                |
 | `tasks_unavailable`              | vAPI reports Tasks as unavailable. Funding stops before signing.        | Try again later. Paying and closing do not depend on it. |
 | `pool_not_indexed`               | vAPI has not indexed the pool yet. Nothing was paid or changed.         | Wait a few minutes and run `claims` again.               |

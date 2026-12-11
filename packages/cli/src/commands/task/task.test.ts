@@ -909,6 +909,27 @@ describe("pool claim cutoff and evidence", () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
+  it("shows each bulk download refusal code and escaped message in JSON and stderr", async () => {
+    const code = "pool_review_forbidden";
+    const hostedMessage = "Review permission is required.\nSwitch wallets.";
+    const message = String.raw`Review permission is required.\nSwitch wallets.`;
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === path)
+        return Response.json({ workOrderId: ID, claims: [{ ...claim, media: [media] }] });
+      expect(url.pathname).toBe(mediaPath);
+      return Response.json({ error: { code, message: hostedMessage } }, { status: 403 });
+    });
+    const { dependencies, home } = await transport(fetchImpl);
+    const args = ["pool-claims", ID, "--download", join(home, "review")];
+    const json = await invoke(args, dependencies);
+    expect(json.code).toBe(1);
+    expect(json.value).toMatchObject({ ok: false, downloads: [{ error: { code, message } }] });
+    const human = await invoke(args, dependencies, false);
+    expect(human.code).toBe(1);
+    expect(human.stderr).toContain(`${claimId} / ${fileId}: ${code}: ${message}`);
+  });
+
   it("uses fresh links in bulk, skips existing verified files, and continues after errors", async () => {
     const badId = "66666666-6666-4666-8666-666666666666";
     const lastId = "77777777-7777-4777-8777-777777777777";
@@ -2051,6 +2072,119 @@ describe("vapi task", () => {
     const result = await invoke([...args], dependencies);
     expect(result.code).toBe(1);
     expect(result.value).toMatchObject({ ok: false, error: { code } });
+  });
+
+  it.each([
+    [["answer", ID, KEY, "Yes."], "not_poster"],
+    [["ask", ID, "Is a sample available?"], "poster_cannot_ask"],
+    [["pool-claim-file", ID, PROPOSAL_ID, FILE_ID], "pool_review_forbidden"],
+  ] as const)("preserves the CLI refusal shape for %s (%s)", async (args, code) => {
+    const { dependencies } = await fixture();
+    delete dependencies.tasks!.client;
+    dependencies.fetchImpl = vi.fn(async () => Response.json({ error: { code } }, { status: 403 }));
+    const result = await invoke([...args], dependencies);
+    expect(result.code).toBe(1);
+    const message =
+      args[0] === "ask"
+        ? `${code} Question ID: ${KEY}. Reuse it with the same text to retry.`
+        : code;
+    expect(result.value).toMatchObject({ ok: false, error: { code, message } });
+  });
+
+  it.each([
+    [
+      403,
+      "worker_required",
+      "Only the worker can reply.",
+      "worker_required",
+      "Only the worker can reply.",
+    ],
+    [
+      403,
+      undefined,
+      "private detail",
+      "not_signed_in",
+      "reply needs sign-in. Not linked to a vAPI account. Run vapi login.",
+    ],
+    [
+      401,
+      "worker_required",
+      "private detail",
+      "not_signed_in",
+      "reply needs sign-in. Not linked to a vAPI account. Run vapi login.",
+    ],
+  ] as const)(
+    "reports HTTP %s / %s in JSON and human output",
+    async (status, serverCode, hostedMessage, code, message) => {
+      const { dependencies } = await fixture();
+      delete dependencies.tasks!.client;
+      dependencies.fetchImpl = vi.fn(async () =>
+        Response.json({ error: { code: serverCode, message: hostedMessage } }, { status }),
+      );
+      const args = ["reply", ID, KEY, "Thanks!"];
+      const result = await invoke(args, dependencies);
+      expect(result.code).toBe(1);
+      expect(result.value).toMatchObject({ ok: false, error: { code, message } });
+      const human = await invoke(args, dependencies, false);
+      expect(human.code).toBe(1);
+      expect(human.stderr).toContain(`${code}: ${message}`);
+    },
+  );
+
+  it.each(["bad\ncode", "bad\u001b[31mcode", "trailing\n"])(
+    "treats an invalid hosted code %j as absent in JSON and stderr",
+    async (serverCode) => {
+      const { dependencies } = await fixture();
+      delete dependencies.tasks!.client;
+      dependencies.fetchImpl = vi.fn(async () =>
+        Response.json({ error: { code: serverCode, message: "Hosted detail" } }, { status: 403 }),
+      );
+      const args = ["reply", ID, KEY, "Thanks!"];
+      const message = "reply needs sign-in. Not linked to a vAPI account. Run vapi login.";
+      expect((await invoke(args, dependencies)).value).toMatchObject({
+        ok: false,
+        error: { code: "not_signed_in", message },
+      });
+      const human = await invoke(args, dependencies, false);
+      expect(human.stderr).toContain(`not_signed_in: ${message}`);
+      expect(human.stderr.join("\n")).not.toContain(serverCode);
+    },
+  );
+
+  it.each(["token", "authorization"] as const)(
+    "withholds a 403 echo of the sent %s in CLI output",
+    async (kind) => {
+      const { dependencies } = await fixture();
+      delete dependencies.tasks!.client;
+      const code = "not_allowed";
+      dependencies.fetchImpl = vi.fn(async (_input, init) => {
+        expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer test-bearer");
+        const echo = kind === "token" ? "test-bearer" : "bEaReR a-different-token";
+        return Response.json(
+          { error: { code, message: `Request included ${echo}.` } },
+          { status: 403 },
+        );
+      });
+      const args = ["reply", ID, KEY, "Thanks!"];
+      expect((await invoke(args, dependencies)).value).toMatchObject({
+        ok: false,
+        error: { code, message: code },
+      });
+      expect((await invoke(args, dependencies, false)).stderr).toContain(`${code}: ${code}`);
+    },
+  );
+
+  it("keeps a coded 403 from the V2 version lookup", async () => {
+    const { dependencies } = await fixture();
+    delete dependencies.tasks!.client;
+    const code = "not_allowed";
+    const message = "This wallet cannot read the task.";
+    dependencies.fetchImpl = vi.fn(async () =>
+      Response.json({ error: { code, message } }, { status: 403 }),
+    );
+    const result = await invoke(["release", ID], dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({ ok: false, error: { code, message } });
   });
 
   it.each([
@@ -3519,6 +3653,40 @@ describe("vapi task", () => {
           expect(result.values[0]).toMatchObject({
             disputeFee: { baseUnits: "20000000", usd: "20.00" },
           });
+      },
+    );
+
+    it.each([
+      [401, "token_expired", "token_expired (status 401)"],
+      [403, undefined, "http_403 (status 403)"],
+      [403, "not_allowed", "not_allowed: Reconciliation denied."],
+    ] as const)(
+      "shows the transaction hash after release reconciliation returns HTTP %i / %s",
+      async (status, serverCode, diagnostic) => {
+        const hash = `0x${"ab".repeat(32)}` as const;
+        const cause = new TasksClientError("http", "Reconciliation denied.", status, serverCode);
+        const failure = safeTasksChainError(cause, true, true, hash);
+        const client = fakeClient({ getOrder: async () => milestoneOrder() });
+        const { dependencies } = await fixture(true, client);
+        dependencies.tasks!.chain = fakeChain({ release: vi.fn().mockRejectedValue(failure) });
+        const args = ["release", ID];
+        const human = await invoke(args, dependencies, false);
+        expect(human.code).toBe(1);
+        expect(human.stderr.join("\n")).toContain(diagnostic);
+        expect(human.stderr.join("\n")).toContain(hash);
+        const json = await invoke(args, dependencies);
+        if (status === 403 && serverCode) {
+          expect(json.value).toMatchObject({
+            transactionHash: hash,
+            broadcast: true,
+            authorizationExposed: true,
+            error: { code: serverCode },
+          });
+        } else {
+          expect(json.value).toMatchObject({
+            error: { code: "task_error", message: `${diagnostic} Transaction ${hash}.` },
+          });
+        }
       },
     );
 

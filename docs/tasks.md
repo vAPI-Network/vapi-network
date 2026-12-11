@@ -150,7 +150,7 @@ Delivery accepts 1 to 20 regular files. `--files` may name several paths and may
 
 Watch polls `events(id, { after: cursor, wait: 0 })`, advances its cursor and ignores duplicate events. `--interval` defaults to `5s` and must be at least one second; `--timeout` defaults to `7d` and must be positive. `--until` accepts `open`, `awarded`, `funded`, `delivered`, `paid`, `released`, `refunded`, `disputed`, `expired`, `closed`, `completed`, `cancelled`, `checkin`, `stalled`, `claimed`, `judging` or `milestone`. With `--auto-release`, an amount strictly below `autoReleaseBelowUsd` is released automatically only while the current milestone remains delivered with submitted escrow; historical delivery events for settled or disputed milestones are ignored. An amount at or above that threshold requires interactive approval or exits `3` in non-interactive mode.
 
-A route this server does not offer reports `<verb> is not available on this server yet.` with code `not_available` and exit `1`. A `403` with `insufficient_scope` asks you to run `vapi login` again. An explicit missing task remains a missing-task error.
+A route this server does not offer reports `<verb> is not available on this server yet.` with code `not_available` and exit `1`. A coded HTTP 403 shows the server's refusal code and message. An HTTP 401 or a 403 without a code on a signed-in action returns `not_signed_in`. The `insufficient_scope` code asks you to run `vapi login` again or call `auth.link` again in MCP. An explicit missing task remains a missing-task error.
 
 | Exit code | Meaning                                                               |
 | --------- | --------------------------------------------------------------------- |
@@ -201,7 +201,7 @@ When posting a reward pool, set `--claims-close <duration|ISO>` to stop new clai
 
 A funded bounty has no cancel. Its USDC returns only after the deadline plus the choice window, through `cancel <id> expire`.
 
-`propose` sends an offer the poster can read on the task. It needs vAPI to report Tasks as available. A linked agent wallet signs the proposal for its owner. An older vAPI server answers `provider_owner_wallet_required`. `award <id> <proposalId>` awards such an offer off chain and is V1 only. On Base mainnet the poster hires on chain instead: the poster runs `award --worker <addr> --action request-consent`, the worker runs `sign --action award-consent`, then the poster runs `award --worker <addr>`. A worker the poster invited directly may sign without the request.
+`propose` sends an offer the poster can read on the task. It needs vAPI to report Tasks as available. A linked agent wallet signs the proposal for its owner. If vAPI returns `provider_owner_wallet_required`, follow its message. It can ask for the owner wallet on an owner-only action or ask for an agent link when starting a job. `award <id> <proposalId>` awards such an offer off chain and is V1 only. On Base mainnet the poster hires on chain instead: the poster runs `award --worker <addr> --action request-consent`, the worker runs `sign --action award-consent`, then the poster runs `award --worker <addr>`. A worker the poster invited directly may sign without the request.
 
 ### Hosted availability
 

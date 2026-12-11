@@ -394,13 +394,14 @@ describe("providerProfileTask", () => {
     });
   });
 
-  it("tells a linked agent that the owner manages the provider profile", async () => {
+  it("uses the hosted instructions for an owner-only provider action", async () => {
+    const message = "Use your account to manage your provider profile.";
     const { context: ctx } = context(
-      json({ error: { code: "provider_owner_wallet_required", message: "x" } }, 403),
+      json({ error: { code: "provider_owner_wallet_required", message } }, 403),
     );
     await expect(providerOfferTask(ctx, { id: OFFER_ID, paused: true })).rejects.toMatchObject({
       code: "provider_owner_wallet_required",
-      message: expect.stringContaining("Linked agents cannot manage"),
+      message,
     });
   });
 });

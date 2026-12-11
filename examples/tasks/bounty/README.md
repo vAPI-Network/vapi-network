@@ -42,7 +42,7 @@ node --experimental-strip-types examples/tasks/bounty/sdk.ts award <id> 0xWinner
 
 | Error                            | Meaning                                                                  | What to do                                                    |
 | -------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------- |
-| `provider_owner_wallet_required` | This vAPI server predates agent worker steps.                            | Do the step on vapinetwork.ai with the owner wallet.          |
+| `provider_owner_wallet_required` | The action requires the owner wallet or an agent link.                   | Follow the hosted message.                                    |
 | `tasks_unavailable`              | vAPI reports Tasks as unavailable. Funding stops before signing.         | Try again later. Award and expire do not depend on this flag. |
 | `policy.perDay`                  | The poster's daily cap is used up (exit 2).                              | `vapi accounts caps poster --per-day <usd>`                   |
 | Approval needed                  | The funding is above the approval threshold (exit 3).                    | Rerun with `APPROVE=1`.                                       |

@@ -25,6 +25,7 @@ import {
 } from "./operations.js";
 import { missingTasksChain, TasksChainUnavailableError, type TasksChain } from "./chain-port.js";
 import { createTasksClient, TasksClientError, type TasksClient } from "./client.js";
+import { safeTasksChainError } from "./chain-error.js";
 import { canonicalJson } from "./canonical-json.js";
 import { freezeScopeTerms } from "./scope-terms.js";
 import {
@@ -50,6 +51,72 @@ afterEach(async () => {
 });
 
 describe("taskRequest", () => {
+  it.each([
+    ["propose", "worker_required"],
+    ["getOrder", "audience_invited_only"],
+    ["submit", "pool_gate_changed"],
+    ["answer", "not_poster"],
+    ["ask", "poster_cannot_ask"],
+    ["poolClaimMedia", "pool_review_forbidden"],
+  ] as const)("keeps the 403 refusal from %s (%s)", async (route, code) => {
+    const message = "The acting wallet cannot perform this action.";
+    const result = taskRequest(
+      route,
+      route,
+      async () => {
+        throw new TasksClientError("http", message, 403, code);
+      },
+      { signInHint: "Run vapi login." },
+    );
+    await expect(result).rejects.toBeInstanceOf(TaskOperationError);
+    await expect(result).rejects.toMatchObject({ code, message });
+  });
+
+  it("keeps a coded 403 that crossed the chain boundary", async () => {
+    const code = "worker_required";
+    const message = "The worker must act.";
+    const cause = new TasksClientError("http", message, 403, code);
+    const chainError = safeTasksChainError(
+      safeTasksChainError(cause, true, true, HASH),
+      false,
+      false,
+    );
+    expect(chainError).toMatchObject({ broadcast: true, authorizationExposed: true });
+    await expect(
+      taskRequest(
+        "release",
+        "releaseEscrow",
+        async () => {
+          throw chainError;
+        },
+        {
+          signInHint: "Run vapi login.",
+        },
+      ),
+    ).rejects.toMatchObject({
+      name: "TaskOperationError",
+      code,
+      message,
+      details: { transactionHash: HASH, broadcast: true, authorizationExposed: true },
+    });
+  });
+
+  it("asks for sign-in on a 401 even if it has a server code", async () => {
+    await expect(
+      taskRequest(
+        "ask",
+        "ask",
+        async () => {
+          throw new TasksClientError("http", "Private detail", 401, "poster_cannot_ask");
+        },
+        { signInHint: "Run vapi login." },
+      ),
+    ).rejects.toMatchObject({
+      code: "not_signed_in",
+      message: "ask needs sign-in. Run vapi login.",
+    });
+  });
+
   it("maps structural chain errors and keeps a manifest hash", async () => {
     const manifestHash = `0x${"ab".repeat(32)}` as `0x${string}`;
     const error = Object.assign(new Error("separate bundle"), {
@@ -1606,8 +1673,26 @@ describe("claimPoolTask", () => {
         ),
       {
         code: "provider_owner_wallet_required",
+        message: "Offers are sent from your account on the website.",
+      },
+    ],
+    [
+      "an account wallet linked as an agent",
+      () =>
+        Response.json(
+          {
+            error: {
+              code: "provider_owner_wallet_required",
+              message:
+                "This wallet is linked as an agent. Start this job through the agent link (CLI, MCP or SDK).",
+            },
+          },
+          { status: 403 },
+        ),
+      {
+        code: "provider_owner_wallet_required",
         message:
-          "This vAPI server still refuses pool claims from linked agent wallets. Claim with the owner wallet. Nothing was submitted.",
+          "This wallet is linked as an agent. Start this job through the agent link (CLI, MCP or SDK).",
       },
     ],
     [
@@ -1634,9 +1719,9 @@ describe("claimPoolTask", () => {
       { code: "http_409", message: "This work order is not accepting proposals" },
     ],
     [
-      "an unknown 403",
+      "a 403 with an unfamiliar code",
       () => Response.json({ error: { code: "forbidden", message: "x" } }, { status: 403 }),
-      { code: "not_signed_in" },
+      { code: "forbidden", message: "x" },
     ],
   ])("maps vAPI's refusal of %s", async (_name, respond, expected) => {
     const f = claimFixture(respond);

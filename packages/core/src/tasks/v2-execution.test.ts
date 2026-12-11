@@ -1528,6 +1528,39 @@ describe("review: settlement and refund previews", () => {
   );
 });
 
+it("rethrows the original HTTP 503 from the V2 version lookup", async () => {
+  const error = new TasksClientError("http", "Unavailable", 503);
+  const client = {
+    prepareV2: vi.fn(),
+    getOrder: vi.fn().mockRejectedValue(error),
+  } as unknown as TasksClient;
+  await expect(taskUsesV2({ client }, V2_WRITE_ORDER)).rejects.toBe(error);
+});
+
+it("preserves the original V2 preparation error for a 401", async () => {
+  const f = await fixture("v2-award");
+  f.client.prepareV2.mockRejectedValue(
+    new TasksClientError("http", "private detail", 401, "token_expired"),
+  );
+  const executeV2 = vi.fn();
+  await expect(
+    executeTaskV2(
+      {
+        client: f.client as unknown as TasksClient,
+        chain: { ...missingTasksChain, executeV2 },
+        baseUrl: "https://api.example",
+        randomUUID: () => V2_WRITE_OPERATION,
+        signInHint: "Run vapi login.",
+      },
+      { ...f.input, write: { action: "award", worker: WORKER } },
+    ),
+  ).rejects.toMatchObject({
+    code: "token_expired",
+    message: "private detail",
+  });
+  expect(executeV2).not.toHaveBeenCalled();
+});
+
 it("resumes the supplied post funding operation after approval refusal without preparing again", async () => {
   const f = await fixture("v2-approve-usdc");
   const fresh = freshFunding(f);
@@ -3842,6 +3875,40 @@ describe("a rerun of an operation that already signed something", () => {
   };
   const hostedCalls = (f: Fixture) =>
     f.client.operationV2.mock.calls.map(([, mode, body]) => [mode, body]);
+
+  it.each([
+    [401, "token_expired", "token_expired"],
+    [403, undefined, "http"],
+  ] as const)(
+    "keeps the signed recovery warning after HTTP %i",
+    async (status, serverCode, code) => {
+      const { f, journal } = await signedFunding(true);
+      expect(journal.signed).toBe(true);
+      replayFunding(f, journal.idempotencyKey, () => f.prepared);
+      f.client.operationV2.mockRejectedValueOnce(
+        new TasksClientError("http", "Authentication failed", status, serverCode),
+      );
+      await expect(
+        twoHoursLater(f)({ ...fund(f), signInHint: "Run vapi login." }),
+      ).rejects.toMatchObject({
+        code,
+        message:
+          "Could not confirm the earlier funding authorization expired unused. Nothing new was signed. Try again later. fund needs sign-in. Run vapi login.",
+      });
+      expect(f.typedSign).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps the hosted 403 refusal during expired funding recovery", async () => {
+    const { f, journal } = await signedFunding(true);
+    replayFunding(f, journal.idempotencyKey, () => f.prepared);
+    const code = "not_allowed";
+    const message = "This wallet cannot recover this operation.";
+    f.client.operationV2.mockRejectedValueOnce(new TasksClientError("http", message, 403, code));
+
+    await expect(twoHoursLater(f)(fund(f))).rejects.toMatchObject({ code, message });
+    expect(f.typedSign).not.toHaveBeenCalled();
+  });
 
   it("renews after a saved, mined pool creation when the hosted funding step is prepared", async () => {
     const { f, first, journal } = await signedFunding(true);

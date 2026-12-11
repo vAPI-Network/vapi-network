@@ -41,8 +41,13 @@ import {
 import type { WalletName } from "../wallet/wallet-name.js";
 import type { TaskFundingApproval } from "./actions.js";
 import type { TasksChainOptions } from "./chain-options.js";
-import { TasksClientError } from "./client.js";
-import { TaskOperationError, taskRequest, type TaskOperationContext } from "./operation-support.js";
+import { isCodedTasksRefusal, TasksClientError } from "./client.js";
+import {
+  TaskOperationError,
+  taskRequest,
+  taskSignInRefusal,
+  type TaskOperationContext,
+} from "./operation-support.js";
 import { formatBaseUnitsUsd, taskMoney, taskPolicyAtomic, type TaskMoney } from "./money.js";
 import {
   taskV2AbandonSchema,
@@ -76,6 +81,7 @@ export type TaskV2ExecutionInput = {
   consent?: TaskV2Consent;
   prepared?: TaskV2Prepared;
   preparationKey?: string;
+  signInHint?: string;
   expectedGrossBaseUnits?: bigint;
   /** null means the post omitted the cutoff; undefined means no post cutoff to verify. */
   expectedClaimsCloseAt?: string | null;
@@ -126,10 +132,10 @@ const FUNDING_STEPS: readonly string[] = [
   "v2-fund",
 ];
 
-const expiredFundingPending = (code = "operation_pending") =>
+const expiredFundingPending = (code = "operation_pending", signIn?: string) =>
   new TaskOperationError(
     code,
-    "Could not confirm the earlier funding authorization expired unused. Nothing new was signed. Try again later.",
+    `Could not confirm the earlier funding authorization expired unused. Nothing new was signed. Try again later.${signIn ? ` ${signIn}` : ""}`,
   );
 
 /** Returns the recovered operation, or clears the way for fresh funding after proof of expiry. */
@@ -140,6 +146,7 @@ async function recoverExpiredFundingAuthorization(
     intent: z.infer<typeof taskV2IntentSchema>;
     operationId: string | undefined;
     idempotencyKey: string;
+    signInHint: string;
   },
   sleep: (ms: number) => Promise<void>,
 ): Promise<TaskV2OperationResponse | undefined> {
@@ -214,22 +221,39 @@ async function recoverExpiredFundingAuthorization(
       }
     }
   } catch (error) {
+    if (isCodedTasksRefusal(error)) throw error;
     throw expiredFundingPending(
       error instanceof TasksClientError ? (error.serverCode ?? error.code) : undefined,
+      error instanceof TasksClientError
+        ? taskSignInRefusal("fund", error, input.signInHint)?.message
+        : undefined,
     );
   }
   throw expiredFundingPending();
 }
 
 /** The API chooses V2, never a local calldata builder. Old adapters keep the V1 path. */
-export async function taskUsesV2(context: Pick<TaskOperationContext, "client">, id: string) {
+export async function taskUsesV2(
+  context: Pick<TaskOperationContext, "client"> & Partial<Pick<TaskOperationContext, "signInHint">>,
+  id: string,
+  verb = "read task",
+) {
   if (!context.client.prepareV2) return false;
-  const { workOrder } = await context.client.getOrder(id);
-  return (
-    workOrder.terms !== undefined &&
-    (workOrder.v2State != null ||
-      (workOrder.version === "work-order-view-v1" && workOrder.milestones.length === 0))
-  );
+  try {
+    const { workOrder } = await context.client.getOrder(id);
+    return (
+      workOrder.terms !== undefined &&
+      (workOrder.v2State != null ||
+        (workOrder.version === "work-order-view-v1" && workOrder.milestones.length === 0))
+    );
+  } catch (error) {
+    if (!(error instanceof TasksClientError) || (error.status !== 401 && error.status !== 403))
+      throw error;
+    throw (
+      taskSignInRefusal(verb, error, context.signInHint ?? "Sign in with the acting wallet.") ??
+      new TaskOperationError(error.serverCode ?? error.code, error.message)
+    );
+  }
 }
 type BountyEntryWriteInput = Pick<
   TaskV2ExecutionInput,
@@ -323,6 +347,7 @@ export async function executeTaskV2(context: TaskOperationContext, input: TaskV2
     )
       return await context.chain.executeV2({
         ...input,
+        signInHint: context.signInHint,
         preparationKey: input.preparationKey ?? context.randomUUID(),
       });
     // Ask the hosted API before opening the vault, so disabled writes and stable
@@ -357,11 +382,20 @@ export async function executeTaskV2(context: TaskOperationContext, input: TaskV2
         ? await context.pending.withFundingLock(input.id, prepare)
         : await prepare();
     }
-    return await context.chain.executeV2({ ...input, ...(prepared ? { prepared } : {}) });
+    return await context.chain.executeV2({
+      ...input,
+      signInHint: context.signInHint,
+      ...(prepared ? { prepared } : {}),
+    });
   } catch (error) {
     if (error instanceof TasksClientError) {
       if (input.write && isTaskV2SecretAction(input.write)) throw taskV2VoteHostedError(error);
-      throw new TaskOperationError(error.serverCode ?? error.code, error.message);
+      const verb = input.write?.action ?? input.consent?.action ?? "Tasks";
+      throw (
+        (isCodedTasksRefusal(error)
+          ? taskSignInRefusal(verb, error, context.signInHint)
+          : undefined) ?? new TaskOperationError(error.serverCode ?? error.code, error.message)
+      );
     }
     throw error;
   }
@@ -384,6 +418,7 @@ export function createTaskV2Executor(options: TasksChainOptions) {
     const action = input.consent
       ? taskV2ConsentSchema.parse(input.consent)
       : taskV2ActionSchema.parse(input.write);
+    const signInHint = input.signInHint ?? "Sign in with the acting wallet.";
     const verb =
       action.action === "withdraw-submission"
         ? `v2:${account.address.toLowerCase()}:${canonicalJson(action)}`
@@ -506,6 +541,7 @@ export function createTaskV2Executor(options: TasksChainOptions) {
                     intent,
                     operationId: savedOperation,
                     idempotencyKey: journal.idempotencyKey,
+                    signInHint,
                   },
                   sleep,
                 )
@@ -1132,6 +1168,11 @@ export function createTaskV2Executor(options: TasksChainOptions) {
               undefined,
               progress,
             );
+          const signIn = isCodedTasksRefusal(error)
+            ? taskSignInRefusal(action.action, error, signInHint)
+            : undefined;
+          if (signIn)
+            throw new TaskOperationError(signIn.code, signIn.message, undefined, progress);
           const code =
             error instanceof TasksClientError
               ? (error.serverCode ?? error.code)
@@ -1148,8 +1189,14 @@ export function createTaskV2Executor(options: TasksChainOptions) {
       .catch((error: unknown) => {
         // Preparation and verification errors before the signing loop: a hosted error on a
         // vote step never carries its own code or message (it may echo the ballot).
-        if (isTaskV2SecretAction(action) && error instanceof TasksClientError)
-          throw taskV2VoteHostedError(error);
+        if (error instanceof TasksClientError) {
+          if (isTaskV2SecretAction(action)) throw taskV2VoteHostedError(error);
+          if (isCodedTasksRefusal(error))
+            throw (
+              taskSignInRefusal(action.action, error, signInHint) ??
+              new TaskOperationError(error.serverCode, error.message)
+            );
+        }
         throw error;
       });
   };

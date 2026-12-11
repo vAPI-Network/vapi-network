@@ -1,3 +1,4 @@
+import type { TasksClientError } from "./client.js";
 import type { Address } from "viem";
 import type { ScopeBinding } from "./scope-bindings.js";
 import type { FrozenDeliveryManifest } from "./delivery-manifest.js";
@@ -121,17 +122,23 @@ export class TasksChainError extends Error {
   /** False only when the adapter proves no redeemable funding authorization left the machine. */
   readonly authorizationExposed: boolean;
   readonly transactionHash?: `0x${string}`;
+  declare readonly refusal?: TasksClientError;
 
   constructor(
     message: string,
     readonly broadcast: boolean,
-    options?: ErrorOptions & { authorizationExposed?: boolean; transactionHash?: `0x${string}` },
+    options?: ErrorOptions & {
+      authorizationExposed?: boolean;
+      transactionHash?: `0x${string}`;
+      refusal?: TasksClientError;
+    },
   ) {
     super(message, options);
     this.name = "TasksChainError";
     // Unspecified exposure is uncertain, so funding keeps its reservation.
     this.authorizationExposed = options?.authorizationExposed ?? true;
     this.transactionHash = options?.transactionHash;
+    if (options?.refusal) this.refusal = options.refusal;
   }
 }
 

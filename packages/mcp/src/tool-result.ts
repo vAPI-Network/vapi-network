@@ -1,3 +1,5 @@
+import { TaskOperationError } from "@vapi-network/core/tasks";
+import { z } from "zod";
 import { DocsError, SpendCapExceededError } from "@vapi-network/core";
 import { RouterClientError } from "@vapi-network/core/router-client";
 
@@ -19,6 +21,8 @@ export async function asStructuredToolResult<T extends object>(
 }
 
 export function toolError(error: unknown) {
+  if (error instanceof TaskOperationError) return tasksErrorResult(error);
+
   if (error instanceof RouterClientError && error.refill !== undefined) {
     const payload = error.toJSON();
     return {
@@ -104,4 +108,30 @@ export function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+}
+
+function tasksErrorCode(error: unknown) {
+  return error instanceof z.ZodError
+    ? "invalid_input"
+    : error instanceof Error && "code" in error && typeof error.code === "string"
+      ? error.code
+      : "task_error";
+}
+
+export function tasksErrorResult(error: unknown, extra: Record<string, unknown> = {}) {
+  const code = tasksErrorCode(error);
+  const value = {
+    code,
+    message: error instanceof Error ? error.message : String(error),
+    ...(error instanceof TaskOperationError ? error.details : {}),
+    ...(error instanceof TaskOperationError && error.manifestHash
+      ? { manifestHash: error.manifestHash }
+      : {}),
+    ...extra,
+    ...(code === "pool_not_indexed" ? { retryable: true } : {}),
+  };
+  return {
+    isError: true as const,
+    content: [{ type: "text" as const, text: JSON.stringify(value) }],
+  };
 }

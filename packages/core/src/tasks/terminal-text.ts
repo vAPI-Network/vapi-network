@@ -1,3 +1,6 @@
+/** A 32-byte hex run or any ballot word in an error message. */
+export const ECHOED_VOTE = /[0-9a-f]{64}|outcome|toWorker|ballot|salt|vote/iu;
+
 /**
  * Hosted text (titles, names, messages) made safe for one terminal line: control, line
  * separator and bidi characters are escaped, so a title cannot fake a second line or

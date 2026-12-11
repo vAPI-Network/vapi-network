@@ -14,7 +14,13 @@ export * from "./money.js";
 export * from "./actions.js";
 export * from "./operations.js";
 export * from "./operation-support.js";
-export { createTasksClient, TasksClientError } from "./client.js";
+export {
+  createTasksClient,
+  isCodedTasksRefusal,
+  parseTasksRefusal,
+  TasksClientError,
+  tasksHttpError,
+} from "./client.js";
 export type {
   TasksClient,
   TasksClientV2,
@@ -97,4 +103,4 @@ export * from "./v2-events.js";
 export * from "./provider.js";
 
 export * from "./provider-operations.js";
-export * from "./terminal-text.js";
+export { terminalText } from "./terminal-text.js";

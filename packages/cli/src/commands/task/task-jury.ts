@@ -8,6 +8,7 @@ import {
   TASK_V2_JURY_STEPS,
   TASK_V2_VOTE_OUTCOMES,
   taskPolicyForWallet,
+  taskRequest,
   taskV2IndexSchema,
   type TaskV2JuryStep,
 } from "@vapi-network/core/tasks";
@@ -167,7 +168,12 @@ async function reviewerStatus(
   const context = await taskContext(parsed, io, dependencies, true);
   const wallet = requested ?? context.target?.address;
   if (!wallet) throw new UsageError("Pass --address or select a local account.");
-  const deployment = await context.client.deployment();
+  const deployment = await taskRequest(
+    "reviewer-status",
+    "deployment",
+    () => context.client.deployment(),
+    context,
+  );
   const env = getEnvironment(dependencies);
   const rpcFor =
     dependencies.tasks?.rpcFor ??
