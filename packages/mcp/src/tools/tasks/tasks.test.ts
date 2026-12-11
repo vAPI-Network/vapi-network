@@ -315,6 +315,22 @@ describe("public task questions tools", () => {
     expect(JSON.parse(result.content[0]!.text)).toEqual({ code, message });
   });
 
+  it("omits an echoed request token from a coded 403 tool result", async () => {
+    const code = "not_allowlisted";
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+      const authorization = new Headers(init?.headers).get("Authorization");
+      expect(authorization).toBe("Bearer main-token");
+      return Response.json(
+        { error: { code, message: `Refused the token ${authorization!.slice(7)}.` } },
+        { status: 403 },
+      );
+    });
+    const { server } = await watchServer({ now: () => new Date(NOW) }, fetch);
+    const result = await server.callTool({ name: "tasks.pool-claims", arguments: { id: ID } });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0]!.text)).toEqual({ code, message: code });
+  });
+
   it("keeps a coded 403 from the V2 version lookup", async () => {
     const code = "not_allowed";
     const message = "This wallet cannot read the task.";

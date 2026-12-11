@@ -1225,12 +1225,10 @@ export function createTasksTools(options: TasksToolsOptions) {
     async deliver(input: Input<typeof tasksDeliverTool>) {
       const ctx = await acting(input.wallet);
       if (input.proof || (await taskUsesV2(ctx, input.id, "deliver"))) {
-        const view = await taskRequest(
-          "deliver",
-          "getOrder",
-          () => ctx.client.getOrder(input.id),
-          ctx,
-        );
+        const view = await taskRequest("deliver", "getOrder", () => ctx.client.getOrder(input.id), {
+          ...ctx,
+          codedRefusalsOnly: true,
+        });
         if (view.workOrder.terms?.milestones?.length !== 1)
           throw new TaskInputError("Use tasks.milestone for multiple milestones.");
         const proof =
@@ -1242,7 +1240,7 @@ export function createTasksTools(options: TasksToolsOptions) {
                 "deliver",
                 "uploadFile",
                 () => ctx.client.uploadFile(file),
-                ctx,
+                { ...ctx, codedRefusalsOnly: true },
               );
               return { preset: "file" as const, value: uploaded.file.sha256 };
             }),
@@ -1269,12 +1267,10 @@ export function createTasksTools(options: TasksToolsOptions) {
     async release(input: Input<typeof tasksReleaseTool>) {
       const ctx = await acting(input.wallet);
       if (await taskUsesV2(ctx, input.id, "release")) {
-        const view = await taskRequest(
-          "release",
-          "getOrder",
-          () => ctx.client.getOrder(input.id),
-          ctx,
-        );
+        const view = await taskRequest("release", "getOrder", () => ctx.client.getOrder(input.id), {
+          ...ctx,
+          codedRefusalsOnly: true,
+        });
         if (view.workOrder.terms?.milestones?.length !== 1)
           throw new TaskInputError("Use tasks.milestone for multiple milestones.");
         const result = await maybeV2(input, {

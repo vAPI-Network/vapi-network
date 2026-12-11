@@ -7,7 +7,8 @@ import {
   commitBountyEntryTask,
   withdrawBountyCommitmentTask,
   taskUsesV2,
-  taskRequest,
+  isCodedTasksRefusal,
+  taskSignInRefusal,
   taskPolicyForWallet,
   taskV2ActionSchema,
   taskV2ConsentSchema,
@@ -196,17 +197,10 @@ export async function taskV2Command(
       .many("--proof")
       .map((value) => ({ preset: "link", value }));
     for (const path of [...parsed.many("--file"), ...parsed.many("--files")]) {
-      const bytes = await readFile(path);
-      const file = await taskRequest(
-        verb,
-        "uploadFile",
-        () =>
-          context.client.uploadFile({
-            fileName: path.split("/").at(-1)!,
-            bytes,
-          }),
-        context,
-      );
+      const file = await context.client.uploadFile({
+        fileName: path.split("/").at(-1)!,
+        bytes: await readFile(path),
+      });
       values.push({ preset: "file", value: file.file.sha256 });
     }
     const note = parsed.one("--note");
@@ -311,7 +305,7 @@ export async function taskV2Command(
         ...(action === "split" ? { toWorker: parsed.one("--to-worker") } : {}),
       });
     } else if (verb === "deliver" || verb === "release") {
-      const view = await taskRequest(verb, "getOrder", () => context.client.getOrder(id), context);
+      const view = await context.client.getOrder(id);
       if (view.workOrder.terms?.milestones?.length !== 1)
         throw new UsageError(
           "Use vapi task milestone --index for a task with multiple milestones.",
@@ -323,7 +317,12 @@ export async function taskV2Command(
       });
     } else if (submissionAction === undefined) write = taskV2ActionSchema.parse({ action: verb });
   } catch (error) {
-    if (error instanceof UsageError || error instanceof TaskOperationError) throw error;
+    if (error instanceof UsageError) throw error;
+    if (isCodedTasksRefusal(error))
+      throw (
+        taskSignInRefusal(verb, error, context.signInHint) ??
+        new TaskOperationError(error.serverCode, error.message)
+      );
     throw new UsageError(
       `Invalid V2 ${verb} arguments: ${error instanceof Error ? error.message : "invalid input"}`,
     );

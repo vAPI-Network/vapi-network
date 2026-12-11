@@ -1257,6 +1257,31 @@ describe("tasks client errors and transport safety", () => {
     },
   );
 
+  it("cancels a funding probe's HTTP 503 body and keeps the status diagnostic", async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode('{"code":"overloaded","message":"Hosted detail"}'),
+        );
+        controller.close();
+      },
+      cancel,
+    });
+    const recorder = recordedFetch(new Response(body, { status: 503 }));
+    await expect(
+      createTasksClient({
+        baseUrl: "https://tasks.example",
+        fetch: recorder.fetch,
+      }).fundingChallenge(ID),
+    ).rejects.toMatchObject({
+      status: 503,
+      serverCode: undefined,
+      message: "Task funding probe returned HTTP 503.",
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("keeps a funding probe's coded 403 refusal", async () => {
     const recorder = recordedFetch(
       json({ error: { code: "worker_required", message: "A worker must act." } }, { status: 403 }),

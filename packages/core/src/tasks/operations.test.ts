@@ -97,7 +97,7 @@ describe("taskRequest", () => {
       name: "TaskOperationError",
       code,
       message,
-      details: { transactionHash: HASH },
+      details: { transactionHash: HASH, broadcast: true, authorizationExposed: true },
     });
   });
 

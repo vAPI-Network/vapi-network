@@ -1,3 +1,4 @@
+import { taskReadWithoutBallots } from "@vapi-network/core/tasks";
 import { describe, expect, it, vi } from "vitest";
 import { createHostedTasksClient } from "./tasks-client.js";
 import { v2Terms, v2Lifecycle, v2NextAction } from "../../core/src/tasks/fixtures/tasks-v2.js";
@@ -138,6 +139,69 @@ describe("hosted Tasks error parity", () => {
       const client = createHostedTasksClient({ baseUrl: "https://tasks.example", fetch });
       await expect(client.show(ID)).rejects.toMatchObject({ serverCode, message });
       await expect(client.show(ID)).rejects.toMatchObject({ status: 422, serverCode, message });
+    },
+  );
+
+  it.each(["HTTP", "tools/call"])(
+    "withholds a plain-text ballot beyond the %s display cutoff",
+    async (transport) => {
+      const salt = "ab".repeat(32);
+      const body = `${"x".repeat(290)} ${salt}`;
+      const response =
+        transport === "HTTP"
+          ? new Response(body, { status: 400 })
+          : json({ result: { isError: true, content: [{ type: "text", text: body }] } });
+      const client = createHostedTasksClient({
+        baseUrl: "https://tasks.example",
+        fetch: recordedFetch(response).fetch,
+      });
+      await expect(taskReadWithoutBallots("show", () => client.show(ID))).rejects.toMatchObject({
+        message:
+          "The hosted API returned an error for show (HTTP 400); its message was withheld because it may echo a vote. Retry the same command.",
+      });
+    },
+  );
+
+  it("renders a nested refusal without status on one line", async () => {
+    const text = JSON.stringify({
+      error: { code: "not_allowed", message: "Denied.\nSwitch wallets." },
+    });
+    const fetch = recordedFetch(
+      json({ result: { isError: true, content: [{ type: "text", text }] } }),
+    ).fetch;
+    await expect(
+      createHostedTasksClient({ baseUrl: "https://tasks.example", fetch }).show(ID),
+    ).rejects.toMatchObject({
+      status: 400,
+      serverCode: "not_allowed",
+      message: String.raw`Denied.\nSwitch wallets.`,
+    });
+  });
+
+  it.each(["HTTP", "tools/call"])(
+    "withholds a bearer echo in coded 403s over %s",
+    async (transport) => {
+      const token = "hosted-test-token";
+      const error = { status: 403, code: "not_allowed", message: `This request sent ${token}.` };
+      const response =
+        transport === "HTTP"
+          ? json(error, { status: 403 })
+          : json({
+              result: { isError: true, content: [{ type: "text", text: JSON.stringify(error) }] },
+            });
+      const recorder = recordedFetch(response);
+      await expect(
+        createHostedTasksClient({
+          baseUrl: "https://tasks.example",
+          fetch: recorder.fetch,
+          token,
+        }).show(ID),
+      ).rejects.toMatchObject({
+        status: 403,
+        serverCode: "not_allowed",
+        message: "not_allowed",
+      });
+      expect(recorder.requests[0]?.headers.get("Authorization")).toBe(`Bearer ${token}`);
     },
   );
 

@@ -16,6 +16,7 @@ export * from "./operations.js";
 export * from "./operation-support.js";
 export {
   createTasksClient,
+  isCodedTasksRefusal,
   parseTasksRefusal,
   TasksClientError,
   tasksHttpError,

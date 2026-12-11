@@ -633,6 +633,15 @@ export async function runCli(
           ? `${errorCode}: ${message}`
           : message,
       );
+      if (
+        taskInvocation &&
+        error instanceof TaskCommandError &&
+        error.details?.broadcast === true
+      ) {
+        const hash = error.details.transactionHash;
+        if (typeof hash === "string" && /^0x[0-9a-f]{64}$/iu.test(hash))
+          runIo.stderr(`Transaction: ${hash}`);
+      }
       if (error instanceof RouterClientError && error.refill !== undefined) {
         const receipt = error.toJSON().refill!.receipt;
         runIo.stderr(`Receipt: ${receipt.id}`);

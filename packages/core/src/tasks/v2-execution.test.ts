@@ -1528,7 +1528,16 @@ describe("review: settlement and refund previews", () => {
   );
 });
 
-it("maps an authenticated V2 preparation route's 401 to a sign-in hint", async () => {
+it("rethrows the original HTTP 503 from the V2 version lookup", async () => {
+  const error = new TasksClientError("http", "Unavailable", 503);
+  const client = {
+    prepareV2: vi.fn(),
+    getOrder: vi.fn().mockRejectedValue(error),
+  } as unknown as TasksClient;
+  await expect(taskUsesV2({ client }, V2_WRITE_ORDER)).rejects.toBe(error);
+});
+
+it("preserves the original V2 preparation error for a 401", async () => {
   const f = await fixture("v2-award");
   f.client.prepareV2.mockRejectedValue(
     new TasksClientError("http", "private detail", 401, "token_expired"),
@@ -1546,8 +1555,8 @@ it("maps an authenticated V2 preparation route's 401 to a sign-in hint", async (
       { ...f.input, write: { action: "award", worker: WORKER } },
     ),
   ).rejects.toMatchObject({
-    code: "not_signed_in",
-    message: "award needs sign-in. Run vapi login.",
+    code: "token_expired",
+    message: "private detail",
   });
   expect(executeV2).not.toHaveBeenCalled();
 });
@@ -3866,6 +3875,29 @@ describe("a rerun of an operation that already signed something", () => {
   };
   const hostedCalls = (f: Fixture) =>
     f.client.operationV2.mock.calls.map(([, mode, body]) => [mode, body]);
+
+  it.each([
+    [401, "token_expired", "token_expired"],
+    [403, undefined, "http"],
+  ] as const)(
+    "keeps the signed recovery warning after HTTP %i",
+    async (status, serverCode, code) => {
+      const { f, journal } = await signedFunding(true);
+      expect(journal.signed).toBe(true);
+      replayFunding(f, journal.idempotencyKey, () => f.prepared);
+      f.client.operationV2.mockRejectedValueOnce(
+        new TasksClientError("http", "Authentication failed", status, serverCode),
+      );
+      await expect(
+        twoHoursLater(f)({ ...fund(f), signInHint: "Run vapi login." }),
+      ).rejects.toMatchObject({
+        code,
+        message:
+          "Could not confirm the earlier funding authorization expired unused. Nothing new was signed. Try again later. fund needs sign-in. Run vapi login.",
+      });
+      expect(f.typedSign).not.toHaveBeenCalled();
+    },
+  );
 
   it("keeps the hosted 403 refusal during expired funding recovery", async () => {
     const { f, journal } = await signedFunding(true);

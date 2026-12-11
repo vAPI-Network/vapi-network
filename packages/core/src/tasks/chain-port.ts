@@ -122,7 +122,7 @@ export class TasksChainError extends Error {
   /** False only when the adapter proves no redeemable funding authorization left the machine. */
   readonly authorizationExposed: boolean;
   readonly transactionHash?: `0x${string}`;
-  readonly refusal?: TasksClientError;
+  declare readonly refusal?: TasksClientError;
 
   constructor(
     message: string,
@@ -138,7 +138,7 @@ export class TasksChainError extends Error {
     // Unspecified exposure is uncertain, so funding keeps its reservation.
     this.authorizationExposed = options?.authorizationExposed ?? true;
     this.transactionHash = options?.transactionHash;
-    this.refusal = options?.refusal;
+    if (options?.refusal) this.refusal = options.refusal;
   }
 }
 

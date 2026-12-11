@@ -1,5 +1,5 @@
 import { TasksChainError } from "./chain-port.js";
-import { TasksClientError } from "./client.js";
+import { isCodedTasksRefusal, TasksClientError } from "./client.js";
 import { TasksValidationError } from "./task-errors.js";
 
 export { TasksValidationError };
@@ -19,10 +19,10 @@ export function safeTasksChainError(
     const code = cause.serverCode ?? (cause.status ? `http_${cause.status}` : cause.code);
     const auth = cause.status === 401 || (cause.status === 403 && !cause.serverCode);
     message = auth ? `${code} (status ${cause.status})` : `${code}: ${cause.message}`;
-    if (cause.status === 401 || cause.status === 403)
+    if (isCodedTasksRefusal(cause))
       refusal = new TasksClientError(
         "http",
-        auth ? message : redactChainMessage(cause.message),
+        redactChainMessage(cause.message),
         cause.status,
         cause.serverCode,
       );

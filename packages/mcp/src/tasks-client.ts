@@ -50,6 +50,7 @@ export function createHostedTasksClient(options: TasksClientOptions): TasksClien
           parseTasksRefusal(raw),
           response.statusText || undefined,
           response.headers.get("Retry-After") ?? undefined,
+          { bearerToken: headers.get("Authorization")?.slice("Bearer ".length) },
         );
       let value: unknown;
       try {
@@ -111,7 +112,10 @@ export function createHostedTasksClient(options: TasksClientOptions): TasksClien
           : refusal.code === "not_found" || refusal.code === "work_order_not_found"
             ? 404
             : 400);
-      throw tasksHttpError(status, refusal, `${name} failed.`, refusal.retryAfter);
+      throw tasksHttpError(status, refusal, `${name} failed.`, refusal.retryAfter, {
+        bearerToken: options.token,
+        singleLine: refusal.nested && refusal.status === undefined,
+      });
     }
     let value = result.structuredContent;
     if (value === undefined) {

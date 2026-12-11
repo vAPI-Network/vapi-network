@@ -19,7 +19,12 @@ import type { WalletName } from "../wallet/wallet-name.js";
 import type { WalletStore } from "../wallet/wallet-store.js";
 import { TasksChainError, TasksChainUnavailableError, type TasksChain } from "./chain-port.js";
 import { taskV2OutcomeLines } from "./v2-events.js";
-import { parseTasksRefusal, TasksClientError, type TasksClient } from "./client.js";
+import {
+  isCodedTasksRefusal,
+  parseTasksRefusal,
+  TasksClientError,
+  type TasksClient,
+} from "./client.js";
 import type { PendingTransactions } from "./pending-transactions.js";
 import { parseFeeBp, taskMoney, type TaskMoney } from "./money.js";
 import { safeTaskRetryAfter } from "./retry-after.js";
@@ -122,11 +127,12 @@ export async function taskRequest<T>(
   verb: string,
   route: TaskRoute,
   operation: () => Promise<T>,
-  options: { signInHint: string; claimsCloseAt?: string },
+  options: { signInHint: string; claimsCloseAt?: string; codedRefusalsOnly?: boolean },
 ): Promise<T> {
   try {
     return await operation();
   } catch (error) {
+    if (options.codedRefusalsOnly && !isCodedTasksRefusal(error)) throw error;
     if (
       error instanceof TasksChainUnavailableError ||
       (error instanceof Error && "code" in error && error.code === "chain_unavailable")
@@ -147,7 +153,7 @@ export async function taskRequest<T>(
     const refusal =
       error instanceof TasksClientError
         ? error
-        : error instanceof TasksChainError
+        : error instanceof TasksChainError && isCodedTasksRefusal(error.refusal)
           ? error.refusal
           : undefined;
     if (refusal) {
@@ -178,10 +184,17 @@ export async function taskRequest<T>(
         options.signInHint,
         ["board", "publicTask", "receipt", "feed", "deployment", "questions"].includes(route),
       );
-      const transactionHash = error instanceof TasksChainError ? error.transactionHash : undefined;
+      const chainOutcome =
+        error instanceof TasksChainError
+          ? {
+              broadcast: error.broadcast,
+              authorizationExposed: error.authorizationExposed,
+              ...(error.transactionHash ? { transactionHash: error.transactionHash } : {}),
+            }
+          : undefined;
       if (signIn) {
-        if (!transactionHash) throw signIn;
-        throw new TaskOperationError(signIn.code, signIn.message, undefined, { transactionHash });
+        if (!chainOutcome) throw signIn;
+        throw new TaskOperationError(signIn.code, signIn.message, undefined, chainOutcome);
       }
       if (
         refusal.status === 404 &&
@@ -197,12 +210,7 @@ export async function taskRequest<T>(
         refusal.serverCode ?? (refusal.status ? `http_${refusal.status}` : refusal.code),
         refusal.message,
         undefined,
-        retryAfter === undefined && transactionHash === undefined
-          ? undefined
-          : {
-              ...(retryAfter === undefined ? {} : { retryAfter }),
-              ...(transactionHash === undefined ? {} : { transactionHash }),
-            },
+        retryAfter === undefined ? chainOutcome : { ...chainOutcome, retryAfter },
       );
     }
     throw error;

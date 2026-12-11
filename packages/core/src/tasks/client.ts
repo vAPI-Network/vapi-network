@@ -169,13 +169,17 @@ export function parseTasksRefusal(raw: string) {
   try {
     value = JSON.parse(raw);
   } catch {
-    return { plainText: raw.replace(/\s+/gu, " ").trim().slice(0, 300) || undefined };
+    return { plainText: raw };
   }
   const parsed = serverErrorSchema.safeParse(value);
   const server = parsed.success ? parsed.data : undefined;
   const nested = typeof server?.error === "object" ? server.error : undefined;
+  const code = nested?.code ?? server?.code;
+  const validCode = code && /^[A-Za-z0-9_.:-]{1,64}$/u.test(code) ? code : undefined;
   return {
-    code: (nested?.code ?? server?.code) || undefined,
+    code: validCode,
+    invalidCode: code !== validCode,
+    nested: nested !== undefined,
     message:
       typeof server?.error === "string"
         ? server.error || server.message
@@ -190,24 +194,42 @@ export function tasksHttpError(
   refusal: ReturnType<typeof parseTasksRefusal>,
   fallback = `HTTP ${status}`,
   retryAfter?: string,
+  options: { bearerToken?: string; singleLine?: boolean } = {},
 ): TasksClientError {
-  const { code, message, plainText } = refusal;
+  const { message, plainText } = refusal;
+  const { bearerToken, singleLine } = options;
+  const protectMessage = status === 403 || singleLine;
+  const code =
+    protectMessage && bearerToken && refusal.code?.includes(bearerToken) ? undefined : refusal.code;
   const auth = status === 401 || (status === 403 && !code);
-  // Authentication bodies can include credentials. Only a coded 403 supplies refusal copy.
-  const refusalText = status === 403 && code ? message || code : undefined;
+  const fullMessage = message || plainText || "";
+  const mayEchoVote = !auth && (refusal.invalidCode || ECHOED_VOTE.test(fullMessage));
+  let display = code ?? fallback;
+  // Authentication bodies can include credentials. Check the full refusal before displaying it.
+  if (!auth) {
+    if ((status === 403 && code) || singleLine) {
+      const text = fullMessage || display;
+      if (!(bearerToken && text.includes(bearerToken)) && !/\bBearer\s+\S+/iu.test(text))
+        display = terminalText(text.slice(0, 300)).slice(0, 300);
+    } else {
+      display = message || plainText?.replace(/\s+/gu, " ").trim().slice(0, 300) || fallback;
+    }
+  }
   return new TasksClientError(
     "http",
-    refusalText !== undefined
-      ? terminalText(refusalText.slice(0, 300)).slice(0, 300)
-      : auth
-        ? (code ?? fallback)
-        : message || plainText || fallback,
+    display,
     status,
     code,
     retryAfter,
     undefined,
-    refusalText !== undefined && ECHOED_VOTE.test(refusalText) ? true : undefined,
+    mayEchoVote || undefined,
   );
+}
+
+export function isCodedTasksRefusal(
+  error: unknown,
+): error is TasksClientError & { serverCode: string } {
+  return error instanceof TasksClientError && error.status === 403 && Boolean(error.serverCode);
 }
 
 /** HTTP transport for Tasks; OAuth reads use tasks:read and writes use tasks:write.
@@ -307,6 +329,7 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
           parseTasksRefusal(raw),
           response.statusText || undefined,
           response.headers.get("Retry-After") ?? undefined,
+          { bearerToken: headers.get("Authorization")?.slice("Bearer ".length) },
         );
       }
       let json: unknown;
@@ -474,18 +497,23 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
         });
         const response = await fetchImpl(request);
         if (response.status === 402) return { request, response };
-        if ([200, 204, 404, 405].includes(response.status)) {
+        const message = `Task funding probe returned HTTP ${response.status}.`;
+        if (response.status === 403) {
+          const raw = await response.text();
+          request.signal.throwIfAborted();
+          const refusal = tasksHttpError(
+            response.status,
+            parseTasksRefusal(raw),
+            message,
+            response.headers.get("Retry-After") ?? undefined,
+            { bearerToken: request.headers.get("Authorization")?.slice("Bearer ".length) },
+          );
+          if (isCodedTasksRefusal(refusal)) throw refusal;
+        } else {
           await response.body?.cancel();
-          return null;
+          if ([200, 204, 404, 405].includes(response.status)) return null;
         }
-        const raw = await response.text();
-        request.signal.throwIfAborted();
-        throw tasksHttpError(
-          response.status,
-          parseTasksRefusal(raw),
-          `Task funding probe returned HTTP ${response.status}.`,
-          response.headers.get("Retry-After") ?? undefined,
-        );
+        throw new TasksClientError("http", message, response.status);
       } catch (error) {
         if (error instanceof TasksClientError) throw error;
         if (timeout.aborted)
