@@ -66,6 +66,7 @@ import {
 import { canonicalJson } from "./canonical-json.js";
 import { signedBountyEntry } from "./bounty-submission-hash.js";
 import { readTasksReadiness, requireTasksAvailable, taskNetworkName } from "./availability.js";
+import { releaseTaskShare } from "./share.js";
 import {
   isTaskV2SecretAction,
   publicTaskV2Operation,
@@ -984,26 +985,15 @@ export function createTaskV2Executor(options: TasksChainOptions) {
                 fail("An approval alone cannot complete the requested action.");
               await pending.completePreparation(input.id, verb);
               const fresh = await client.getOrder(input.id);
-              const release = action.action === "approve" || action.action === "finalize";
-              const lifecycle = fresh.lifecycle ?? fresh.workOrder.lifecycle;
-              const milestone =
-                release && lifecycle?.shape === "task" ? lifecycle.milestones[action.i] : undefined;
-              const share = release
-                ? (result.milestone?.share ?? result.share ?? milestone?.share)
-                : undefined;
-              const shareVariants = release
-                ? (result.milestone?.shareVariants ??
-                  result.shareVariants ??
-                  milestone?.shareVariants)
-                : undefined;
               return {
                 ok: true as const,
                 money,
                 orderId: result.orderId,
                 operation: publicTaskV2Operation(result.operation, secret),
                 ...publicTaskV2Progress(fresh),
-                ...(share ? { share } : {}),
-                ...(shareVariants ? { shareVariants } : {}),
+                ...(action.action === "approve" || action.action === "finalize"
+                  ? releaseTaskShare(result, fresh, input.id, action.i)
+                  : {}),
               };
             }
             if (op.state === "abandoned") fail("The hosted operation was abandoned.");

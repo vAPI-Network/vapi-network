@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { taskShareLines } from "./share.js";
+import { releaseTaskShare, taskShareLines } from "./share.js";
 
 const share = {
   text: "Just got paid 5 USDC.\nFake second line\u001b[2J\u202e",
@@ -26,4 +26,54 @@ it.each([
 
 it("omits an absent card", () => {
   expect(taskShareLines(undefined)).toEqual([]);
+});
+
+const orderId = "11111111-1111-4111-8111-111111111111";
+const operation = { orderId };
+const view = { workOrder: { id: orderId, milestones: [{ share }] } };
+
+it.each([
+  { name: "no work order", fresh: {}, index: 0 },
+  { name: "no lifecycle or milestones", fresh: { workOrder: { id: orderId } }, index: 0 },
+  {
+    name: "wrong types",
+    fresh: {
+      workOrder: { id: orderId, milestones: [{ share: true, shareVariants: 42 }] },
+      lifecycle: { shape: "task", milestones: { 0: { share } } },
+    },
+    index: 0,
+  },
+  { name: "index out of range", fresh: view, index: 1 },
+  { name: "different order", fresh: { workOrder: { ...view.workOrder, id: "other" } }, index: 0 },
+  {
+    name: "different milestone order",
+    fresh: { workOrder: { id: orderId, milestones: [{ workOrderId: "other", share }] } },
+    index: 0,
+  },
+  {
+    name: "different milestone ordinal",
+    fresh: { workOrder: { id: orderId, milestones: [{ ordinal: 2, share }] } },
+    index: 0,
+  },
+])("omits release share fields with $name", ({ fresh, index }) => {
+  expect(releaseTaskShare(operation, fresh, orderId, index)).toEqual({});
+});
+
+it("reads the same milestone index from the private order or a partial lifecycle view", () => {
+  const milestones = [{}, { ordinal: 2, workOrderId: orderId, share }];
+  expect(
+    releaseTaskShare(operation, { workOrder: { id: orderId, milestones } }, orderId, 1),
+  ).toEqual({ share });
+  expect(
+    releaseTaskShare(operation, { lifecycle: { shape: "task", milestones } }, orderId, 1),
+  ).toEqual({ share });
+});
+
+it("keeps valid operation fields when the read is missing or malformed", () => {
+  expect(releaseTaskShare({ ...operation, milestone: { share } }, null, orderId, 0)).toEqual({
+    share,
+  });
+  expect(releaseTaskShare({ ...operation, milestone: { share: true } }, view, orderId, 0)).toEqual({
+    share,
+  });
 });

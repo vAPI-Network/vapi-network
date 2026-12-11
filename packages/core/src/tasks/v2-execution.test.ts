@@ -598,6 +598,58 @@ describe("recorded T11 operation boundaries", () => {
 });
 
 describe("local V2 execution", () => {
+  it.each(["refreshed milestone", "operation milestone"] as const)(
+    "returns only documented share fields from the confirmed release's %s",
+    async (source) => {
+      const f = await fixture();
+      const share = {
+        text: "Just paid 5 USDC.",
+        imageUrl: "https://tasks.example/receipt/og.png",
+        receiptUrl: "https://tasks.example/receipt",
+        role: "poster",
+      };
+      const worker = { ...share, role: "worker" };
+      const shareVariants = { worker, poster: share };
+      const fields = {
+        share: { ...share, extra: { private: "server metadata" } },
+        shareVariants: {
+          worker: { ...worker, extra: { private: "worker metadata" } },
+          poster: { ...share, extra: { private: "poster metadata" } },
+          extra: "variants metadata",
+        },
+      };
+      const refreshed = {
+        ...f.view,
+        lifecycle: { ...f.view.lifecycle, milestones: [] },
+        workOrder: {
+          ...f.view.workOrder,
+          milestones: [
+            {
+              id: V2_WRITE_OPERATION,
+              workOrderId: V2_WRITE_ORDER,
+              ordinal: 1,
+              state: "released",
+              ...(source === "refreshed milestone" ? fields : {}),
+            },
+          ],
+        },
+      };
+      f.client.getOrder.mockResolvedValueOnce(f.view).mockResolvedValueOnce(refreshed);
+      if (source === "operation milestone") {
+        const respond = f.client.operationV2.getMockImplementation()!;
+        f.client.operationV2.mockImplementation(async (id, mode, body) => {
+          const response = await respond(id, mode, body);
+          return mode === "reconcile" ? { ...(response as object), milestone: fields } : response;
+        });
+      }
+      const result = await f.execute(f.input);
+      expect(result).toMatchObject({ ok: true, operation: { state: "confirmed" } });
+      expect("share" in result && result.share).toEqual(share);
+      expect("shareVariants" in result && result.shareVariants).toEqual(shareVariants);
+      expect(f.client.getOrder).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it("refuses above maxPerTaskUsd before any signature, broadcast or spend-state mutation", async () => {
     const f = await fixture("v2-fund");
     const result = await f.execute({

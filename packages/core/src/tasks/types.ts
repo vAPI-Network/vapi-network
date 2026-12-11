@@ -1084,6 +1084,7 @@ export const feedRowSchema = z.looseObject({
 });
 
 export const publicTaskDetailSchema = publicTaskCardSchema.extend({
+  ...milestoneShareFields,
   briefFull: z.string(),
   children: z.array(
     z.looseObject({

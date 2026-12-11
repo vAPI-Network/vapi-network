@@ -28,6 +28,7 @@ import {
   freezeScopeTerms,
   missingTasksChain,
   prepareDeliveryManifest,
+  publicTaskDetailSchema,
   safeTasksChainError,
   TasksChainError,
   TasksChainUnavailableError,
@@ -7321,6 +7322,40 @@ describe("task share cards and visibility", () => {
       workOrder: { milestones: [{ share, shareVariants }, expect.any(Object)] },
     });
   });
+
+  it.each(["public card", "public split milestone", "private split milestone"] as const)(
+    "shows an existing share card from a %s",
+    async (source) => {
+      const lifecycle = {
+        shape: "task" as const,
+        state: "Settled" as const,
+        milestones: [
+          { id: PROPOSAL_ID, status: "split" as const, amountBaseUnits: "5000000", share },
+        ],
+      };
+      const publicView = publicTaskDetailSchema.parse({
+        ...card("paid"),
+        ...(source === "public card"
+          ? { share: { ...share, extra: { private: "metadata" } } }
+          : { lifecycle }),
+      });
+      const signedIn = source === "private split milestone";
+      const { dependencies } = await fixture(
+        signedIn,
+        fakeClient({
+          publicTask: async () => publicView,
+          show: async () => ({ ...order(), lifecycle }),
+        }),
+      );
+      const result = await invoke(["show", ID], dependencies, false);
+      expect(result.code).toBe(0);
+      expect(result.stdout.slice(-2)).toEqual([
+        "Just paid 5 USDC.\\nSecond line",
+        share.receiptUrl,
+      ]);
+      if (source === "public card") expect(publicView.share).toEqual(share);
+    },
+  );
 
   it("sets public or private share visibility and reports the server result", async () => {
     const setShare = vi.fn<NonNullable<TasksClient["setShare"]>>(async (_id, setting) => ({

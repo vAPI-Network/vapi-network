@@ -958,15 +958,7 @@ async function taskCommandInner(
             for (const line of lines) io.stdout(line);
           }
         }
-        if (result.lifecycle?.shape === "task") {
-          for (const milestone of result.lifecycle.milestones) {
-            if (
-              !shown.has(milestone.id) &&
-              (milestone.status === "released" || milestone.status === "refunded")
-            )
-              for (const line of taskShareLines(milestone.share)) io.stdout(line);
-          }
-        }
+        for (const line of lifecycleShareLines(result.lifecycle, shown)) io.stdout(line);
       }
     } else {
       const result =
@@ -1014,6 +1006,10 @@ async function taskCommandInner(
           ...(task.receiptUrl ? [`Receipt (from server): ${task.receiptUrl}`] : []),
         ],
       );
+      if (verb === "show" && !json) {
+        const lines = lifecycleShareLines(result.lifecycle);
+        for (const line of lines.length ? lines : taskShareLines(task.share)) io.stdout(line);
+      }
     }
     return;
   }
@@ -1720,6 +1716,18 @@ function taskDetailLines(
       : []),
     `Next action: ${nextAction?.action ?? "none"}${nextAction?.dueAt ? ` · due ${nextAction.dueAt}` : ""}`,
   ];
+}
+
+function lifecycleShareLines(
+  lifecycle: import("@vapi-network/core/tasks").TaskLifecycle | null,
+  shown?: ReadonlySet<string>,
+): string[] {
+  if (lifecycle?.shape !== "task") return [];
+  return lifecycle.milestones.flatMap(({ id, status, share }) =>
+    !shown?.has(id) && (status === "released" || status === "refunded" || status === "split")
+      ? taskShareLines(share)
+      : [],
+  );
 }
 
 function questionLines(question: TaskQuestion): string[] {
