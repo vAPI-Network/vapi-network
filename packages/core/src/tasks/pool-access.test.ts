@@ -220,6 +220,42 @@ describe("pool access", () => {
     });
   });
 
+  it.each([409, 503])(
+    "keeps the replay hint when an invite HTTP %s body cannot be read",
+    async (status) => {
+      const body = new ReadableStream({
+        start(controller) {
+          controller.error(new Error("Connection lost"));
+        },
+      });
+      const { ctx } = fixture(new Response(body, { status }));
+      await expect(createPoolInvitesTask(ctx, { ...input, count: 1 })).rejects.toMatchObject({
+        details: { idempotencyKey: KEY, retryArgs: { ...input, count: 1, idempotencyKey: KEY } },
+      });
+    },
+  );
+
+  it("keeps the sent replay key and retry delay on a hosted chain_unavailable", async () => {
+    const { ctx, requests } = fixture(
+      Response.json(
+        { error: { code: "chain_unavailable" } },
+        { status: 503, headers: { "Retry-After": "60" } },
+      ),
+    );
+    const failure = await createPoolInvitesTask(ctx, { ...input, count: 1 }).catch(
+      (error: unknown) => error,
+    );
+    expect(requests()).toEqual([request("invites", "POST", { count: 1 }, KEY)]);
+    expect(failure).toMatchObject({
+      code: "chain_unavailable",
+      details: {
+        idempotencyKey: requests()[0]?.idempotencyKey,
+        retryArgs: { ...input, count: 1, idempotencyKey: KEY },
+        retryAfter: "60",
+      },
+    });
+  });
+
   it.each([
     ["network", () => Promise.reject(new Error("Connection lost"))],
     ["timeout", () => Promise.reject(new DOMException("Timed out", "TimeoutError"))],

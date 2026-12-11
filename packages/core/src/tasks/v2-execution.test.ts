@@ -1705,6 +1705,83 @@ describe("review: settlement and refund previews", () => {
   );
 });
 
+it.each([401, 403])("matches the non-V2 sign-in refusal for HTTP %s", async (status) => {
+  const client = {
+    prepareV2: vi.fn(),
+    getOrder: vi.fn().mockRejectedValue(new TasksClientError("http", "Private detail", status)),
+  } as unknown as TasksClient;
+  const result = taskUsesV2({ client }, V2_WRITE_ORDER);
+  await expect(result).rejects.toMatchObject({
+    code: "not_signed_in",
+    message: "read task needs sign-in. Sign in with the acting wallet.",
+  });
+  await expect(result).rejects.not.toHaveProperty("status");
+  await expect(result).rejects.toHaveProperty("details", undefined);
+});
+
+it.each(["version lookup", "SDK preparation", "executor preparation", "executor step"] as const)(
+  "keeps a coded 403 retry delay from V2 %s",
+  async (stage) => {
+    const f = await fixture();
+    const client = f.client as unknown as TasksClient;
+    const error = new TasksClientError("http", "Wait before retrying.", 403, "try_later", "60");
+    let result: Promise<unknown>;
+    if (stage === "version lookup") {
+      f.client.getOrder.mockRejectedValueOnce(error);
+      result = taskUsesV2({ client }, V2_WRITE_ORDER);
+    } else if (stage === "SDK preparation") {
+      f.client.prepareV2.mockRejectedValueOnce(error);
+      result = executeTaskV2(
+        {
+          client,
+          chain: { ...missingTasksChain, executeV2: vi.fn() },
+          baseUrl: "https://api.example",
+          randomUUID: () => V2_WRITE_OPERATION,
+          signInHint: "Run vapi login.",
+        },
+        f.input,
+      );
+    } else {
+      if (stage === "executor preparation") f.client.prepareV2.mockRejectedValueOnce(error);
+      else f.client.operationV2.mockRejectedValueOnce(error);
+      result = f.execute(f.input);
+    }
+    await expect(result).rejects.toMatchObject({
+      code: "try_later",
+      message: "Wait before retrying.",
+    });
+    if (stage === "executor step") {
+      await expect(result).rejects.toMatchObject({ details: { orderId: V2_WRITE_ORDER } });
+    }
+    await expect(result).rejects.toHaveProperty("details.retryAfter", "60");
+  },
+);
+
+it("withholds the hosted code, message and retry delay on a vote refusal", async () => {
+  const f = await fixture();
+  const client = createTasksClient({
+    baseUrl: "https://tasks.example",
+    fetch: vi.fn(async () =>
+      Response.json(
+        { error: { code: "try_later", message: "Ballot echo" } },
+        { status: 403, headers: { "Retry-After": "60" } },
+      ),
+    ),
+  });
+  f.client.prepareV2.mockImplementationOnce(client.prepareV2!);
+  const result = f.execute({
+    ...f.input,
+    preparationKey: V2_WRITE_OPERATION,
+    write: { action: "reveal-vote", i: 0, salt: zeroHash, outcome: 1, toWorker: "0" },
+  });
+  await expect(result).rejects.toMatchObject({
+    code: "v2_vote_rejected",
+    message:
+      "The hosted API refused the vote step (HTTP 403). The sealed ballot stays on this machine; check the case state and retry.",
+    details: undefined,
+  });
+});
+
 it("rethrows the original HTTP 503 from the V2 version lookup", async () => {
   const error = new TasksClientError("http", "Unavailable", 503);
   const client = {

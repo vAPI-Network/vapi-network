@@ -162,6 +162,29 @@ describe("hosted Tasks error parity", () => {
     },
   );
 
+  it.each([
+    ["configured newline", "secret-token\n", "Echo: secret-token", "not_allowed", "not_allowed"],
+    ["echo whitespace", "secret-token", "Echo: \tsecret-token\n", "not_allowed", "not_allowed"],
+    ["echo in code", "secret-token\n", "Denied", "secret-token", undefined],
+    ["blank token", "   ", "Ordinary refusal", "not_allowed", "Ordinary refusal"],
+    ["empty token", "", "Ordinary refusal", "not_allowed", "Ordinary refusal"],
+  ] as const)(
+    "protects a hosted refusal with %s",
+    async (_name, token, message, code, expected) => {
+      const text = JSON.stringify({ status: 403, code, message });
+      const fetch = recordedFetch(
+        json({ result: { isError: true, content: [{ type: "text", text }] } }),
+      ).fetch;
+      await expect(
+        createHostedTasksClient({ baseUrl: "https://tasks.example", fetch, token }).show(ID),
+      ).rejects.toMatchObject({
+        status: 403,
+        serverCode: expected === undefined ? undefined : code,
+        message: expected ?? "tasks.show failed.",
+      });
+    },
+  );
+
   it("renders a nested refusal without status on one line", async () => {
     const text = JSON.stringify({
       error: { code: "not_allowed", message: "Denied.\nSwitch wallets." },

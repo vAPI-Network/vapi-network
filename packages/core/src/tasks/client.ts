@@ -206,7 +206,8 @@ export function tasksHttpError(
   options: { bearerToken?: string; singleLine?: boolean } = {},
 ): TasksClientError {
   const { message, plainText } = refusal;
-  const { bearerToken, singleLine } = options;
+  const { singleLine } = options;
+  const bearerToken = options.bearerToken?.trim();
   const protectMessage = status === 403 || singleLine;
   const code =
     protectMessage && bearerToken && refusal.code?.includes(bearerToken) ? undefined : refusal.code;
@@ -240,6 +241,23 @@ export function isCodedTasksRefusal(
   error: unknown,
 ): error is TasksClientError & { serverCode: string } {
   return error instanceof TasksClientError && error.status === 403 && Boolean(error.serverCode);
+}
+
+async function readTaskRefusalBody(
+  response: Response,
+  signal: AbortSignal,
+  callerSignal: AbortSignal | undefined,
+  preserveTransportFailure = false,
+) {
+  try {
+    signal.throwIfAborted();
+    const raw = await response.text();
+    signal.throwIfAborted();
+    return raw;
+  } catch (error) {
+    if (callerSignal?.aborted || preserveTransportFailure) throw error;
+    return "";
+  }
 }
 
 /** HTTP transport for Tasks; OAuth reads use tasks:read and writes use tasks:write.
@@ -329,11 +347,17 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
     try {
       signal.throwIfAborted();
       const response = await fetchImpl(url, { method, headers, body, signal, redirect: "manual" });
-      signal.throwIfAborted();
       const notFound = call.notFoundAsNull && response.status === 404;
       if (!response.ok && !notFound) {
-        const raw = await response.text();
-        signal.throwIfAborted();
+        // A failed refusal read on an idempotent write may still require a replay hint.
+        // A 5xx status already preserves that classification.
+        const preserveTransportFailure = call.idempotencyKey !== undefined && response.status < 500;
+        const raw = await readTaskRefusalBody(
+          response,
+          signal,
+          call.signal,
+          preserveTransportFailure,
+        );
         throw tasksHttpError(
           response.status,
           parseTasksRefusal(raw),
@@ -342,6 +366,7 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
           { bearerToken: headers.get("Authorization")?.slice("Bearer ".length) },
         );
       }
+      signal.throwIfAborted();
       let json: unknown;
       if (notFound) {
         await response.body?.cancel();
@@ -509,20 +534,20 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
         if (response.status === 402) return { request, response };
         const message = `Task funding probe returned HTTP ${response.status}.`;
         if (response.status === 403) {
-          const raw = await response.text();
-          request.signal.throwIfAborted();
+          const raw = await readTaskRefusalBody(response, request.signal, call.signal);
+          const retryAfter = response.headers.get("Retry-After") ?? undefined;
           const refusal = tasksHttpError(
             response.status,
             parseTasksRefusal(raw),
             message,
-            response.headers.get("Retry-After") ?? undefined,
+            retryAfter,
             { bearerToken: request.headers.get("Authorization")?.slice("Bearer ".length) },
           );
           if (isCodedTasksRefusal(refusal)) throw refusal;
-        } else {
-          await response.body?.cancel();
-          if ([200, 204, 404, 405].includes(response.status)) return null;
+          throw new TasksClientError("http", message, response.status, undefined, retryAfter);
         }
+        await response.body?.cancel();
+        if ([200, 204, 404, 405].includes(response.status)) return null;
         throw new TasksClientError("http", message, response.status);
       } catch (error) {
         if (error instanceof TasksClientError) throw error;

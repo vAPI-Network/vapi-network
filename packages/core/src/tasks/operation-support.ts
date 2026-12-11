@@ -125,6 +125,20 @@ export function taskSignInRefusal(
     return new TaskOperationError("not_signed_in", `${verb} needs sign-in. ${signInHint}`);
 }
 
+function taskRetryDetails(retryAfter: unknown, details?: Record<string, unknown>) {
+  const hint = safeTaskRetryAfter(retryAfter);
+  return hint === undefined ? details : { ...details, retryAfter: hint };
+}
+
+export function taskV2Refusal(error: TasksClientError, details?: Record<string, unknown>) {
+  return new TaskOperationError(
+    error.serverCode ?? error.code,
+    error.message,
+    undefined,
+    isCodedTasksRefusal(error) ? taskRetryDetails(error.retryAfter, details) : details,
+  );
+}
+
 export async function taskRequest<T>(
   verb: string,
   route: TaskRoute,
@@ -150,6 +164,7 @@ export async function taskRequest<T>(
         "chain_unavailable",
         "An acting wallet is required for task chain operations.",
         hash,
+        error instanceof TaskOperationError ? error.details : undefined,
       );
     }
     const refusal =
@@ -207,14 +222,13 @@ export async function taskRequest<T>(
           "not_available",
           `${verb} is not available on this server yet.`,
         );
-      const retryAfter = safeTaskRetryAfter(refusal.retryAfter);
       throw new TaskOperationError(
         refusal.serverCode ?? (refusal.status ? `http_${refusal.status}` : refusal.code),
         route === "setShare" && refusal.status !== 403
           ? terminalText(refusal.message)
           : refusal.message,
         undefined,
-        retryAfter === undefined ? chainOutcome : { ...chainOutcome, retryAfter },
+        taskRetryDetails(refusal.retryAfter, chainOutcome),
       );
     }
     throw error;

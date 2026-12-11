@@ -1293,6 +1293,60 @@ describe("tasks client errors and transport safety", () => {
     expect(cancel).toHaveBeenCalledOnce();
   });
 
+  it.each(["funding probe", "regular read"] as const)(
+    "keeps the HTTP refusal when the %s body stream fails",
+    async (kind) => {
+      const broken = new ReadableStream({
+        start(controller) {
+          controller.error(new Error("Connection lost"));
+        },
+      });
+      const status = kind === "funding probe" ? 403 : 503;
+      const fetch = vi.fn(
+        async () => new Response(broken, { status, headers: { "Retry-After": "60" } }),
+      );
+      const client = createTasksClient({ baseUrl: "https://tasks.example", fetch });
+      const response = kind === "funding probe" ? client.fundingChallenge(ID) : client.getOrder(ID);
+      await expect(response).rejects.toMatchObject({
+        code: "http",
+        status,
+        serverCode: undefined,
+        retryAfter: "60",
+        ...(kind === "funding probe" ? { message: "Task funding probe returned HTTP 403." } : {}),
+      });
+    },
+  );
+
+  it.each(["deadline", "caller abort"] as const)(
+    "handles a %s while reading a funding probe's HTTP 403 body",
+    async (kind) => {
+      const timeout = new AbortController();
+      const caller = new AbortController();
+      vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(timeout.signal);
+      const fetch = vi.fn(async (request: RequestInfo | URL) => {
+        if (!(request instanceof Request)) throw new Error("Expected a funding request");
+        const body = new ReadableStream(
+          {
+            pull(controller) {
+              const abort = () => controller.error(request.signal.reason);
+              request.signal.addEventListener("abort", abort, { once: true });
+              if (kind === "deadline") timeout.abort(new DOMException("Timed out", "TimeoutError"));
+              else caller.abort();
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        return new Response(body, { status: 403 });
+      });
+      const client = createTasksClient({ baseUrl: "https://tasks.example", fetch });
+      await expect(client.fundingChallenge(ID, { signal: caller.signal })).rejects.toMatchObject(
+        kind === "deadline"
+          ? { code: "http", status: 403, serverCode: undefined }
+          : { code: "network", status: undefined },
+      );
+    },
+  );
+
   it("keeps a funding probe's coded 403 refusal", async () => {
     const recorder = recordedFetch(
       json({ error: { code: "worker_required", message: "A worker must act." } }, { status: 403 }),

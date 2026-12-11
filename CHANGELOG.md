@@ -28,6 +28,9 @@ sentence under it is the summary shown on the
 
 - `vapi stake status`, SDK `client.stake.status()` and `stake.status` explain how to link the wallet when the hosted stake endpoint requires an agent link.
 - `vapi login --label` and `auth.link` report the allowed label format before requesting a device link.
+- Tasks keeps HTTP refusals when a funding probe cannot read a 403 body and redacts echoed bearer tokens with surrounding whitespace.
+- Tasks V2 keeps retry delays on coded refusals, and pool invite creation keeps its replay key on hosted chain failures.
+- Tasks release finds share cards even when private milestones arrive out of order.
 
 ## 0.19.0 - 2026-12-11
 
