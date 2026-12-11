@@ -5,20 +5,25 @@
  *   node --experimental-strip-types examples/tasks/pool/sdk.ts <step> [arguments]
  *
  * On Base mainnet vAPI refuses new pools with `shape_unavailable` for now; a pool funded
- * earlier keeps working, so `claims`, `pay` and `close` take an existing pool id.
- * Claiming is a website step on vapinetwork.ai; see README.md.
- * POSTER_ACCOUNT names the poster's local wallet, which is also the pool's verifier.
+ * earlier keeps working. POSTER_ACCOUNT names the pool verifier's local wallet.
+ * CLAIMANT_ACCOUNT names the claimant's wallet and defaults to WORKER_ACCOUNT.
  */
-import { POOL_OPEN_CHECKS, poolClaimsTask, taskV2ActionSchema } from "@vapi-network/core/tasks";
+import {
+  POOL_OPEN_CHECKS,
+  claimPoolTask,
+  poolClaimsTask,
+  taskV2ActionSchema,
+  type PoolClaimProof,
+} from "@vapi-network/core/tasks";
 
 import { account, arg, openTasks, postAndFund, report } from "../context.ts";
 
 const USAGE = `Steps, in order:
-  post                     poster     posts and funds the pool (REWARD per claim, BUDGET; default 0.25 and 1 USDC)
-  (website)                claimants  claim with proof on vapinetwork.ai
-  claims <id>              poster     lists the claims and their payouts
-  pay <id> <claimant>      poster     pays one claim
-  close <id>               poster     closes the pool and returns the unused budget`;
+  post                           poster    posts and funds the pool (REWARD per claim, BUDGET; default 0.25 and 1 USDC)
+  claim <id> <proof-url> [note]  claimant  submits a claim with proof
+  claims <id>                    poster    lists the claims and their payouts
+  pay <id> <claimant>            poster    pays one claim
+  close <id>                     poster    closes the pool and returns the unused budget`;
 
 const step = process.argv[2];
 
@@ -52,6 +57,21 @@ switch (step) {
         ...(process.env.CLAIMS_CLOSE ? { claimsCloseAt: process.env.CLAIMS_CLOSE } : {}),
       },
     });
+    break;
+  }
+  case "claim": {
+    const id = arg(3, "pool id", USAGE);
+    const proof: PoolClaimProof = [{ preset: "link", value: arg(4, "proof URL", USAGE) }];
+    const note = process.argv[5];
+    if (note) proof.push({ preset: "text", value: note });
+    const claimant = await openTasks(account("CLAIMANT_ACCOUNT", "WORKER_ACCOUNT"));
+    await claimPoolTask(claimant.context, {
+      id,
+      proof,
+      ...(process.env.INVITE_CODE ? { inviteCode: process.env.INVITE_CODE } : {}),
+      unlock: claimant.unlock,
+    });
+    console.log(`Submitted a claim on pool ${id}.`);
     break;
   }
   case "claims": {

@@ -1,6 +1,6 @@
 # Bounty through local MCP
 
-These are the local MCP tool calls for the [bounty steps](./README.md), run with `mcp-call.ts` from the repository root. Replace `poster` with your wallet name and `<id>` with the bounty ID.
+These are the local MCP tool calls for the [bounty steps](./README.md), run with `mcp-call.ts` from the repository root. Replace `poster` and `entrant` with your wallet names and `<id>` with the bounty ID.
 
 Local MCP cannot grant approval. Funding 1 USDC is above the default 0.50 USD threshold, so raise it in your own terminal first:
 
@@ -15,9 +15,23 @@ node --experimental-strip-types examples/tasks/mcp-call.ts tasks.post \
   '{"wallet":"poster","title":"Starter kit bounty","brief":"Post a public link that says hello from the vAPI starter kit. The best two entries win.","shape":"bounty","winners":2,"rewardPerWinner":"0.5","choiceWindowSeconds":86400,"deadline":"1d","fund":true}'
 ```
 
-## Entrants enter on the website
+## Entrants submit proof
 
-This step has no MCP call. Each entrant signs in on vapinetwork.ai with their own wallet as its own account, submits an entry and commits it before the deadline. `tasks.submit` stores an entry but does not commit it onchain, so it cannot make a winner.
+```sh
+node --experimental-strip-types examples/tasks/mcp-call.ts tasks.submit \
+  '{"id":"<id>","wallet":"entrant","proofUrls":["https://example.com/entry"]}'
+```
+
+When vAPI reports no duration for the bounty, add `"durationSeconds":3600` (10 minutes to 90 days).
+
+## Entrants commit the entry onchain
+
+Use the same wallet while the bounty is open and at least 10 minutes remain. The commitment costs gas and makes the entry eligible for award.
+
+```sh
+node --experimental-strip-types examples/tasks/mcp-call.ts tasks.submit \
+  '{"id":"<id>","wallet":"entrant","action":"commit"}'
+```
 
 ## Poster reads the entries
 

@@ -5,22 +5,21 @@ set -euo pipefail
 
 VAPI="${VAPI:-vapi}"
 EXPLORER_URL="${EXPLORER_URL:-https://basescan.org}"
-WEBSITE="${WEBSITE:-https://vapinetwork.ai}"
 
 usage() {
   cat <<'EOF'
 Usage: ./cli.sh <step> [arguments]
 
 Steps, in order (side, where it runs):
-  post                       poster   CLI      posts and funds the task (AMOUNT, default 1 USDC)
-  offer <id>                 worker   website  prints what the worker does on vapinetwork.ai
-  pending <poster|worker>    either   CLI      lists what that side has to do next
-  ask-to-sign <id> <worker>  poster   CLI      asks the worker to sign award consent; moves no money
-  sign <id>                  worker   CLI      signs award consent
-  award <id> <worker>        poster   CLI      awards the task while the consent lasts (30 minutes)
-  submit <id> <proof-url>    worker   CLI      submits milestone 0
-  approve <id>               poster   CLI      approves milestone 0 and pays the worker
-  show <id>                  poster   CLI      shows the task state and the next action
+  post                                  poster  CLI  posts and funds the task (AMOUNT, default 1 USDC)
+  offer <id> <price> <duration> <note>  worker  CLI  sends an offer
+  pending <poster|worker>               either  CLI  lists what that side has to do next
+  ask-to-sign <id> <worker>             poster  CLI  asks the worker to sign award consent; moves no money
+  sign <id>                             worker  CLI  signs award consent
+  award <id> <worker>                   poster  CLI  awards the task while the consent lasts (30 minutes)
+  submit <id> <proof-url>               worker  CLI  submits milestone 0
+  approve <id>                          poster  CLI  approves milestone 0 and pays the worker
+  show <id>                             poster  CLI  shows the task state and the next action
 
 Environment: POSTER_ACCOUNT, WORKER_ACCOUNT, AMOUNT (1), DEADLINE (2d), TITLE, BRIEF.
 APPROVE=1 adds --yes, which approves a funding above the account's approval threshold.
@@ -85,9 +84,11 @@ case "$step" in
     ;;
   offer)
     need "task id" "${1:-}"
-    echo "Website step for the worker. Sign in on $WEBSITE with the worker wallet as its own"
-    echo "account, open task $1 and send an offer. An offer sent from a vapi login agent link"
-    echo "is refused with provider_owner_wallet_required."
+    need "price in USD" "${2:-}"
+    need "duration" "${3:-}"
+    need "note" "${4:-}"
+    : "${WORKER_ACCOUNT:?Set WORKER_ACCOUNT to the worker wallet name}"
+    run "$WORKER_ACCOUNT" '"Sent an offer."' propose "$1" --price "$2" --duration "$3" --note "$4"
     ;;
   pending)
     if [[ "${1:-poster}" == "worker" ]]; then

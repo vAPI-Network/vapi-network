@@ -1,27 +1,28 @@
 #!/usr/bin/env bash
 # The pool shape with the vapi CLI: every eligible claimant is paid a fixed reward.
-# On Base mainnet vAPI refuses new pools with shape_unavailable for now; claims, pay and
-# close work on a pool funded earlier. POSTER_ACCOUNT names the poster's local wallet.
+# On Base mainnet vAPI refuses new pools with shape_unavailable for now. Use a funded pool.
+# POSTER_ACCOUNT and CLAIMANT_ACCOUNT name the local wallets.
 set -euo pipefail
 
 VAPI="${VAPI:-vapi}"
 EXPLORER_URL="${EXPLORER_URL:-https://basescan.org}"
-WEBSITE="${WEBSITE:-https://vapinetwork.ai}"
+CLAIMANT_ACCOUNT="${CLAIMANT_ACCOUNT:-${WORKER_ACCOUNT:-}}"
 
 usage() {
   cat <<'EOF'
 Usage: ./cli.sh <step> [arguments]
 
 Steps, in order (side, where it runs):
-  post                  poster    CLI      posts and funds the pool (REWARD per claim, BUDGET; default 0.25 and 1 USDC)
-  claim <id>            claimant  website  prints what a claimant does on vapinetwork.ai
-  claims <id>           poster    CLI      lists the claims and their payouts
-  pay <id> <claimant>   poster    CLI      pays one claim
-  close <id>            poster    CLI      closes the pool and returns the unused budget
-  show <id>             poster    CLI      shows the pool state and the next action
+  post                           poster    CLI  posts and funds the pool (REWARD per claim, BUDGET; default 0.25 and 1 USDC)
+  claim <id> <proof-url> [note]  claimant  CLI  submits a claim with proof
+  claims <id>                    poster    CLI  lists the claims and their payouts
+  pay <id> <claimant>            poster    CLI  pays one claim
+  close <id>                     poster    CLI  closes the pool and returns the unused budget
+  show <id>                      poster    CLI  shows the pool state and the next action
 
-Environment: POSTER_ACCOUNT, REWARD (0.25), BUDGET (1), GATE (open or proven, default open),
-OPEN_CHECK (vapi-id, invite or allowlist; only with GATE=open), DEADLINE (2d), CLAIMS_CLOSE (optional), TITLE, BRIEF.
+Environment: POSTER_ACCOUNT, CLAIMANT_ACCOUNT (defaults to WORKER_ACCOUNT), REWARD (0.25),
+BUDGET (1), GATE (open or proven, default open),
+OPEN_CHECK (vapi-id, invite or allowlist; only with GATE=open), INVITE_CODE (claim with an invite), DEADLINE (2d), CLAIMS_CLOSE (optional), TITLE, BRIEF.
 APPROVE=1 adds --yes, which approves a funding above the account's approval threshold.
 Needs jq for the one-line summaries; without jq it prints the JSON.
 EOF
@@ -93,9 +94,12 @@ case "$step" in
     ;;
   claim)
     need "pool id" "${1:-}"
-    echo "Website step for each claimant. Sign in on $WEBSITE with your own wallet as its own"
-    echo "account, open pool $1 and claim with your proof. This client cannot submit a claim,"
-    echo "and a vapi login agent link is refused with provider_owner_wallet_required."
+    need "proof URL" "${2:-}"
+    : "${CLAIMANT_ACCOUNT:?Set CLAIMANT_ACCOUNT or WORKER_ACCOUNT to the claimant wallet name}"
+    extra=()
+    if [[ -n "${3:-}" ]]; then extra=(--note "$3"); fi
+    if [[ -n "${INVITE_CODE:-}" ]]; then extra+=(--invite-code "$INVITE_CODE"); fi
+    run "$CLAIMANT_ACCOUNT" '"Submitted a pool claim."' claim "$1" --proof "$2" ${extra[@]+"${extra[@]}"}
     ;;
   claims)
     need "pool id" "${1:-}"

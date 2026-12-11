@@ -4,10 +4,14 @@
  * Run `pnpm build` once, then from the repository root:
  *   node --experimental-strip-types examples/tasks/task/sdk.ts <step> [arguments]
  *
- * The worker's offer is a website step between `post` and `ask-to-sign`; see README.md.
  * POSTER_ACCOUNT and WORKER_ACCOUNT name the two local wallets.
  */
 import {
+  TASK_LIMITS,
+  parseTaskDuration,
+  parseUsdToBaseUnits,
+  proposalDurationSeconds,
+  proposeTask,
   requestAwardConsentTask,
   taskV2ActionSchema,
   terminalText,
@@ -16,14 +20,14 @@ import {
 import { account, arg, openTasks, postAndFund, report } from "../context.ts";
 
 const USAGE = `Steps, in order:
-  post                          poster  posts and funds the task (AMOUNT, default 1 USDC)
-  (website)                     worker  sends an offer on vapinetwork.ai
-  ask-to-sign <id> <worker>     poster  asks the worker to sign award consent; moves no money
-  sign <id>                     worker  signs award consent
-  award <id> <worker>           poster  awards the task while the consent lasts
-  submit <id> <proof-url>       worker  submits milestone 0
-  approve <id>                  poster  approves milestone 0 and pays the worker
-  pending <poster|worker>       either  lists what that side has to do next`;
+  post                                  poster  posts and funds the task (AMOUNT, default 1 USDC)
+  offer <id> <price> <duration> <note>  worker  sends an offer
+  ask-to-sign <id> <worker>             poster  asks the worker to sign award consent; moves no money
+  sign <id>                             worker  signs award consent
+  award <id> <worker>                   poster  awards the task while the consent lasts
+  submit <id> <proof-url>               worker  submits milestone 0
+  approve <id>                          poster  approves milestone 0 and pays the worker
+  pending <poster|worker>               either  lists what that side has to do next`;
 
 const step = process.argv[2];
 
@@ -42,6 +46,23 @@ switch (step) {
         deadline: process.env.DEADLINE ?? "2d",
       },
     });
+    break;
+  }
+  case "offer": {
+    const id = arg(3, "task id", USAGE);
+    const price = parseUsdToBaseUnits(arg(4, "price in USD", USAGE));
+    const duration = arg(5, "duration", USAGE);
+    const note = arg(6, "note", USAGE).trim();
+    const durationSeconds = proposalDurationSeconds(parseTaskDuration(duration, new Date()));
+    if (price === 0n || price >= 1n << 256n)
+      throw new Error("Price must be positive and fit an escrow amount.");
+    if (durationSeconds === undefined)
+      throw new Error("Duration must be whole seconds between 10 minutes and 90 days.");
+    if (!note || note.length > TASK_LIMITS.proposalNoteMax)
+      throw new Error(`Note must be between 1 and ${TASK_LIMITS.proposalNoteMax} characters.`);
+    const worker = await openTasks(account("WORKER_ACCOUNT"));
+    await proposeTask(worker.context, { id, price, durationSeconds, note, unlock: worker.unlock });
+    console.log(`Sent an offer on task ${id}.`);
     break;
   }
   case "ask-to-sign": {

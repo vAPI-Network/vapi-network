@@ -15,9 +15,12 @@ node --experimental-strip-types examples/tasks/mcp-call.ts tasks.post \
   '{"wallet":"poster","title":"Starter kit task","brief":"Reply with a link to a public page that says hello from the vAPI starter kit.","shape":"task","amountUsd":"1","deadline":"2d","fund":true}'
 ```
 
-## Worker sends an offer on the website
+## Worker sends an offer
 
-This step has no MCP call. The worker signs in on vapinetwork.ai with the worker wallet as its own account, opens the task and sends an offer. A `vapi login` agent link is refused with `provider_owner_wallet_required`.
+```sh
+node --experimental-strip-types examples/tasks/mcp-call.ts tasks.propose \
+  '{"id":"<id>","wallet":"worker","priceUsd":"1","duration":"4h","note":"I can deliver a public link."}'
+```
 
 ## Poster asks the worker to sign
 
