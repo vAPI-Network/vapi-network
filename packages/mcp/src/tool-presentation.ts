@@ -65,6 +65,8 @@ export const TOOL_PRESENTATION: Readonly<Record<string, ToolPresentation>> = {
   "tasks.claim": { title: "Pay a pool claim", annotations: destructive },
   "tasks.pool-claims": { title: "Read pool claims", annotations: readOnly },
   "tasks.pool-claim-media": { title: "Read pool claim media", annotations: readOnly },
+  "tasks.pool-allowlist": { title: "Read or replace a pool allowlist", annotations: destructive },
+  "tasks.pool-invites": { title: "List or create pool invite codes", annotations: write },
   "tasks.award": { title: "Award a task", annotations: write },
   "tasks.sign": { title: "Sign a task step", annotations: destructive },
   "tasks.fund": { title: "Fund escrow", annotations: destructive },
