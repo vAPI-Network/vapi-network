@@ -34,6 +34,7 @@ sentence under it is the summary shown on the
 - `vapi setup` accepts `--yes` to accept defaults, `--no-link` to keep the wallet local, and `--import` to import the first wallet through a hidden private-key prompt.
 - MCP `wallet.status` reads the active wallet's address, link state and Base USDC balance when available.
 - SDK `client.wallet.status()` reads the selected wallet's current address and link state.
+- MCP `stake.status` and SDK `client.stake.status()` return the same read-only object that `vapi stake status --json` prints. Staking and unstaking stay on the website. The `@vapi-network/core/router-client` entry point exports `stakeStatus`, `STAKE_URL` and the `StakeStatus` type.
 
 ### Changed
 

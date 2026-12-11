@@ -36,6 +36,7 @@ import {
   routerUsageTool,
   type RouterCoreOverrides,
 } from "./tools/router/index.js";
+import { createStakeTools, stakeStatusTool } from "./tools/stake/index.js";
 import {
   createTasksTools,
   tasksSearchTool,
@@ -528,6 +529,15 @@ export function createVapiServer(options: VapiServerOptions = {}) {
   server.registerTool("router.usage", routerUsageTool, router.usage);
   server.registerTool("router.chat", routerChatTool, router.chat);
   server.registerTool("router.buy", routerBuyTool, router.buy);
+
+  const stake = createStakeTools({
+    session: routerSession,
+    secrets,
+    wallets: emptyStore ? undefined : options.store,
+    fetchImpl: guardedFetch,
+    ...(options.router?.ownerStake ? { ownerStake: options.router.ownerStake } : {}),
+  });
+  server.registerTool("stake.status", stakeStatusTool, stake.status);
 
   const tasks = createTasksTools({
     session,

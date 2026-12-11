@@ -16,6 +16,7 @@ const readOnlyTools = [
   "auth.status",
   "router.models",
   "router.usage",
+  "stake.status",
   "tasks.search",
   "tasks.show",
   "tasks.pending",

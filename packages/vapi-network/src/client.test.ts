@@ -21,6 +21,7 @@ import {
   type SpendCaps,
 } from "@vapi-network/core";
 import { agentSecretAccounts } from "@vapi-network/core/agent-link";
+import { STAKE_URL, type StakeStatus } from "@vapi-network/core/router-client";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import { createVapiClient, type VapiClient } from "./client.js";
@@ -151,12 +152,13 @@ describe("createVapiClient", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it("keeps the setup error when wallet status is accessed before onboarding", async () => {
+  it("keeps the setup error when wallet or stake status is accessed before onboarding", async () => {
     const home = await temporaryHome();
     const client = await createVapiClient({ home, secretStore: secretsFor(home), env: {} });
-    await expect(async () => client.wallet.status()).rejects.toThrow(
-      "No local account exists. The docs namespace is available; run vapi setup before using wallet-backed SDK methods.",
-    );
+    const message =
+      "No local account exists. The docs namespace is available; run vapi setup before using wallet-backed SDK methods.";
+    await expect(async () => client.wallet.status()).rejects.toThrow(message);
+    await expect(client.stake.status()).rejects.toThrow(message);
   });
 
   it("uses the live link probe without reading balances or returning the bearer", async () => {
@@ -225,6 +227,52 @@ describe("createVapiClient", () => {
       apiKey: ROUTER_KEY,
     });
     expect(client.wallet).toMatchObject({ name: "main", address: account.address, owner: OWNER });
+  });
+
+  it("returns typed stake status for the selected linked wallet", async () => {
+    const link = agentLink();
+    const home = await registryHome({ link });
+    const secretStore = memorySecretStore({
+      [agentSecretAccounts("main").tokens]: JSON.stringify({
+        accessToken: ACCESS_TOKEN,
+        refreshToken: "test-refresh-token",
+        expiresAt: Number.MAX_SAFE_INTEGER,
+        scopes: link.scopes,
+      }),
+    });
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      if (String(input) !== `${link.apiBase}/api/agents/self/stake`) {
+        throw new Error(`Unexpected test URL ${String(input)}`);
+      }
+      return Response.json({
+        owner: OWNER,
+        epoch: 42,
+        stake: "1500000000000000000",
+        computeTodayUsd: 2.5,
+        stakeUrl: "https://untrusted.example/stake",
+      });
+    });
+    const client = await createVapiClient({
+      account: await externalAccount(home),
+      home,
+      secretStore,
+      fetch: fetchImpl,
+      env: {},
+    });
+    const status = await client.stake.status();
+
+    expectTypeOf(status).toEqualTypeOf<StakeStatus>();
+    expect(status).toEqual({
+      owner: OWNER,
+      stake: "1500000000000000000",
+      stakeFormatted: "1.5",
+      computeTodayUsd: 2.5,
+      stakeUrl: STAKE_URL,
+    });
+    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+      `${link.apiBase}/api/agents/self/stake`,
+      expect.objectContaining({ method: "GET" }),
+    );
   });
 
   it("reloads the selected wallet's caps before every payment", async () => {
@@ -734,6 +782,7 @@ describe("createVapiClient", () => {
       client.router.chat({ model: "router/test", messages: [{ role: "user", content: "hi" }] }),
     ).rejects.toThrow(NOT_LINKED);
     await expect(client.router.openai()).rejects.toThrow(NOT_LINKED);
+    await expect(client.stake.status()).rejects.toThrow(NOT_LINKED);
     await expect(client.agent.run("researcher", "Do work")).rejects.toThrow(NOT_LINKED);
   });
 });

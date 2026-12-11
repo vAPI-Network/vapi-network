@@ -277,6 +277,7 @@ describe("Agent Cash MCP marketplace tools", () => {
       "router.usage",
       "router.chat",
       "router.buy",
+      "stake.status",
       "tasks.search",
       "tasks.show",
       "tasks.pending",

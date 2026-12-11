@@ -30,6 +30,7 @@ import {
   DEFAULT_ROUTER_BASE_URL,
   ROUTER_KEY_REVOKED_MESSAGE,
   ROUTER_NO_COMPUTE_MESSAGE,
+  STAKE_URL,
   RouterClientError,
   buyRouterBalance,
   ensureRouterPurchaseReceipt,
@@ -40,6 +41,7 @@ import {
   routerCredentials,
   routerUsage,
   routerPurchaseView,
+  stakeStatus,
   type RouterClientDeps,
 } from "./router-client.js";
 import type { SecretStore } from "../wallet/secret-store.js";
@@ -2486,6 +2488,37 @@ describe("console Router endpoints", () => {
       computeTodayUsd: 5,
       stakeUrl: "https://console.example/stake",
     });
+  });
+
+  it("projects owner stake into the public status in CLI JSON field order", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      expect(String(input)).toBe(`${API_BASE}/api/agents/self/stake`);
+      return Response.json({
+        owner: OWNER,
+        epoch: 42,
+        stake: "1500000000000000000",
+        computeTodayUsd: 2.5,
+        stakeUrl: "https://untrusted.example/stake",
+        extra: "hidden",
+      });
+    });
+
+    const result = await stakeStatus(await linkedDeps(fetchImpl));
+    expect(result).toEqual({
+      owner: OWNER,
+      stake: "1500000000000000000",
+      stakeFormatted: "1.5",
+      computeTodayUsd: 2.5,
+      stakeUrl: STAKE_URL,
+    });
+    expect(Object.keys(result)).toEqual([
+      "owner",
+      "stake",
+      "stakeFormatted",
+      "computeTodayUsd",
+      "stakeUrl",
+    ]);
+    expect(result).not.toHaveProperty("extra");
   });
 
   it("maps an agentFetch not_linked error to RouterClientError", async () => {
