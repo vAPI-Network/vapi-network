@@ -69,6 +69,46 @@ it("reads the same milestone index from the private order or a partial lifecycle
   ).toEqual({ share });
 });
 
+it("reads private release cards by ordinal when milestones are reversed", () => {
+  const second = { ...share, text: "Second milestone paid." };
+  const milestones = [
+    { ordinal: 2, workOrderId: orderId, share: second },
+    { ordinal: 1, workOrderId: orderId, share },
+  ];
+  const fresh = { workOrder: { id: orderId, milestones } };
+  expect(releaseTaskShare(operation, fresh, orderId, 0)).toEqual({ share });
+  expect(releaseTaskShare(operation, fresh, orderId, 1)).toEqual({ share: second });
+});
+
+it("prefers a matching ordinal over an unnumbered position and skips a foreign order", () => {
+  const second = { ...share, text: "Second milestone paid." };
+  const milestones = [
+    { share: second },
+    { workOrderId: orderId, share: second },
+    { ordinal: 1, workOrderId: "other", share: second },
+    { ordinal: 1, share },
+  ];
+  const fresh = { workOrder: { id: orderId, milestones } };
+  expect(releaseTaskShare(operation, fresh, orderId, 0)).toEqual({ share });
+  expect(releaseTaskShare(operation, fresh, orderId, 1)).toEqual({ share: second });
+});
+
+it("handles odd private milestone views without throwing", () => {
+  const throwing = {
+    get ordinal() {
+      throw new Error("Unavailable");
+    },
+  };
+  for (const milestones of [false, { 0: { share } }, [null, 42], [throwing]]) {
+    const fresh = { workOrder: { id: orderId, milestones } };
+    expect(releaseTaskShare(operation, fresh, orderId, 0)).toEqual({});
+  }
+  const duplicate = { ...share, text: "Duplicate milestone." };
+  const milestones = [null, { ordinal: 1, share }, { ordinal: 1, share: duplicate }];
+  const fresh = { workOrder: { id: orderId, milestones } };
+  expect(releaseTaskShare(operation, fresh, orderId, 0)).toEqual({ share });
+});
+
 it("keeps valid operation fields when the read is missing or malformed", () => {
   expect(releaseTaskShare({ ...operation, milestone: { share } }, null, orderId, 0)).toEqual({
     share,

@@ -46,6 +46,7 @@ import {
   TaskOperationError,
   taskRequest,
   taskSignInRefusal,
+  taskV2Refusal,
   type TaskOperationContext,
 } from "./operation-support.js";
 import { formatBaseUnitsUsd, taskMoney, taskPolicyAtomic, type TaskMoney } from "./money.js";
@@ -252,7 +253,7 @@ export async function taskUsesV2(
       throw error;
     throw (
       taskSignInRefusal(verb, error, context.signInHint ?? "Sign in with the acting wallet.") ??
-      new TaskOperationError(error.serverCode ?? error.code, error.message)
+      taskV2Refusal(error)
     );
   }
 }
@@ -395,7 +396,7 @@ export async function executeTaskV2(context: TaskOperationContext, input: TaskV2
       throw (
         (isCodedTasksRefusal(error)
           ? taskSignInRefusal(verb, error, context.signInHint)
-          : undefined) ?? new TaskOperationError(error.serverCode ?? error.code, error.message)
+          : undefined) ?? taskV2Refusal(error)
       );
     }
     throw error;
@@ -1194,14 +1195,10 @@ export function createTaskV2Executor(options: TasksChainOptions) {
             : undefined;
           if (signIn)
             throw new TaskOperationError(signIn.code, signIn.message, undefined, progress);
-          const code =
-            error instanceof TasksClientError
-              ? (error.serverCode ?? error.code)
-              : error instanceof TaskOperationError
-                ? error.code
-                : "chain_error";
+          if (error instanceof TasksClientError) throw taskV2Refusal(error, progress);
+          const code = error instanceof TaskOperationError ? error.code : "chain_error";
           const message =
-            error instanceof TasksClientError || error instanceof TaskOperationError
+            error instanceof TaskOperationError
               ? error.message
               : "The prepared V2 step did not complete. Resume the saved operation.";
           throw new TaskOperationError(code, message, undefined, progress);
@@ -1213,10 +1210,7 @@ export function createTaskV2Executor(options: TasksChainOptions) {
         if (error instanceof TasksClientError) {
           if (isTaskV2SecretAction(action)) throw taskV2VoteHostedError(error);
           if (isCodedTasksRefusal(error))
-            throw (
-              taskSignInRefusal(action.action, error, signInHint) ??
-              new TaskOperationError(error.serverCode, error.message)
-            );
+            throw taskSignInRefusal(action.action, error, signInHint) ?? taskV2Refusal(error);
         }
         throw error;
       });

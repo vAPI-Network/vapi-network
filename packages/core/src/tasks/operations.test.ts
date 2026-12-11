@@ -170,6 +170,23 @@ describe("taskRequest", () => {
     });
   });
 
+  it.each([401, 403])("characterizes the non-V2 HTTP %s sign-in refusal", async (status) => {
+    const result = taskRequest(
+      "ask",
+      "ask",
+      async () => {
+        throw new TasksClientError("http", "Private detail", status);
+      },
+      { signInHint: "Run vapi login." },
+    );
+    await expect(result).rejects.toMatchObject({
+      code: "not_signed_in",
+      message: "ask needs sign-in. Run vapi login.",
+    });
+    await expect(result).rejects.not.toHaveProperty("status");
+    await expect(result).rejects.toHaveProperty("details", undefined);
+  });
+
   it("maps structural chain errors and keeps a manifest hash", async () => {
     const manifestHash = `0x${"ab".repeat(32)}` as `0x${string}`;
     const error = Object.assign(new Error("separate bundle"), {

@@ -2234,6 +2234,49 @@ describe("vapi task", () => {
     },
   );
 
+  it.each([401, 403])("characterizes non-V2 JSON sign-in refusal for HTTP %s", async (status) => {
+    const { dependencies } = await fixture();
+    delete dependencies.tasks!.client;
+    dependencies.fetchImpl = vi.fn(async () =>
+      Response.json({ error: { message: "Private detail" } }, { status }),
+    );
+    const result = await invoke(["reply", ID, KEY, "Thanks!"], dependencies);
+    expect(result.value).toEqual({
+      ok: false,
+      error: {
+        code: "not_signed_in",
+        message: "reply needs sign-in. Not linked to a vAPI account. Run vapi login.",
+      },
+    });
+  });
+
+  it.each(["version lookup", "release arguments"] as const)(
+    "shows Retry-After in JSON and stderr for V2 %s",
+    async (stage) => {
+      const { dependencies } = await fixture();
+      const value = order();
+      const v2 = {
+        workOrder: { ...value.workOrder, terms: {} as NonNullable<typeof value.workOrder.terms> },
+      };
+      const getOrder = vi
+        .fn<TasksClient["getOrder"]>()
+        .mockRejectedValue(
+          new TasksClientError("http", "Wait before retrying.", 403, "try_later", "60"),
+        );
+      dependencies.tasks!.client = fakeClient({ prepareV2: vi.fn(), getOrder });
+      if (stage === "release arguments") getOrder.mockResolvedValueOnce(v2);
+      const args = ["release", ID];
+      expect((await invoke(args, dependencies)).value).toMatchObject({
+        ok: false,
+        error: { code: "try_later", message: "Wait before retrying. Retry after 60 seconds." },
+        retryAfter: "60",
+      });
+      if (stage === "release arguments") getOrder.mockResolvedValueOnce(v2);
+      const human = await invoke(args, dependencies, false);
+      expect(human.stderr.join("\n")).toContain("Retry after 60 seconds.");
+    },
+  );
+
   it("keeps a coded 403 from the V2 version lookup", async () => {
     const { dependencies } = await fixture();
     delete dependencies.tasks!.client;
@@ -7233,6 +7276,26 @@ describe("pool access commands", () => {
         ),
       },
     });
+  });
+
+  it("prints the same invite replay command after a hosted chain_unavailable", async () => {
+    const { dependencies } = await fixture();
+    delete dependencies.tasks!.client;
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({ error: { code: "chain_unavailable" } }, { status: 503 }),
+    );
+    dependencies.fetchImpl = fetch;
+    const args = ["pool-invites", ID, "--create", "2", "--account", "worker"];
+    const command = `vapi task ${args.join(" ")} --idempotency-key ${KEY}`;
+    const result = await invoke(args, dependencies);
+    expect(result.value).toMatchObject({
+      ok: false,
+      error: { code: "chain_unavailable" },
+      idempotencyKey: KEY,
+      retryCommand: `${command} --json`,
+    });
+    expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("Idempotency-Key")).toBe(KEY);
+    expect((await invoke(args, dependencies, false)).stderr.join("\n")).toContain(command);
   });
 
   it("reports lost invite responses with an exact replay command and without codes", async () => {

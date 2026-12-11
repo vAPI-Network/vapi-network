@@ -42,6 +42,24 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+function privateMilestone(milestones: unknown[], orderId: string, index: number) {
+  for (const entry of milestones) {
+    const milestone = record(entry);
+    if (
+      milestone?.ordinal === index + 1 &&
+      (milestone.workOrderId === undefined || milestone.workOrderId === orderId)
+    )
+      return milestone;
+  }
+  const positional = record(milestones[index]);
+  if (
+    positional &&
+    !("ordinal" in positional) &&
+    (positional.workOrderId === undefined || positional.workOrderId === orderId)
+  )
+    return positional;
+}
+
 /** Cards are display data. Partial views must not turn a confirmed release into an error. */
 export function releaseTaskShare(
   operationResult: unknown,
@@ -57,7 +75,7 @@ export function releaseTaskShare(
     const validIndex = Number.isSafeInteger(milestoneIndex) && milestoneIndex >= 0;
     const milestone =
       validIndex && order?.id === orderId && Array.isArray(order.milestones)
-        ? record(order.milestones[milestoneIndex])
+        ? privateMilestone(order.milestones, orderId, milestoneIndex)
         : undefined;
     const lifecycleMilestone: unknown =
       validIndex &&
@@ -69,11 +87,7 @@ export function releaseTaskShare(
     const candidates = [
       result?.orderId === orderId ? result.milestone : undefined,
       result?.orderId === orderId ? result : undefined,
-      milestone &&
-      (milestone.workOrderId === undefined || milestone.workOrderId === orderId) &&
-      (milestone.ordinal === undefined || milestone.ordinal === milestoneIndex + 1)
-        ? milestone
-        : undefined,
+      milestone,
       lifecycleMilestone,
     ];
     let share: TaskShare | undefined;

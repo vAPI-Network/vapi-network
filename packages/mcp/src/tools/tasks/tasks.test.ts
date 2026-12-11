@@ -389,14 +389,19 @@ describe("public task questions tools", () => {
     expect(JSON.parse(result.content[0]!.text)).toEqual({ code, message: code });
   });
 
-  it("keeps a coded 403 from the V2 version lookup", async () => {
+  it("keeps a coded 403 and its retry delay from the V2 version lookup", async () => {
     const code = "not_allowed";
     const message = "This wallet cannot read the task.";
-    const fetch = vi.fn(async () => Response.json({ error: { code, message } }, { status: 403 }));
+    const fetch = vi.fn(async () =>
+      Response.json(
+        { error: { code, message } },
+        { status: 403, headers: { "Retry-After": "060" } },
+      ),
+    );
     const { server } = await watchServer({ now: () => new Date(NOW) }, fetch);
     const result = await server.callTool({ name: "tasks.release", arguments: { id: ID } });
     expect(result.isError).toBe(true);
-    expect(JSON.parse(result.content[0]!.text)).toEqual({ code, message });
+    expect(JSON.parse(result.content[0]!.text)).toEqual({ code, message, retryAfter: "60" });
   });
 
   it("refuses an HTTP pool claim media link", async () => {

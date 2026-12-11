@@ -5,6 +5,7 @@ import { missingTasksChain } from "./chain-port.js";
 import {
   createTasksClient,
   parseTasksRefusal,
+  tasksHttpError,
   TasksClientError,
   type TasksClient,
 } from "./client.js";
@@ -1112,6 +1113,36 @@ describe("public task questions", () => {
 });
 
 describe("tasks client errors and transport safety", () => {
+  it.each([
+    ["exact token in the message", 422, "secret-token", { message: "Echo: secret-token" }],
+    ["token configured with a newline", 422, "secret-token\n", { message: "Echo: secret-token" }],
+    ["plain text body", 500, " secret-token", "upstream said secret-token"],
+    ["token as the code", 409, "secret-token\n", { code: "secret-token", message: "Denied" }],
+    ["token in a legacy string error", 400, "secret-token", { error: "bad secret-token" }],
+  ] as const)(
+    "never shows an echoed bearer token on a refusal outside 403: %s",
+    (_name, status, bearerToken, body) => {
+      const raw = typeof body === "string" ? body : JSON.stringify(body);
+      const error = tasksHttpError(status, parseTasksRefusal(raw), `HTTP ${status}`, undefined, {
+        bearerToken,
+      });
+      expect(error.status).toBe(status);
+      expect(JSON.stringify([error.message, error.serverCode])).not.toContain("secret-token");
+    },
+  );
+
+  it("keeps an ordinary refusal message outside 403 when a bearer token is configured", () => {
+    const refusal = parseTasksRefusal(
+      JSON.stringify({ code: "invite_limit", message: "Too many codes" }),
+    );
+    for (const bearerToken of ["secret-token", "   ", ""])
+      expect(tasksHttpError(400, refusal, "HTTP 400", undefined, { bearerToken })).toMatchObject({
+        status: 400,
+        serverCode: "invite_limit",
+        message: "Too many codes",
+      });
+  });
+
   it("preserves Retry-After on retryable operation conflicts", async () => {
     const recorder = recordedFetch(
       json(
@@ -1292,6 +1323,60 @@ describe("tasks client errors and transport safety", () => {
     });
     expect(cancel).toHaveBeenCalledOnce();
   });
+
+  it.each(["funding probe", "regular read"] as const)(
+    "keeps the HTTP refusal when the %s body stream fails",
+    async (kind) => {
+      const broken = new ReadableStream({
+        start(controller) {
+          controller.error(new Error("Connection lost"));
+        },
+      });
+      const status = kind === "funding probe" ? 403 : 503;
+      const fetch = vi.fn(
+        async () => new Response(broken, { status, headers: { "Retry-After": "60" } }),
+      );
+      const client = createTasksClient({ baseUrl: "https://tasks.example", fetch });
+      const response = kind === "funding probe" ? client.fundingChallenge(ID) : client.getOrder(ID);
+      await expect(response).rejects.toMatchObject({
+        code: "http",
+        status,
+        serverCode: undefined,
+        retryAfter: "60",
+        ...(kind === "funding probe" ? { message: "Task funding probe returned HTTP 403." } : {}),
+      });
+    },
+  );
+
+  it.each(["deadline", "caller abort"] as const)(
+    "handles a %s while reading a funding probe's HTTP 403 body",
+    async (kind) => {
+      const timeout = new AbortController();
+      const caller = new AbortController();
+      vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(timeout.signal);
+      const fetch = vi.fn(async (request: RequestInfo | URL) => {
+        if (!(request instanceof Request)) throw new Error("Expected a funding request");
+        const body = new ReadableStream(
+          {
+            pull(controller) {
+              const abort = () => controller.error(request.signal.reason);
+              request.signal.addEventListener("abort", abort, { once: true });
+              if (kind === "deadline") timeout.abort(new DOMException("Timed out", "TimeoutError"));
+              else caller.abort();
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        return new Response(body, { status: 403 });
+      });
+      const client = createTasksClient({ baseUrl: "https://tasks.example", fetch });
+      await expect(client.fundingChallenge(ID, { signal: caller.signal })).rejects.toMatchObject(
+        kind === "deadline"
+          ? { code: "http", status: 403, serverCode: undefined }
+          : { code: "network", status: undefined },
+      );
+    },
+  );
 
   it("keeps a funding probe's coded 403 refusal", async () => {
     const recorder = recordedFetch(
@@ -1779,7 +1864,7 @@ describe("plain show and status keep unrevealed ballots out (hosted echoes)", ()
   });
   const revealed = { reviewer: ADDRESS, outcome: 2, toWorker: SPLIT, revealed: true };
   const context = (fetch: typeof globalThis.fetch) => ({
-    client: createTasksClient({ baseUrl: "https://tasks.example", fetch, token: "t" }),
+    client: createTasksClient({ baseUrl: "https://tasks.example", fetch, token: "tasks-token" }),
     chain: missingTasksChain,
     baseUrl: "https://tasks.example",
     randomUUID: () => KEY,
