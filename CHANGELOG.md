@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Fixed
+
+- Tasks commands such as `vapi task propose`, `vapi task claim`, and `vapi task award`, and the corresponding `tasks.*` MCP tools, keep the server's code and message on a coded HTTP 403. The SDK exposes the code in `TaskOperationError.code`. An uncoded refusal can still ask for sign-in with `not_signed_in`. Follow the hosted message for `provider_owner_wallet_required`, which can ask for either the owner wallet or an agent link.
+
 ## 0.19.0 - 2026-12-11
 
 Setup creates one wallet with optional account linking, the client covers more of Tasks (reward pool claims, bounty commits and award consent) and reads Stake status, and the experimental Railway runtime is removed so that no key leaves the machine.

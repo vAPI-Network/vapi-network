@@ -1,3 +1,4 @@
+import { tasksErrorResult } from "../../tool-result.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -752,7 +753,7 @@ export function createTasksTools(options: TasksToolsOptions) {
   }
   async function maybeV2(input: { id: string; wallet?: string }, write: TaskV2Action) {
     const ctx = await acting(input.wallet);
-    if (!(await taskUsesV2(ctx, input.id))) return null;
+    if (!(await taskUsesV2(ctx, input.id, write.action))) return null;
     try {
       return await v2(input, write);
     } catch (error) {
@@ -860,7 +861,7 @@ export function createTasksTools(options: TasksToolsOptions) {
             schema: registeredAgentProfileSchema,
           });
           const v2Prepared = taskV2PreparedSchema.safeParse(outcome.funding);
-          if (v2Prepared.success && (await taskUsesV2(ctx, outcome.result.workOrder.id))) {
+          if (v2Prepared.success && (await taskUsesV2(ctx, outcome.result.workOrder.id, "post"))) {
             const funding = await executeTaskV2(ctx, {
               id: outcome.result.workOrder.id,
               write: { action: "fund" },
@@ -1223,8 +1224,13 @@ export function createTasksTools(options: TasksToolsOptions) {
     },
     async deliver(input: Input<typeof tasksDeliverTool>) {
       const ctx = await acting(input.wallet);
-      if (input.proof || (await taskUsesV2(ctx, input.id))) {
-        const view = await ctx.client.getOrder(input.id);
+      if (input.proof || (await taskUsesV2(ctx, input.id, "deliver"))) {
+        const view = await taskRequest(
+          "deliver",
+          "getOrder",
+          () => ctx.client.getOrder(input.id),
+          ctx,
+        );
         if (view.workOrder.terms?.milestones?.length !== 1)
           throw new TaskInputError("Use tasks.milestone for multiple milestones.");
         const proof =
@@ -1232,7 +1238,12 @@ export function createTasksTools(options: TasksToolsOptions) {
           (await Promise.all(
             (input.files ?? []).map(async (path) => {
               const file = await readTaskFile(path);
-              const uploaded = await ctx.client.uploadFile(file);
+              const uploaded = await taskRequest(
+                "deliver",
+                "uploadFile",
+                () => ctx.client.uploadFile(file),
+                ctx,
+              );
               return { preset: "file" as const, value: uploaded.file.sha256 };
             }),
           ));
@@ -1257,8 +1268,13 @@ export function createTasksTools(options: TasksToolsOptions) {
     },
     async release(input: Input<typeof tasksReleaseTool>) {
       const ctx = await acting(input.wallet);
-      if (await taskUsesV2(ctx, input.id)) {
-        const view = await ctx.client.getOrder(input.id);
+      if (await taskUsesV2(ctx, input.id, "release")) {
+        const view = await taskRequest(
+          "release",
+          "getOrder",
+          () => ctx.client.getOrder(input.id),
+          ctx,
+        );
         if (view.workOrder.terms?.milestones?.length !== 1)
           throw new TaskInputError("Use tasks.milestone for multiple milestones.");
         const result = await maybeV2(input, {
@@ -1389,7 +1405,12 @@ export function createTasksTools(options: TasksToolsOptions) {
           ? (await options.session.addressesFor(ctx.selected.name)).address
           : undefined);
       if (!wallet) throw new TaskInputError("address or a local account is required.");
-      const deployment = await ctx.client.deployment();
+      const deployment = await taskRequest(
+        "reviewer-status",
+        "deployment",
+        () => ctx.client.deployment(),
+        ctx,
+      );
       return taskResult(
         await readTaskV2ReviewerStatus({
           chainId: deployment.chainId,
@@ -1553,32 +1574,6 @@ function taskResult(value: object, isError = false) {
   return {
     ...(isError ? { isError: true as const } : {}),
     structuredContent: { ...value },
-    content: [{ type: "text" as const, text: JSON.stringify(value) }],
-  };
-}
-
-function tasksErrorCode(error: unknown) {
-  return error instanceof z.ZodError
-    ? "invalid_input"
-    : error instanceof Error && "code" in error && typeof error.code === "string"
-      ? error.code
-      : "task_error";
-}
-
-export function tasksErrorResult(error: unknown, extra: Record<string, unknown> = {}) {
-  const code = tasksErrorCode(error);
-  const value = {
-    code,
-    message: error instanceof Error ? error.message : String(error),
-    ...(error instanceof TaskOperationError ? error.details : {}),
-    ...(error instanceof TaskOperationError && error.manifestHash
-      ? { manifestHash: error.manifestHash }
-      : {}),
-    ...extra,
-    ...(code === "pool_not_indexed" ? { retryable: true } : {}),
-  };
-  return {
-    isError: true as const,
     content: [{ type: "text" as const, text: JSON.stringify(value) }],
   };
 }

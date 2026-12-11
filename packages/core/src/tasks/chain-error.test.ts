@@ -15,6 +15,10 @@ describe("safeTasksChainError", () => {
       "token_expired (status 401)",
     ],
     [new TasksClientError("http", "secret bearer", 403), "http_403 (status 403)"],
+    [
+      new TasksClientError("http", "The worker must act.", 403, "worker_required"),
+      "worker_required: The worker must act.",
+    ],
   ])("normalizes client errors", (error, message) => {
     expect(safeTasksChainError(error, false, false).message).toBe(message);
   });

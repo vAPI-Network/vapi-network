@@ -99,6 +99,59 @@ describe("hosted Tasks views and preparation", () => {
 });
 describe("hosted Tasks error parity", () => {
   it.each([
+    [
+      "flat",
+      JSON.stringify({ code: "worker_required", message: "A worker must act." }),
+      "worker_required",
+      "A worker must act.",
+    ],
+    [
+      "nested",
+      JSON.stringify({ error: { code: "worker_required", message: "A worker must act." } }),
+      "worker_required",
+      "A worker must act.",
+    ],
+    [
+      "both",
+      JSON.stringify({
+        code: "flat_code",
+        message: "Flat reason",
+        error: { code: "worker_required", message: "A worker must act." },
+      }),
+      "worker_required",
+      "A worker must act.",
+    ],
+    [
+      "legacy string",
+      JSON.stringify({ code: "worker_required", error: "A worker must act." }),
+      "worker_required",
+      "A worker must act.",
+    ],
+    ["plain text", "A worker must act.", undefined, "A worker must act."],
+  ] as const)(
+    "reads a %s refusal in HTTP and tools/call",
+    async (_shape, text, serverCode, message) => {
+      const fetch = recordedFetch(
+        json({ result: { isError: true, content: [{ type: "text", text }] } }),
+        new Response(text, { status: 422 }),
+      ).fetch;
+      const client = createHostedTasksClient({ baseUrl: "https://tasks.example", fetch });
+      await expect(client.show(ID)).rejects.toMatchObject({ serverCode, message });
+      await expect(client.show(ID)).rejects.toMatchObject({ status: 422, serverCode, message });
+    },
+  );
+
+  it.each([
+    [401, "worker_required", "worker_required"],
+    [403, undefined, "HTTP 403"],
+  ] as const)("withholds HTTP %s authentication bodies", async (status, code, message) => {
+    const fetch = recordedFetch(json({ code, message: "private detail" }, { status })).fetch;
+    await expect(
+      createHostedTasksClient({ baseUrl: "https://tasks.example", fetch }).show(ID),
+    ).rejects.toMatchObject({ status, serverCode: code, message });
+  });
+
+  it.each([
     { status: 403, code: "insufficient_scope", message: "Task scope is required" },
     { status: 404, message: "Work order not found" },
     { status: 409, code: "busy", message: "Try again later", retryAfter: "2" },

@@ -2,6 +2,8 @@ import { z } from "zod";
 import { createPublicFetch } from "@vapi-network/core";
 import {
   createTasksClient,
+  parseTasksRefusal,
+  tasksHttpError,
   TasksClientError,
   taskReadResponseSchema,
   taskPostResponseSchema,
@@ -42,37 +44,18 @@ export function createHostedTasksClient(options: TasksClientOptions): TasksClien
       });
       const raw = await response.text();
       signal.throwIfAborted();
+      if (!response.ok)
+        throw tasksHttpError(
+          response.status,
+          parseTasksRefusal(raw),
+          response.statusText || undefined,
+          response.headers.get("Retry-After") ?? undefined,
+        );
       let value: unknown;
       try {
         value = JSON.parse(raw);
       } catch {
-        /* HTTP errors can have plain text bodies. */
-      }
-      if (!response.ok) {
-        const parsed = z
-          .object({
-            error: z
-              .union([
-                z.string(),
-                z.object({ code: z.string().optional(), message: z.string().optional() }),
-              ])
-              .optional(),
-            code: z.string().optional(),
-            message: z.string().optional(),
-          })
-          .safeParse(value);
-        const server = parsed.success ? parsed.data : undefined;
-        const nested = typeof server?.error === "object" ? server.error : undefined;
-        throw new TasksClientError(
-          "http",
-          nested?.message ??
-            (typeof server?.error === "string" ? server.error : server?.message) ??
-            response.statusText ??
-            `HTTP ${response.status}`,
-          response.status,
-          nested?.code ?? server?.code,
-          response.headers.get("Retry-After") ?? undefined,
-        );
+        /* The schema reports invalid success responses below. */
       }
       const parsed = schema.safeParse(value);
       if (!parsed.success)
@@ -120,36 +103,15 @@ export function createHostedTasksClient(options: TasksClientOptions): TasksClien
         envelope.error?.message ??
         result?.content?.find((item) => item.type === "text")?.text ??
         `${name} failed.`;
-      let serverCode: string | undefined;
-      let serverMessage = message;
-      let serverStatus: number | undefined;
-      let retryAfter: string | undefined;
-      try {
-        const parsed = z
-          .object({
-            code: z.string().optional(),
-            message: z.string(),
-            status: z.number().int().min(400).max(599).optional(),
-            retryAfter: z.string().optional(),
-          })
-          .safeParse(JSON.parse(message));
-        if (parsed.success) {
-          serverCode = parsed.data.code;
-          serverMessage = parsed.data.message;
-          serverStatus = parsed.data.status;
-          retryAfter = parsed.data.retryAfter;
-        }
-      } catch {
-        /* Plain-text hosted errors remain useful diagnostics. */
-      }
+      const refusal = parseTasksRefusal(message);
       const status =
-        serverStatus ??
-        (serverCode === "insufficient_scope"
+        refusal.status ??
+        (refusal.code === "insufficient_scope"
           ? 403
-          : serverCode === "not_found" || serverCode === "work_order_not_found"
+          : refusal.code === "not_found" || refusal.code === "work_order_not_found"
             ? 404
             : 400);
-      throw new TasksClientError("http", serverMessage, status, serverCode, retryAfter);
+      throw tasksHttpError(status, refusal, `${name} failed.`, refusal.retryAfter);
     }
     let value = result.structuredContent;
     if (value === undefined) {

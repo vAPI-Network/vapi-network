@@ -7,6 +7,7 @@ import { toFunctionSelector } from "viem";
 import { z } from "zod";
 
 import { normalizeTaskV2Outcomes } from "./v2-events.js";
+import { ECHOED_VOTE } from "./terminal-text.js";
 import { TasksClientError } from "./client.js";
 import { TaskInputError, TaskOperationError } from "./operation-support.js";
 import { safeTaskRetryAfter } from "./retry-after.js";
@@ -321,8 +322,6 @@ export function redactTaskV2Ballots<T>(value: T): T {
   return normalizeTaskV2Outcomes(walk(value, false, false)) as T;
 }
 
-/** A 32-byte hex run or any ballot word in an error message. */
-const ECHOED_VOTE = /[0-9a-f]{64}|outcome|toWorker|ballot|salt|vote/iu;
 /** A server error code that cannot carry a ballot: short snake case without a 32-byte run. */
 const safeServerCode = (code: string | undefined) =>
   code !== undefined && /^[a-z][a-z0-9_]{0,63}$/u.test(code) && !/[0-9a-f]{64}/iu.test(code)
@@ -346,7 +345,8 @@ export async function taskReadWithoutBallots<T>(verb: string, call: () => Promis
       }; its message was withheld because it may echo a vote. Retry the same command.`;
     if (error instanceof TasksClientError) {
       const serverCode = safeServerCode(error.serverCode);
-      const hideMessage = ECHOED_VOTE.test(error.message) || serverCode !== error.serverCode;
+      const hideMessage =
+        error.mayEchoVote || ECHOED_VOTE.test(error.message) || serverCode !== error.serverCode;
       const retryAfter = safeTaskRetryAfter(error.retryAfter);
       if (hideMessage || retryAfter !== error.retryAfter)
         throw new TasksClientError(

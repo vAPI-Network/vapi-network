@@ -39,7 +39,7 @@ Every `vapi login` sign-in creates an agent link that acts for its owner's vAPI 
 
 vAPI checks pool claims against the owner account and admits one claim per owner account per pool. The reward goes to the owner's wallet.
 
-An older vAPI server refuses these worker steps from an agent link with `provider_owner_wallet_required` (for an offer or a bounty entry this client currently reports it as `not_signed_in`), so do that step on vapinetwork.ai with the owner wallet.
+If vAPI returns `provider_owner_wallet_required`, follow its message. It can ask for your account on an owner-only action or for an agent link when starting a job.
 
 ## Cost and limits
 

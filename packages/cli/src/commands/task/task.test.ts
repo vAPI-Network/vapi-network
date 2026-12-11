@@ -2054,6 +2054,76 @@ describe("vapi task", () => {
   });
 
   it.each([
+    [["answer", ID, KEY, "Yes."], "not_poster"],
+    [["ask", ID, "Is a sample available?"], "poster_cannot_ask"],
+    [["pool-claim-file", ID, PROPOSAL_ID, FILE_ID], "pool_review_forbidden"],
+  ] as const)("preserves the CLI refusal shape for %s (%s)", async (args, code) => {
+    const { dependencies } = await fixture();
+    delete dependencies.tasks!.client;
+    dependencies.fetchImpl = vi.fn(async () => Response.json({ error: { code } }, { status: 403 }));
+    const result = await invoke([...args], dependencies);
+    expect(result.code).toBe(1);
+    const message =
+      args[0] === "ask"
+        ? `${code} Question ID: ${KEY}. Reuse it with the same text to retry.`
+        : code;
+    expect(result.value).toMatchObject({ ok: false, error: { code, message } });
+  });
+
+  it.each([
+    [
+      403,
+      "worker_required",
+      "Only the worker can reply.",
+      "worker_required",
+      "Only the worker can reply.",
+    ],
+    [
+      403,
+      undefined,
+      "private detail",
+      "not_signed_in",
+      "reply needs sign-in. Not linked to a vAPI account. Run vapi login.",
+    ],
+    [
+      401,
+      "worker_required",
+      "private detail",
+      "not_signed_in",
+      "reply needs sign-in. Not linked to a vAPI account. Run vapi login.",
+    ],
+  ] as const)(
+    "reports HTTP %s / %s in JSON and human output",
+    async (status, serverCode, hostedMessage, code, message) => {
+      const { dependencies } = await fixture();
+      delete dependencies.tasks!.client;
+      dependencies.fetchImpl = vi.fn(async () =>
+        Response.json({ error: { code: serverCode, message: hostedMessage } }, { status }),
+      );
+      const args = ["reply", ID, KEY, "Thanks!"];
+      const result = await invoke(args, dependencies);
+      expect(result.code).toBe(1);
+      expect(result.value).toMatchObject({ ok: false, error: { code, message } });
+      const human = await invoke(args, dependencies, false);
+      expect(human.code).toBe(1);
+      expect(human.stderr).toContain(`${code}: ${message}`);
+    },
+  );
+
+  it("keeps a coded 403 from the V2 version lookup", async () => {
+    const { dependencies } = await fixture();
+    delete dependencies.tasks!.client;
+    const code = "not_allowed";
+    const message = "This wallet cannot read the task.";
+    dependencies.fetchImpl = vi.fn(async () =>
+      Response.json({ error: { code, message } }, { status: 403 }),
+    );
+    const result = await invoke(["release", ID], dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({ ok: false, error: { code, message } });
+  });
+
+  it.each([
     ["60", "Retry after 60 seconds."],
     ["Thu, 08 Oct 2026 12:01:00 GMT", "Thu, 08 Oct 2026 12:01:00 GMT"],
   ])("shows Retry-After in JSON and stderr for %s", async (retryAfter, hint) => {

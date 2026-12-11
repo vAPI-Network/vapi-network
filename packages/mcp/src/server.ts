@@ -20,7 +20,7 @@ import { createCallPort } from "./actions/call.js";
 import type { ActionContext } from "./actions/context.js";
 import type { Action } from "./actions/define.js";
 import { actions, runAction } from "./actions/register.js";
-import { asRecord, asStructuredToolResult, toolError } from "./tool-result.js";
+import { asRecord, asStructuredToolResult, tasksErrorResult, toolError } from "./tool-result.js";
 import { callService, type CallToolInput, type CallToolResult } from "./tools/call/index.js";
 import { createDocsTools, docsReadTool, docsSearchTool } from "./tools/docs/index.js";
 import {
@@ -79,7 +79,6 @@ import {
   tasksReplyTool,
   tasksWatchTool,
   tasksStatusTool,
-  tasksErrorResult,
   type TasksOverrides,
 } from "./tools/tasks/index.js";
 import {

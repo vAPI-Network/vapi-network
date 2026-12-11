@@ -7,6 +7,7 @@ import {
   commitBountyEntryTask,
   withdrawBountyCommitmentTask,
   taskUsesV2,
+  taskRequest,
   taskPolicyForWallet,
   taskV2ActionSchema,
   taskV2ConsentSchema,
@@ -131,7 +132,8 @@ export async function taskV2Command(
             },
           }
         : client;
-    if (!(await taskUsesV2({ client: versionClient }, id))) return null;
+    if (!(await taskUsesV2({ client: versionClient, signInHint: context.signInHint }, id, verb)))
+      return null;
   }
   const waitTimeout =
     (verb === "claim" && !claimSubmit) || poolFunding ? taskIndexTimeout(parsed, now) : undefined;
@@ -194,10 +196,17 @@ export async function taskV2Command(
       .many("--proof")
       .map((value) => ({ preset: "link", value }));
     for (const path of [...parsed.many("--file"), ...parsed.many("--files")]) {
-      const file = await context.client.uploadFile({
-        fileName: path.split("/").at(-1)!,
-        bytes: await readFile(path),
-      });
+      const bytes = await readFile(path);
+      const file = await taskRequest(
+        verb,
+        "uploadFile",
+        () =>
+          context.client.uploadFile({
+            fileName: path.split("/").at(-1)!,
+            bytes,
+          }),
+        context,
+      );
       values.push({ preset: "file", value: file.file.sha256 });
     }
     const note = parsed.one("--note");
@@ -302,7 +311,7 @@ export async function taskV2Command(
         ...(action === "split" ? { toWorker: parsed.one("--to-worker") } : {}),
       });
     } else if (verb === "deliver" || verb === "release") {
-      const view = await context.client.getOrder(id);
+      const view = await taskRequest(verb, "getOrder", () => context.client.getOrder(id), context);
       if (view.workOrder.terms?.milestones?.length !== 1)
         throw new UsageError(
           "Use vapi task milestone --index for a task with multiple milestones.",
@@ -314,7 +323,7 @@ export async function taskV2Command(
       });
     } else if (submissionAction === undefined) write = taskV2ActionSchema.parse({ action: verb });
   } catch (error) {
-    if (error instanceof UsageError) throw error;
+    if (error instanceof UsageError || error instanceof TaskOperationError) throw error;
     throw new UsageError(
       `Invalid V2 ${verb} arguments: ${error instanceof Error ? error.message : "invalid input"}`,
     );

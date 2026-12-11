@@ -17,9 +17,9 @@ import type { SecretStore } from "../wallet/secret-store.js";
 import { SpendCapError } from "../pay/spend-policy.js";
 import type { WalletName } from "../wallet/wallet-name.js";
 import type { WalletStore } from "../wallet/wallet-store.js";
-import { TasksChainUnavailableError, type TasksChain } from "./chain-port.js";
+import { TasksChainError, TasksChainUnavailableError, type TasksChain } from "./chain-port.js";
 import { taskV2OutcomeLines } from "./v2-events.js";
-import { TasksClientError, type TasksClient } from "./client.js";
+import { parseTasksRefusal, TasksClientError, type TasksClient } from "./client.js";
 import type { PendingTransactions } from "./pending-transactions.js";
 import { parseFeeBp, taskMoney, type TaskMoney } from "./money.js";
 import { safeTaskRetryAfter } from "./retry-after.js";
@@ -90,30 +90,32 @@ export function publicNotFoundFetch(fetchImpl: typeof fetch, baseUrl: string): t
       !/^\/api\/(?:tasks|receipts)\/[^/?#]+(?:[?#].*)?$/u.test(url.slice(base.length))
     )
       return response;
-    let body: unknown;
-    try {
-      body = await response.clone().json();
-    } catch {
-      /* unmounted route may be HTML */
-    }
-    const record =
-      typeof body === "object" && body !== null ? (body as Record<string, unknown>) : undefined;
-    const nested =
-      typeof record?.error === "object" && record.error !== null
-        ? (record.error as Record<string, unknown>)
-        : undefined;
-    const code = nested?.code ?? record?.code;
-    const message =
-      typeof record?.error === "string" ? record.error : (nested?.message ?? record?.message);
+    const raw = await response
+      .clone()
+      .text()
+      .catch(() => "");
+    const { code, message } = parseTasksRefusal(raw);
     if (isMissingTaskEntity(code, message)) return response;
     await response.body?.cancel();
-    throw new TasksClientError(
-      "http",
-      "The public task route is unavailable.",
-      404,
-      typeof code === "string" ? code : undefined,
-    );
+    throw new TasksClientError("http", "The public task route is unavailable.", 404, code);
   };
+}
+
+export function taskSignInRefusal(
+  verb: string,
+  error: Pick<TasksClientError, "status" | "serverCode">,
+  signInHint: string,
+  publicRoute = false,
+): TaskOperationError | undefined {
+  if (error.status === 403 && error.serverCode === "insufficient_scope")
+    return new TaskOperationError(
+      "insufficient_scope",
+      signInHint.includes("auth.link")
+        ? "This sign-in lacks Tasks access. Call auth.link again."
+        : "This sign-in lacks Tasks access. Run vapi login again.",
+    );
+  if (!publicRoute && (error.status === 401 || (error.status === 403 && !error.serverCode)))
+    return new TaskOperationError("not_signed_in", `${verb} needs sign-in. ${signInHint}`);
 }
 
 export async function taskRequest<T>(
@@ -142,9 +144,15 @@ export async function taskRequest<T>(
         hash,
       );
     }
-    if (error instanceof TasksClientError) {
-      if (error.code === "invalid_input") throw new TaskInputError(error.message);
-      if (error.status === 409 && error.serverCode === "pool_claims_closed") {
+    const refusal =
+      error instanceof TasksClientError
+        ? error
+        : error instanceof TasksChainError
+          ? error.refusal
+          : undefined;
+    if (refusal) {
+      if (refusal.code === "invalid_input") throw new TaskInputError(refusal.message);
+      if (refusal.status === 409 && refusal.serverCode === "pool_claims_closed") {
         const cutoff = options.claimsCloseAt;
         throw new TaskOperationError(
           "pool_claims_closed",
@@ -155,51 +163,46 @@ export async function taskRequest<T>(
       }
       if (
         route === "poolClaimMedia" &&
-        error.status === 404 &&
+        refusal.status === 404 &&
         !["task_not_found", "pool_claim_not_found", "pool_claim_media_not_found"].includes(
-          error.serverCode ?? "",
+          refusal.serverCode ?? "",
         )
       )
         throw new TaskOperationError(
           "pool_claim_media_unsupported",
           "This server does not offer per-file links yet.",
         );
-      if (error.status === 403 && error.serverCode === "insufficient_scope") {
-        throw new TaskOperationError(
-          "insufficient_scope",
-          options.signInHint.includes("auth.link")
-            ? "This sign-in lacks Tasks access. Call auth.link again."
-            : "This sign-in lacks Tasks access. Run vapi login again.",
-        );
+      const signIn = taskSignInRefusal(
+        verb,
+        refusal,
+        options.signInHint,
+        ["board", "publicTask", "receipt", "feed", "deployment", "questions"].includes(route),
+      );
+      const transactionHash = error instanceof TasksChainError ? error.transactionHash : undefined;
+      if (signIn) {
+        if (!transactionHash) throw signIn;
+        throw new TaskOperationError(signIn.code, signIn.message, undefined, { transactionHash });
       }
       if (
-        error.status === 404 &&
+        refusal.status === 404 &&
         PENDING_SERVER_ROUTES.has(route) &&
-        !isMissingTaskEntity(error.serverCode, error.message)
+        !isMissingTaskEntity(refusal.serverCode, refusal.message)
       )
         throw new TaskOperationError(
           "not_available",
           `${verb} is not available on this server yet.`,
         );
-      const posterRestriction =
-        (route === "ask" && error.serverCode === "poster_cannot_ask") ||
-        // The signed-in wallet is not the task's poster: switch wallet, not sign in again.
-        error.serverCode === "not_poster" ||
-        (route === "poolClaimMedia" && error.serverCode === "pool_review_forbidden");
-      if (
-        (error.status === 401 || (error.status === 403 && !posterRestriction)) &&
-        !["board", "publicTask", "receipt", "feed", "deployment", "questions"].includes(route)
-      )
-        throw new TaskOperationError(
-          "not_signed_in",
-          `${verb} needs sign-in. ${options.signInHint}`,
-        );
-      const retryAfter = safeTaskRetryAfter(error.retryAfter);
+      const retryAfter = safeTaskRetryAfter(refusal.retryAfter);
       throw new TaskOperationError(
-        error.serverCode ?? (error.status ? `http_${error.status}` : error.code),
-        error.message,
+        refusal.serverCode ?? (refusal.status ? `http_${refusal.status}` : refusal.code),
+        refusal.message,
         undefined,
-        retryAfter === undefined ? undefined : { retryAfter },
+        retryAfter === undefined && transactionHash === undefined
+          ? undefined
+          : {
+              ...(retryAfter === undefined ? {} : { retryAfter }),
+              ...(transactionHash === undefined ? {} : { transactionHash }),
+            },
       );
     }
     throw error;

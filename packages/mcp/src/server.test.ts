@@ -13,6 +13,7 @@ import {
   type MarketplaceDiscoveryPage,
   type MarketplaceHit,
 } from "@vapi-network/core";
+import { TaskOperationError } from "@vapi-network/core/tasks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -73,6 +74,15 @@ describe("Agent Cash MCP marketplace tools", () => {
       wallet: "researcher",
       command: "vapi accounts caps researcher --per-day 1.005",
       retryable: false,
+    });
+  });
+
+  it("keeps a Tasks refusal code in the generic tool error", () => {
+    const result = toolError(new TaskOperationError("worker_required", "The worker must act."));
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+      code: "worker_required",
+      message: "The worker must act.",
     });
   });
 

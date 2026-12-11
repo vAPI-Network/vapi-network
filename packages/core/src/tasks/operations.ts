@@ -54,7 +54,7 @@ import { requireTasksAvailable, taskNetworkName, tasksUnavailableError } from ".
 import { assertWithinTaskV2Limit, type TaskV2Shape } from "./v2-limits.js";
 import { canonicalJson } from "./canonical-json.js";
 import { TasksChainUnavailableError, type TasksChain } from "./chain-port.js";
-import { isPoolClaimEligibilityCode, TasksClientError, type TasksClient } from "./client.js";
+import { TasksClientError, type TasksClient } from "./client.js";
 import type { PendingTransactions } from "./pending-transactions.js";
 import { redactTaskV2Ballots, taskReadWithoutBallots } from "./v2-public.js";
 import { parseFeeBp, taskMoney, type TaskMoney } from "./money.js";
@@ -459,15 +459,6 @@ const nothingSubmitted = "Nothing was submitted.";
 
 function poolClaimRefusal(error: unknown): unknown {
   if (!(error instanceof TasksClientError)) return error;
-  if (error.status === 403) {
-    if (error.serverCode === "provider_owner_wallet_required")
-      return new TaskOperationError(
-        error.serverCode,
-        `This vAPI server still refuses pool claims from linked agent wallets. Claim with the owner wallet. ${nothingSubmitted}`,
-      );
-    if (isPoolClaimEligibilityCode(error.serverCode))
-      return new TaskOperationError(error.serverCode, error.message);
-  }
   // Older servers return a plain-text 409 for a duplicate.
   if (
     error.status === 409 &&
