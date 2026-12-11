@@ -66,6 +66,7 @@ import {
 import { canonicalJson } from "./canonical-json.js";
 import { signedBountyEntry } from "./bounty-submission-hash.js";
 import { readTasksReadiness, requireTasksAvailable, taskNetworkName } from "./availability.js";
+import { releaseTaskShare } from "./share.js";
 import {
   isTaskV2SecretAction,
   publicTaskV2Operation,
@@ -990,6 +991,9 @@ export function createTaskV2Executor(options: TasksChainOptions) {
                 orderId: result.orderId,
                 operation: publicTaskV2Operation(result.operation, secret),
                 ...publicTaskV2Progress(fresh),
+                ...(action.action === "approve" || action.action === "finalize"
+                  ? releaseTaskShare(result, fresh, input.id, action.i)
+                  : {}),
               };
             }
             if (op.state === "abandoned") fail("The hosted operation was abandoned.");

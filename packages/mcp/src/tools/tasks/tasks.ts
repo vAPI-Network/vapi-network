@@ -83,6 +83,7 @@ import {
   resolveTaskBearer,
   searchTasks,
   showTask,
+  shareTask,
   signTaskScope,
   submitTask,
   taskEventState,
@@ -437,6 +438,10 @@ export const tasksDeliverTool = descriptor(
 export const tasksReleaseTool = descriptor(
   "Executes the user's own payment to the worker from task escrow with the user's vault wallet; nothing is custodial. Returns gross · fee · net using the deployed fee. Waits up to 60 seconds for vAPI to index the release by default.",
   { ...moneyParticipant, wait: waitForIndexer, finalize: z.boolean().optional() },
+);
+export const tasksShareTool = descriptor(
+  "Does not move money or sign anything. Set whether the task's share is public. Poster only.",
+  { ...participant, public: z.boolean() },
 );
 export const tasksRefundTool = descriptor(
   "Executes the user's own refund of escrowed USDC to the poster with the user's vault wallet; nothing is custodial. Returns gross · fee · net using the deployed fee.",
@@ -1341,7 +1346,19 @@ export function createTasksTools(options: TasksToolsOptions) {
       const wait = input.wait
         ? await waitAfterChain(ctx, input.id, outcome.result.milestone.id, "released")
         : null;
-      return taskResult({ ...outcome, wait });
+      const indexed =
+        wait?.reached && wait.milestone?.state === "released" ? wait.milestone : undefined;
+      const share = indexed?.share ?? outcome.result.milestone.share;
+      const shareVariants = indexed?.shareVariants ?? outcome.result.milestone.shareVariants;
+      return taskResult({
+        ...outcome,
+        wait,
+        ...(share ? { share } : {}),
+        ...(shareVariants ? { shareVariants } : {}),
+      });
+    },
+    async share(input: Input<typeof tasksShareTool>) {
+      return taskResult(await shareTask(await acting(input.wallet), input));
     },
     async refund(input: Input<typeof tasksRefundTool>) {
       const prepared = await maybeV2(input, { action: "refund" });

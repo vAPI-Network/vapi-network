@@ -44,6 +44,8 @@ import {
   releaseTaskOperation,
   searchTasks,
   showTask,
+  shareTask,
+  taskShareLines,
   signTaskScope,
   submitTask,
   taskEventState,
@@ -128,6 +130,7 @@ export const TASK_HELP = `Usage:
   vapi task fund <id> [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
   vapi task deliver <id> --files <path...> --note <text> [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
   vapi task release <id> [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
+  vapi task share <id> --public | --private [--account <name>] [--json]
   vapi task refund <id> [--counterparty <0x…>] [--account <name>] [--json]
   vapi task dispute <id> [--evidence-hash <0x + 64 hex>|--index N --evidence <text>] [--action raise|resolve-unmatched|split --to-worker <base-units>] [--yes] [--counterparty <0x…>] [--account <name>] [--json]
   vapi task counter-evidence <id> [--evidence-hash <0x + 64 hex>|--index N --evidence <text>] [--yes] [--counterparty <0x…>] [--account <name>] [--json]
@@ -330,6 +333,7 @@ async function taskCommandInner(
       ...(verb === "search" ? ["--open"] : []),
       ...(verb === "status" ? ["--abandon", "--recover"] : []),
       ...(verb === "release" ? ["--finalize"] : []),
+      ...(verb === "share" ? ["--public", "--private"] : []),
       ...(["milestone", "cancel", "award", "claim"].includes(verb!) ? ["--yes"] : []),
       ...(verb === "post" ? ["--fund", "--yes", "--no-wait"] : []),
       ...(verb === "submit" ? ["--withdraw"] : []),
@@ -371,6 +375,8 @@ async function taskCommandInner(
       dependencies,
       readProcessStdin,
     );
+  if (verb === "share" && parsed.has("--public") === parsed.has("--private"))
+    throw new UsageError("task share requires exactly one of --public or --private.");
   const id = ["search", "post", "pending", "reviewer-status"].includes(verb!)
     ? undefined
     : taskId(parsed.positionals[0]);
@@ -941,6 +947,19 @@ async function taskCommandInner(
         ...taskDetailLines(result.lifecycle, result.nextAction, terms),
         ...receipts.map((receipt) => `Receipt (from escrow): ${receipt.receiptUrl}`),
       ]);
+      if (!json) {
+        const shown = new Set<string>();
+        const milestones =
+          result.workOrder.version === "work-order-view-v1" ? result.workOrder.milestones : [];
+        for (const milestone of milestones) {
+          if (milestone.state === "released" || milestone.state === "refunded") {
+            const lines = taskShareLines(milestone.share);
+            if (lines.length) shown.add(milestone.id);
+            for (const line of lines) io.stdout(line);
+          }
+        }
+        for (const line of lifecycleShareLines(result.lifecycle, shown)) io.stdout(line);
+      }
     } else {
       const result =
         verb === "status"
@@ -987,6 +1006,10 @@ async function taskCommandInner(
           ...(task.receiptUrl ? [`Receipt (from server): ${task.receiptUrl}`] : []),
         ],
       );
+      if (verb === "show" && !json) {
+        const lines = lifecycleShareLines(result.lifecycle);
+        for (const line of lines.length ? lines : taskShareLines(task.share)) io.stdout(line);
+      }
     }
     return;
   }
@@ -994,6 +1017,11 @@ async function taskCommandInner(
   if (verb === "award") {
     const result = await awardTask(context, { id: id!, proposalId: proposalId! });
     taskOutput(io, json, context, verb, result, [`Awarded proposal ${proposalId} for task ${id}.`]);
+  } else if (verb === "share") {
+    const result = await shareTask(context, { id: id!, public: parsed.has("--public") });
+    taskOutput(io, json, context, verb, result, [
+      `The task's share is now ${result.share.public ? "public" : "private"}.`,
+    ]);
   } else if (verb === "message") {
     const result = await messageTask(context, { id: id!, body: body! });
     taskOutput(io, json, context, verb, result, [`Message sent for task ${id}.`]);
@@ -1337,18 +1365,33 @@ async function escrowTaskCommand(
           waitTimeoutMs!,
         )
       : undefined;
+  const indexed =
+    wait?.reached && wait.milestone?.state === "released" ? wait.milestone : undefined;
+  const share = verb === "release" ? (indexed?.share ?? result.result.milestone.share) : undefined;
+  const shareVariants =
+    verb === "release"
+      ? (indexed?.shareVariants ?? result.result.milestone.shareVariants)
+      : undefined;
   taskOutput(
     io,
     json,
     context,
     verb,
-    wait === undefined ? result : { ...result, wait },
+    wait === undefined
+      ? result
+      : {
+          ...result,
+          wait,
+          ...(share ? { share } : {}),
+          ...(shareVariants ? { shareVariants } : {}),
+        },
     verb === "release"
       ? wait === null || wait?.reached
         ? ["funds released"]
         : []
       : [`Completed task ${verb} for ${id}.`],
   );
+  if (!json) for (const line of taskShareLines(share)) io.stdout(line);
 }
 
 async function waitForTaskIndex(
@@ -1673,6 +1716,18 @@ function taskDetailLines(
       : []),
     `Next action: ${nextAction?.action ?? "none"}${nextAction?.dueAt ? ` · due ${nextAction.dueAt}` : ""}`,
   ];
+}
+
+function lifecycleShareLines(
+  lifecycle: import("@vapi-network/core/tasks").TaskLifecycle | null,
+  shown?: ReadonlySet<string>,
+): string[] {
+  if (lifecycle?.shape !== "task") return [];
+  return lifecycle.milestones.flatMap(({ id, status, share }) =>
+    !shown?.has(id) && (status === "released" || status === "refunded" || status === "split")
+      ? taskShareLines(share)
+      : [],
+  );
 }
 
 function questionLines(question: TaskQuestion): string[] {

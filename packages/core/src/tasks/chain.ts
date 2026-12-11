@@ -405,7 +405,17 @@ export function createTasksChain(options: TasksChainOptions): TasksChain {
           return {
             txHash: operation.transactionHash,
             operation,
-            milestone: resultMilestone,
+            milestone: {
+              ...resultMilestone,
+              ...(expected.verb === "release" && current.milestone.share && !resultMilestone.share
+                ? { share: current.milestone.share }
+                : {}),
+              ...(expected.verb === "release" &&
+              current.milestone.shareVariants &&
+              !resultMilestone.shareVariants
+                ? { shareVariants: current.milestone.shareVariants }
+                : {}),
+            },
             blockNumber,
           };
         }

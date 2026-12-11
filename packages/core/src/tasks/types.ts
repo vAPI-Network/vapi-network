@@ -5,6 +5,7 @@ import {
   taskTermsFields,
   taskViewFields,
 } from "./v2.js";
+import { milestoneShareFields } from "./share.js";
 import { taskV2ProofSchema } from "./v2-write.js";
 import { TaskInputError } from "./task-errors.js";
 
@@ -14,6 +15,9 @@ import {
   scopeSigningPayloadSchema,
   scopeStructuredTermsSchema,
 } from "./scope-terms.js";
+
+export { taskShareSchema, taskShareVariantsSchema } from "./share.js";
+export type { TaskShare, TaskShareVariants } from "./share.js";
 
 export {
   milestoneTermsSchema,
@@ -612,9 +616,15 @@ const chainOperationSchema = z
     }
   });
 
+const milestoneReferenceSchema = z.looseObject({
+  id: uuidSchema,
+  workOrderId: uuidSchema,
+  ...milestoneShareFields,
+});
+
 const escrowActionResponseSchema = z.looseObject({
   operation: chainOperationSchema,
-  milestone: z.looseObject({ id: uuidSchema, workOrderId: uuidSchema }),
+  milestone: milestoneReferenceSchema,
 });
 
 const manifestResponseSchema = z.looseObject({
@@ -696,6 +706,7 @@ const milestoneResponseSchema = z
     id: uuidSchema,
     workOrderId: uuidSchema,
     ordinal: z.number().int().positive(),
+    ...milestoneShareFields,
     state: z.enum([
       "agreed",
       "funding",
@@ -1073,6 +1084,7 @@ export const feedRowSchema = z.looseObject({
 });
 
 export const publicTaskDetailSchema = publicTaskCardSchema.extend({
+  ...milestoneShareFields,
   briefFull: z.string(),
   children: z.array(
     z.looseObject({
@@ -1162,6 +1174,9 @@ const taskQuestionSchema = z.looseObject({
 
 const poolAllowlistResponseSchema = z.looseObject({ addresses: z.array(addressSchema) });
 
+export const taskShareSettingSchema = z.strictObject({ public: z.boolean() });
+export type TaskShareSetting = z.infer<typeof taskShareSettingSchema>;
+
 export const tasksResponseSchemas = {
   listOrders: z.looseObject({ workOrders: z.array(orderSchema), page: pageSchema }),
   getOrder: z.looseObject({
@@ -1189,11 +1204,10 @@ export const tasksResponseSchemas = {
   ]),
   getScopes: z.looseObject({ scopes: z.array(scopeResponseSchema) }),
   proposeScope: z.looseObject({ scope: scopeResponseSchema }),
+  setShare: z.object({ share: z.object(taskShareSettingSchema.shape) }),
   signScope: z.looseObject({
     scope: scopeResponseSchema,
-    milestone: z.looseObject({
-      id: uuidSchema,
-      workOrderId: uuidSchema,
+    milestone: milestoneReferenceSchema.extend({
       ordinal: z.number().int().positive(),
       termsHash: bytes32Schema,
       termsFrozenAt: isoDateTimeSchema,
@@ -1289,6 +1303,7 @@ export const tasksResponseSchemas = {
     milestones: z.array(
       z.looseObject({
         milestoneId: uuidSchema,
+        ...milestoneShareFields,
         network: networkSchema,
         escrowAddress: addressSchema,
         explorerUrl: z.url().nullable(),
@@ -1324,7 +1339,7 @@ export const tasksResponseSchemas = {
     .looseObject({
       outcome: z.enum(["abandoned", "recovered", "scanning"]),
       operation: chainOperationSchema.nullable(),
-      milestone: z.looseObject({ id: uuidSchema, workOrderId: uuidSchema }),
+      milestone: milestoneReferenceSchema,
     })
     .superRefine((value, context) => {
       if (
@@ -1405,6 +1420,7 @@ export type UploadFileInput = {
 };
 
 export type ListOrdersResponse = z.infer<typeof tasksResponseSchemas.listOrders>;
+export type SetTaskShareResponse = z.infer<typeof tasksResponseSchemas.setShare>;
 export type GetOrderResponse = z.infer<typeof tasksResponseSchemas.getOrder>;
 export type CreateOrderResponse = z.infer<typeof tasksResponseSchemas.createOrder>;
 export type ProposeResponse = z.infer<typeof tasksResponseSchemas.propose>;

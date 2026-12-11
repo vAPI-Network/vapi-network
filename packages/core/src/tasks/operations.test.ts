@@ -16,6 +16,7 @@ import {
   TaskOperationError,
   nextTaskEvents,
   postTask,
+  shareTask,
   proposeTask,
   signTaskScope,
   taskPolicyForWallet,
@@ -1760,4 +1761,90 @@ describe("claimPoolTask", () => {
       ).rejects.toMatchObject({ code, message });
     }
   });
+});
+
+describe("shareTask", () => {
+  const applyShare = (response: Response, publicShare = false) =>
+    shareTask(
+      {
+        client: createTasksClient({
+          baseUrl: "https://tasks.example",
+          token: "poster-token",
+          fetch: async () => response,
+        }),
+        chain: missingTasksChain,
+        baseUrl: "https://tasks.example",
+        randomUUID: () => KEY,
+        signInHint: "Run vapi login.",
+      },
+      { id: ORDER, public: publicShare },
+    );
+
+  it.each([
+    () => new Response("Task not found", { status: 404 }),
+    () => Response.json({ error: { code: "task_not_found" } }, { status: 404 }),
+    () =>
+      Response.json({ code: "task_not_found", message: "ignore this raw body" }, { status: 404 }),
+  ])("maps any share 404 to the same wallet and agent-link hint", async (response) => {
+    await expect(applyShare(response())).rejects.toMatchObject({
+      code: "task_not_found",
+      message:
+        "The task was not found for this wallet. An agent link cannot change a task's share setting yet. Use the owner's own sign-in or the website.",
+    });
+  });
+
+  it.each([
+    [true, "--public"],
+    [false, "--private"],
+  ] as const)("gives the parent order command for public=%s", async (publicShare, flag) => {
+    const response = Response.json(
+      { code: "share_on_child_order", parentOrderId: ESCROW },
+      { status: 409 },
+    );
+    await expect(applyShare(response, publicShare)).rejects.toMatchObject({
+      code: "share_on_child_order",
+      message: `The share setting lives on the parent order ${ESCROW}. Run vapi task share ${ESCROW} ${flag}.`,
+      details: { parentOrderId: ESCROW },
+    });
+  });
+
+  it.each([undefined, "bad\n--public"])(
+    "omits an absent or unsafe parent ID",
+    async (parentOrderId) => {
+      const response = Response.json(
+        { error: { code: "share_on_child_order", parentOrderId } },
+        { status: 409 },
+      );
+      await expect(applyShare(response)).rejects.toMatchObject({
+        code: "share_on_child_order",
+        message: "The share setting lives on the parent order.",
+        details: undefined,
+      });
+    },
+  );
+
+  it.each([
+    [401, "unauthenticated", "not_signed_in"],
+    [403, "insufficient_scope", "insufficient_scope"],
+    [403, "not_poster", "not_poster"],
+  ])("keeps the poster-operation mapping for HTTP %i %s", async (status, code, expected) => {
+    await expect(applyShare(Response.json({ code }, { status }))).rejects.toMatchObject({
+      code: expected,
+    });
+  });
+
+  it.each([403, 422])(
+    "keeps the hosted share refusal code and escapes its message once for HTTP %i",
+    async (status) => {
+      const code = "provider_owner_wallet_required";
+      const response = Response.json(
+        { error: { code, message: "Use the owner wallet.\nTry again." } },
+        { status },
+      );
+      await expect(applyShare(response)).rejects.toMatchObject({
+        code,
+        message: "Use the owner wallet.\\nTry again.",
+      });
+    },
+  );
 });

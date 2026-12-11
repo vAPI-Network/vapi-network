@@ -4,6 +4,7 @@ import { registeredAgentProfileSchema } from "@vapi-network/mcp";
 import {
   claimPoolTask,
   executeTaskV2,
+  taskShareLines,
   commitBountyEntryTask,
   withdrawBountyCommitmentTask,
   taskUsesV2,
@@ -398,5 +399,7 @@ export async function taskV2Command(
         ? `Hosted ${"operation" in result ? (result.operation?.state ?? "pending") : "consent"} for task ${id}.`
         : `Task action refused: ${"reason" in result ? result.reason : "approval required"}.`,
   );
+  if (!json && verb === "release" && result.ok && "share" in result)
+    for (const line of taskShareLines(result.share)) io.stdout(line);
   return result.ok ? undefined : "approval" in result ? 3 : 2;
 }

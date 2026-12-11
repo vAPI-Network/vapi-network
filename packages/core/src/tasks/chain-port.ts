@@ -12,7 +12,10 @@ export type TaskMilestone = Extract<
 export type TasksChainResult = {
   txHash: `0x${string}`;
   operation: CreateEscrowResponse["operation"];
-  milestone: Pick<TaskMilestone, "id" | "workOrderId" | "state" | "escrowState" | "resolution">;
+  milestone: Pick<
+    TaskMilestone,
+    "id" | "workOrderId" | "state" | "escrowState" | "resolution" | "share" | "shareVariants"
+  >;
   resumedFromServer?: true;
   blockNumber?: string;
 };

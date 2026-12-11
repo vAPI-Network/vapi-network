@@ -3,6 +3,7 @@
 // and client/domain/{chain-operation,v2-operation}. Jury, vote, approve-bond and claim-owed
 // actions follow tasks-v1 2621284b3 shared/v2-write.ts. No calldata is built locally.
 import { z } from "zod";
+import { milestoneShareFields } from "./share.js";
 import type { ProofRequirement, TaskTerms } from "./v2.js";
 
 const address = z
@@ -251,6 +252,8 @@ export const taskV2OperationSchema = z
     "Transaction hash required",
   );
 export const taskV2OperationResponseSchema = z.looseObject({
+  ...milestoneShareFields,
+  milestone: z.looseObject(milestoneShareFields).optional().catch(undefined),
   orderId: z.uuid(),
   operation: taskV2OperationSchema,
 });

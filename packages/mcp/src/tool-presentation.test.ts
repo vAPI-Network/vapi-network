@@ -126,6 +126,9 @@ describe("MCP tool presentation", () => {
         openWorldHint: name === "call.search" || name === "search",
       });
     }
+    expect(TOOL_PRESENTATION["tasks.share"]?.annotations).toEqual(
+      TOOL_PRESENTATION["tasks.message"]?.annotations,
+    );
     expect(TOOL_PRESENTATION["wallet.use"]?.annotations.destructiveHint).toBe(false);
   });
 

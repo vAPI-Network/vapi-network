@@ -35,6 +35,7 @@ describe("task interface parity", () => {
       "fund",
       "deliver",
       "release",
+      "share",
       "refund",
       "dispute",
       "counter-evidence",

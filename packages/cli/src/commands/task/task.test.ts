@@ -28,6 +28,7 @@ import {
   freezeScopeTerms,
   missingTasksChain,
   prepareDeliveryManifest,
+  publicTaskDetailSchema,
   safeTasksChainError,
   TasksChainError,
   TasksChainUnavailableError,
@@ -7165,5 +7166,273 @@ describe("pool access commands", () => {
     expect(createPoolInvites.mock.calls).toEqual(
       Array.from({ length: 3 }, () => [ID, { count: 2 }, { idempotencyKey: KEY }]),
     );
+  });
+});
+
+describe("task share cards and visibility", () => {
+  const share = {
+    text: "Just paid 5 USDC.\nSecond line",
+    imageUrl: "https://tasks.example/receipts/demo/og.png",
+    receiptUrl: "https://tasks.example/receipts/demo",
+    role: "poster" as const,
+  };
+  const shareVariants = { worker: { ...share, role: "worker" as const }, poster: share };
+
+  it.each([
+    { source: "absent", wait: false },
+    { source: "release", wait: false },
+    { source: "index", wait: true },
+  ])(
+    "prints release output and appends a card only when present ($source)",
+    async ({ source, wait }) => {
+      const released = chainResult("released");
+      const fields = { share, shareVariants };
+      const releaseFields =
+        source === "index"
+          ? { share: { ...share, text: "Earlier release response." } }
+          : source === "release"
+            ? fields
+            : {};
+      const chain = fakeChain({
+        release: vi.fn(async () => ({
+          ...released,
+          milestone: { ...released.milestone, ...releaseFields },
+        })),
+      });
+      const getOrder = vi.fn(async () => {
+        const view = milestoneOrder();
+        if (source === "index" && vi.mocked(chain.release).mock.calls.length) {
+          Object.assign(view.workOrder.milestones[0]!, fields, {
+            state: "released",
+            escrowState: "resolved",
+            resolution: "release",
+          });
+        }
+        return view;
+      });
+      const { dependencies, store } = await fixture(true, fakeClient({ getOrder }));
+      dependencies.tasks!.chain = chain;
+      const args = ["release", ID, ...(wait ? ["--timeout", "9s"] : ["--no-wait"])];
+      const human = await invoke(args, dependencies, false);
+      const reads = getOrder.mock.calls.length;
+      expect(human.code).toBe(0);
+      expect(human.stderr).toEqual([]);
+      expect(human.stdout).toEqual([
+        "$100.00 gross · $5.00 fee · $95.00 net",
+        "Policy: explicit user instruction.",
+        ...(wait ? ["confirmed on chain, waiting for vAPI to index…"] : []),
+        `Wallet: worker (${(await store.list())[0]?.address})`,
+        "funds released",
+        ...(source === "absent"
+          ? []
+          : [String.raw`Just paid 5 USDC.\nSecond line`, share.receiptUrl]),
+      ]);
+      vi.mocked(chain.release).mockClear();
+      getOrder.mockClear();
+      const json = await invoke(args, dependencies);
+      expect(json.code).toBe(0);
+      expect(json.stderr).toEqual([]);
+      expect(getOrder).toHaveBeenCalledTimes(reads);
+      expect(reads).toBe(wait ? 2 : 1);
+      if (source === "absent") {
+        const { gross, fee, net, feeBp } = v2TestMoney();
+        const money = { gross, fee, net, feeBp, line: "$100.00 gross · $5.00 fee · $95.00 net" };
+        expect(json.stdout).toEqual([
+          JSON.stringify({
+            command: "task release",
+            wallet: "worker",
+            money,
+            result: released,
+            wait: null,
+          }),
+        ]);
+      } else {
+        expect(json.value).toMatchObject(fields);
+      }
+    },
+  );
+
+  it("prints a V2 release card from the existing result without reading again", async () => {
+    const view = order();
+    view.workOrder.terms = {
+      shape: "task",
+      milestones: [
+        {
+          index: 1,
+          amountBaseUnits: "100000000",
+          acceptance: "A useful delivery",
+          deadlineAt: "2026-10-15T12:00:00.000Z",
+        },
+      ],
+    };
+    const operation = v2TestOperation();
+    const getOrder = vi.fn(async () => view);
+    const { dependencies } = await fixture(
+      true,
+      fakeClient({
+        getOrder,
+        prepareV2: vi.fn(async () => ({ orderId: ID, operation })),
+      }),
+    );
+    dependencies.tasks!.chain = fakeChain({
+      executeV2: vi.fn(async () => ({
+        ok: true as const,
+        orderId: ID,
+        operation,
+        money: v2TestMoney(),
+        lifecycle: null,
+        nextAction: null,
+        share,
+        shareVariants,
+      })),
+    });
+    const human = await invoke(["release", ID], dependencies, false);
+    expect(human.code).toBe(0);
+    expect(human.stdout.slice(-3)).toEqual([
+      `Hosted confirmed for task ${ID}.`,
+      String.raw`Just paid 5 USDC.\nSecond line`,
+      share.receiptUrl,
+    ]);
+    expect(getOrder).toHaveBeenCalledTimes(2);
+    expect((await invoke(["release", ID], dependencies)).value).toMatchObject({
+      share,
+      shareVariants,
+    });
+    expect(getOrder).toHaveBeenCalledTimes(4);
+  });
+
+  it("shows cards only for resolved milestones and keeps nested JSON", async () => {
+    const settled = milestoneOrder({ milestoneState: "released", resolution: "release" });
+    const milestone = settled.workOrder.milestones[0]!;
+    Object.assign(milestone, { share, shareVariants });
+    settled.workOrder.milestones.push({
+      ...milestone,
+      id: KEY,
+      state: "delivered",
+      share: { ...share, text: "Still awaiting release" },
+    });
+    const { dependencies } = await fixture(true, fakeClient({ show: async () => settled }));
+    const human = await invoke(["show", ID], dependencies, false);
+    expect(human.stdout.slice(-2)).toEqual([
+      String.raw`Just paid 5 USDC.\nSecond line`,
+      share.receiptUrl,
+    ]);
+    expect(human.stdout).not.toContain("Still awaiting release");
+    expect((await invoke(["show", ID], dependencies)).value).toMatchObject({
+      workOrder: { milestones: [{ share, shareVariants }, expect.any(Object)] },
+    });
+  });
+
+  it.each(["public card", "public split milestone", "private split milestone"] as const)(
+    "shows an existing share card from a %s",
+    async (source) => {
+      const lifecycle = {
+        shape: "task" as const,
+        state: "Settled" as const,
+        milestones: [
+          { id: PROPOSAL_ID, status: "split" as const, amountBaseUnits: "5000000", share },
+        ],
+      };
+      const publicView = publicTaskDetailSchema.parse({
+        ...card("paid"),
+        ...(source === "public card"
+          ? { share: { ...share, extra: { private: "metadata" } } }
+          : { lifecycle }),
+      });
+      const signedIn = source === "private split milestone";
+      const { dependencies } = await fixture(
+        signedIn,
+        fakeClient({
+          publicTask: async () => publicView,
+          show: async () => ({ ...order(), lifecycle }),
+        }),
+      );
+      const result = await invoke(["show", ID], dependencies, false);
+      expect(result.code).toBe(0);
+      expect(result.stdout.slice(-2)).toEqual([
+        "Just paid 5 USDC.\\nSecond line",
+        share.receiptUrl,
+      ]);
+      if (source === "public card") expect(publicView.share).toEqual(share);
+    },
+  );
+
+  it("sets public or private share visibility and reports the server result", async () => {
+    const setShare = vi.fn<NonNullable<TasksClient["setShare"]>>(async (_id, setting) => ({
+      share: { public: !setting.public },
+    }));
+    const { dependencies } = await fixture(true, fakeClient({ setShare }));
+    const human = await invoke(
+      ["share", ID, "--private", "--account", "worker"],
+      dependencies,
+      false,
+    );
+    expect(human.code).toBe(0);
+    expect(human.stdout.at(-1)).toBe("The task's share is now public.");
+    const json = await invoke(["share", ID, "--public"], dependencies);
+    expect(json.code).toBe(0);
+    expect(json.value).toEqual({
+      command: "task share",
+      wallet: "worker",
+      share: { public: false },
+    });
+    expect(setShare.mock.calls).toEqual([
+      [ID, { public: false }],
+      [ID, { public: true }],
+    ]);
+  });
+
+  it.each([{ flags: [] }, { flags: ["--public", "--private"] }])(
+    "rejects invalid share flags before creating a context ($flags)",
+    async ({ flags }) => {
+      const client = vi.fn(() => fakeClient());
+      const { dependencies } = await fixture();
+      dependencies.tasks!.client = client;
+      const result = await invoke(["share", ID, ...flags], dependencies);
+      expect(result.code).toBe(1);
+      expect(result.value).toEqual({
+        ok: false,
+        error: {
+          code: "usage_error",
+          message: "task share requires exactly one of --public or --private.",
+        },
+      });
+      expect(client).not.toHaveBeenCalled();
+      expect(dependencies.fetchImpl).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    {
+      response: () => new Response("Task not found", { status: 404 }),
+      error: {
+        code: "task_not_found",
+        message:
+          "The task was not found for this wallet. An agent link cannot change a task's share setting yet. Use the owner's own sign-in or the website.",
+      },
+    },
+    {
+      response: () =>
+        Response.json({ code: "share_on_child_order", parentOrderId: KEY }, { status: 409 }),
+      error: {
+        code: "share_on_child_order",
+        message: `The share setting lives on the parent order ${KEY}. Run vapi task share ${KEY} --private.`,
+        parentOrderId: KEY,
+      },
+    },
+  ])("returns $error.code as a JSON error", async ({ response, error }) => {
+    const client = createTasksClient({
+      baseUrl: "https://tasks.example",
+      fetch: async () => response(),
+    });
+    const { dependencies } = await fixture(true, client);
+    const result = await invoke(["share", ID, "--private"], dependencies);
+    expect(result.code).toBe(1);
+    const { code, message } = error;
+    expect(result.value).toEqual({
+      ok: false,
+      error: { code, message },
+      ...("parentOrderId" in error ? { parentOrderId: error.parentOrderId } : {}),
+    });
   });
 });
