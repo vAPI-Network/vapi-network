@@ -8,6 +8,7 @@ export * from "./chain-port.js";
 export * from "./chain.js";
 export { waitForMilestone } from "./wait.js";
 export { poolClaimsTask, waitForPoolClaims } from "./pool-wait.js";
+export * from "./pool-access.js";
 export * from "./rpc.js";
 export * from "./pending-transactions.js";
 export * from "./money.js";
@@ -49,6 +50,7 @@ export {
   partyBadgeSchema,
   poolClaimSigningPayloadSchema,
   poolInviteCodeSchema,
+  poolInviteCountSchema,
   publicReceiptSchema,
   publicTaskCardSchema,
   publicTaskDetailSchema,

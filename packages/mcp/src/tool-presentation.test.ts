@@ -128,6 +128,18 @@ describe("MCP tool presentation", () => {
     expect(TOOL_PRESENTATION["wallet.use"]?.annotations.destructiveHint).toBe(false);
   });
 
+  it.each(["tasks.pool-allowlist", "tasks.pool-invites"])(
+    "shows %s as a non-destructive write",
+    (name) => {
+      expect(TOOL_PRESENTATION[name]?.annotations).toEqual({
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      });
+    },
+  );
+
   it("gives each deprecated alias its target's title and hints", () => {
     for (const [alias, target] of Object.entries(aliases)) {
       expect(TOOL_PRESENTATION[alias]?.title).toBe(

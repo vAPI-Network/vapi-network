@@ -17,6 +17,8 @@ import {
   feedQuerySchema,
   operationMutationInputSchema,
   operationStepInputSchema,
+  poolAllowlistBody,
+  createPoolInvitesInputSchema,
   proposeInputSchema,
   replyTaskInputSchema,
   submitInputSchema,
@@ -773,6 +775,48 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
         { ...call, body: {} },
       );
     },
+    poolAllowlist(id: string, call: TasksRequestOptions = {}) {
+      return request(
+        `/v1/work-orders/${segment(id)}/pool/allowlist`,
+        "GET",
+        tasksResponseSchemas.poolAllowlist,
+        call,
+      );
+    },
+    async replacePoolAllowlist(
+      id: string,
+      values: { addresses: string[] },
+      call: TasksRequestOptions = {},
+    ) {
+      return request(
+        `/v1/work-orders/${segment(id)}/pool/allowlist`,
+        "PUT",
+        tasksResponseSchemas.replacePoolAllowlist,
+        {
+          ...call,
+          body: poolAllowlistBody(values.addresses),
+        },
+      );
+    },
+    poolInvites(id: string, call: TasksRequestOptions = {}) {
+      return request(
+        `/v1/work-orders/${segment(id)}/pool/invites`,
+        "GET",
+        tasksResponseSchemas.poolInvites,
+        call,
+      );
+    },
+    async createPoolInvites(id: string, values: { count: number }, call: TasksMutationOptions) {
+      return request(
+        `/v1/work-orders/${segment(id)}/pool/invites`,
+        "POST",
+        tasksResponseSchemas.createPoolInvites,
+        {
+          ...call,
+          body: input(createPoolInvitesInputSchema, values),
+        },
+      );
+    },
     async poolClaims(id: string, call: TasksRequestOptions = {}) {
       const result = await request(
         `/v1/work-orders/${segment(id)}/pool/claims`,
@@ -1148,6 +1192,18 @@ export type TasksClient = {
   ): Promise<TaskResponse<"resolveUnmatchedEscrow">>;
   /** Claims on a pool, for its poster or verifier: proof, checker status and confirmed payout. */
   poolClaims?(id: string, call?: TasksRequestOptions): Promise<TaskResponse<"poolClaims">>;
+  poolAllowlist?(id: string, call?: TasksRequestOptions): Promise<TaskResponse<"poolAllowlist">>;
+  replacePoolAllowlist?(
+    id: string,
+    input: { addresses: string[] },
+    call?: TasksRequestOptions,
+  ): Promise<TaskResponse<"replacePoolAllowlist">>;
+  poolInvites?(id: string, call?: TasksRequestOptions): Promise<TaskResponse<"poolInvites">>;
+  createPoolInvites?(
+    id: string,
+    input: { count: number },
+    call: TasksMutationOptions,
+  ): Promise<TaskResponse<"createPoolInvites">>;
   poolClaimMedia?(
     id: string,
     claimId: string,
@@ -1218,6 +1274,10 @@ export type TasksClientV2 = TasksClient &
       | "questions"
       | "poolClaims"
       | "poolClaimMedia"
+      | "poolAllowlist"
+      | "replacePoolAllowlist"
+      | "poolInvites"
+      | "createPoolInvites"
       | "ask"
       | "answer"
       | "reply"

@@ -121,6 +121,14 @@ describe("the help texts and runCli list the same commands", () => {
     expect(syntax).toContain("[--claims-close <duration\\|ISO>]");
   });
 
+  it.each(["pool-allowlist", "pool-invites"])(
+    "documents task %s in the CLI reference",
+    async (verb) => {
+      const reference = await readFile(new URL("../../../docs/cli.md", import.meta.url), "utf8");
+      expect(reference).toContain(`| \`vapi task ${verb} <id>\``);
+    },
+  );
+
   it("advertises only supported vault networks and explains Solana discovery", () => {
     const setupLines = HELP_ALL.split("\n").filter((line) =>
       /^ {2}vapi (?:setup|import)\b/u.test(line),

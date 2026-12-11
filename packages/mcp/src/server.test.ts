@@ -302,6 +302,8 @@ describe("Agent Cash MCP marketplace tools", () => {
       "tasks.claim",
       "tasks.pool-claims",
       "tasks.pool-claim-media",
+      "tasks.pool-allowlist",
+      "tasks.pool-invites",
       "tasks.award",
       "tasks.sign",
       "tasks.fund",

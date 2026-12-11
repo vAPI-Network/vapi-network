@@ -53,6 +53,8 @@ import {
   tasksClaimTool,
   tasksPoolClaimsTool,
   tasksPoolClaimMediaTool,
+  tasksPoolAllowlistTool,
+  tasksPoolInvitesTool,
   tasksAwardTool,
   tasksSignTool,
   tasksFundTool,
@@ -561,6 +563,8 @@ export function createVapiServer(options: VapiServerOptions = {}) {
   server.registerTool("tasks.claim", tasksClaimTool, tasks.claim);
   server.registerTool("tasks.pool-claims", tasksPoolClaimsTool, tasks.poolClaims);
   server.registerTool("tasks.pool-claim-media", tasksPoolClaimMediaTool, tasks.poolClaimMedia);
+  server.registerTool("tasks.pool-allowlist", tasksPoolAllowlistTool, tasks.poolAllowlist);
+  server.registerTool("tasks.pool-invites", tasksPoolInvitesTool, tasks.poolInvites);
   server.registerTool("tasks.award", tasksAwardTool, tasks.award);
   server.registerTool("tasks.sign", tasksSignTool, tasks.sign);
   server.registerTool("tasks.fund", tasksFundTool, tasks.fund);

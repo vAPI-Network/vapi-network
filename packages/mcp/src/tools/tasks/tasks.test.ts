@@ -3908,3 +3908,78 @@ describe("tasks.claim without action submits a pool claim", () => {
     expect(f.signMessage).not.toHaveBeenCalled();
   });
 });
+
+describe("pool access tools", () => {
+  const address = `0x${"ab".repeat(20)}`;
+  const key = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+  it("reads the allowlist and replaces it with an explicitly empty list", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ addresses: [address] }))
+      .mockResolvedValueOnce(Response.json({ addresses: [] }));
+    const { server } = await watchServer({ now: () => new Date(NOW) }, fetch);
+    const args = { id: ID, wallet: "main" };
+    const read = await server.callTool({ name: "tasks.pool-allowlist", arguments: args });
+    expect(read.isError).toBeUndefined();
+    expect(read.structuredContent).toEqual({ addresses: [address] });
+    const write = await server.callTool({
+      name: "tasks.pool-allowlist",
+      arguments: { ...args, addresses: [] },
+    });
+    expect(write.isError).toBeUndefined();
+    expect(write.structuredContent).toEqual({ addresses: [] });
+    expect(fetch.mock.calls.map(([, init]) => [init?.method, init?.body])).toEqual([
+      ["GET", undefined],
+      ["PUT", '{"addresses":[]}'],
+    ]);
+  });
+
+  it("lists invites and creates a batch with a new UUID per invocation", async () => {
+    const invites = [{ code: "BOARD234", remaining: 1 }];
+    const nextKey = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const randomUUID = vi.fn().mockReturnValueOnce(key).mockReturnValueOnce(nextKey);
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ invites }))
+      .mockResolvedValueOnce(Response.json({ codes: ["BOARD234"] }))
+      .mockResolvedValueOnce(Response.json({ codes: ["ALPHA234"] }));
+    const { server } = await watchServer({ now: () => new Date(NOW), randomUUID }, fetch);
+    const name = "tasks.pool-invites";
+    const read = await server.callTool({ name, arguments: { id: ID } });
+    expect(read.isError).toBeUndefined();
+    expect(read.structuredContent).toEqual({ invites });
+    const args = { id: ID, count: 1 };
+    const first = await server.callTool({ name, arguments: args });
+    const second = await server.callTool({ name, arguments: args });
+    expect(first.isError).toBeUndefined();
+    expect(first.structuredContent).toEqual({ codes: ["BOARD234"], idempotencyKey: key });
+    expect(second.isError).toBeUndefined();
+    expect(second.structuredContent).toEqual({ codes: ["ALPHA234"], idempotencyKey: nextKey });
+    expect(
+      fetch.mock.calls.map(([, init]) => [
+        init?.method,
+        new Headers(init?.headers).get("Idempotency-Key"),
+      ]),
+    ).toEqual([
+      ["GET", null],
+      ["POST", key],
+      ["POST", nextKey],
+    ]);
+  });
+
+  it("returns pool_not_found with the owner sign-in guidance", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({ error: { code: "pool_not_found" } }, { status: 404 }),
+    );
+    const { server } = await watchServer({ now: () => new Date(NOW) }, fetch);
+    const result = await server.callTool({ name: "tasks.pool-invites", arguments: { id: ID } });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+      code: "pool_not_found",
+      message: expect.stringMatching(
+        /found for this wallet.*An agent link cannot manage.*owner's own sign-in or the website/u,
+      ),
+    });
+  });
+});

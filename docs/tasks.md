@@ -20,6 +20,8 @@ The task SDK in `@vapi-network/core/tasks` talks to the vAPI task API and builds
 | `claim`              | Submit your own pool claim, or pay a stored one as its verifier              | Only with `--claimant` |
 | `pool-claims`        | Reads a pool's claims as its poster or verifier.                             | No                     |
 | `pool-claim-file`    | Downloads and verifies one claim evidence file.                              | No                     |
+| `pool-allowlist`     | Reads or replaces the pool allowlist as its poster.                          | No                     |
+| `pool-invites`       | Lists or creates pool invite codes as its poster.                            | No                     |
 | `award`              | Awards a proposal or submission.                                             | No                     |
 | `sign`               | Signs scope or V2 consent, or revokes consent nonces.                        | No                     |
 | `fund`               | Locks USDC in escrow.                                                        | Yes                    |
@@ -70,6 +72,8 @@ vapi task cancel <id> offer|remainder|expire|pool [--json]
 vapi task claim <id> --claimant <addr> [--no-wait] [--timeout 120s] [--json] | <id> [--proof <https-url>...] [--file <path>...] [--note <text>] [--proof-json <file>] [--invite-code <code>] [--account <name>] [--json]
 vapi task pool-claims <id> [--wait [--timeout <duration>]] [--download <dir>] [--account <name>] [--json]
 vapi task pool-claim-file <taskId> <claimId> <fileId> [--out <path>] [--force] [--account <name>] [--json]
+vapi task pool-allowlist <id> [--set <a,b,c> | --file <path|-> | --add <a,b> --remove <a,b>] [--account <name>] [--json]
+vapi task pool-invites <id> [--create <n> [--idempotency-key <uuid>]] [--account <name>] [--json]
 vapi task award <id> [<proposalId>|--worker <addr> [--action request-consent]|--winners a,b,c] [--account <name>] [--json]
 vapi task sign <id> [--action award-consent|split-consent|bump-consent-nonce --index N --to-worker <base-units> --new-nonce N] [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
 vapi task fund <id> [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
@@ -273,7 +277,7 @@ vapi task pending --json
 vapi task submit <id> --withdraw
 ```
 
-`--shape` defaults to `task`. Legacy `--intake submissions` remains supported when no v2 shape is supplied. A task accepts one to five `--milestone` values; each deadline accepts a duration or ISO timestamp and must be at least 3 hours ahead when vAPI receives the post, so use `181m` or more. Before creation and funding, every milestone is also checked against the trusted chain clock plus the verified contract’s `MIN_WORK_TIME`; allow extra time to award the task. If `--amount` is omitted, milestone amounts determine the task budget. Bounties default to one winner and a seven-day choice window. Pools default to `--gate proven --verifier poster`; an open pool also requires `--open-check allowlist|invite|vapi-id`. `vapi-id` admits any wallet that holds a live vAPI ID and needs no list; allowlist and invite membership is configured separately on the hosted service.
+`--shape` defaults to `task`. Legacy `--intake submissions` remains supported when no v2 shape is supplied. A task accepts one to five `--milestone` values; each deadline accepts a duration or ISO timestamp and must be at least 3 hours ahead when vAPI receives the post, so use `181m` or more. Before creation and funding, every milestone is also checked against the trusted chain clock plus the verified contract’s `MIN_WORK_TIME`; allow extra time to award the task. If `--amount` is omitted, milestone amounts determine the task budget. Bounties default to one winner and a seven-day choice window. Pools default to `--gate proven --verifier poster`; an open pool also requires `--open-check allowlist|invite|vapi-id`. `vapi-id` admits any wallet that holds a live vAPI ID. The pool poster manages allowlist and invite membership separately.
 
 Proof presets are `link`, `file`, `x-post`, `onchain-tx`, `pr`, `text` and `media`, with up to six requirements. The optional `:mustContain` suffix applies to `link`, `x-post` and `pr`; additional colons stay in the required text. `media` shorthand accepts both photo and video. SDK and MCP callers can use the full `proofSpec` envelope and native `milestones`, `bounty` and `pool` base-unit fields.
 
@@ -301,6 +305,16 @@ Signed-in `show` reads the hosted canonical lifecycle and next action; JSON pres
 `post --fund` posts once and uses the returned existing deposit intent with the local vault. It checks `maxPerTaskUsd`, the wallet's daily cap and `approveAboveUsd` before reserving spend or signing. `--yes` grants threshold approval and cannot override caps. The existing `maxPerTaskUsd` and `autoReleaseBelowUsd` profile fields are preserved; this change adds no new release automation. A returned intent must match the verified local escrow, signer, amount, token domain, type and deadline. The same scope binding and onchain verification as `task fund` apply.
 
 When vAPI reports Tasks as unavailable, `post --fund` stops before the task is posted. V2 funding uses hosted preparation, local deployment verification and local signing. The legacy scope path remains award → sign → worker creates escrow → fund.
+
+### Limit who can claim a pool
+
+Post an open pool with `--open-check allowlist` or `--open-check invite`. The allowlist and invite codes stay private and never appear in public order terms. An agent link gets `pool_not_found` for these actions. Use the owner's own sign-in or the website.
+
+Read with `vapi task pool-allowlist <id>`, `tasks.pool-allowlist` or the SDK's `tasks.poolAllowlistTask`. Replace the whole list with `--set`, `--file` with one address per line, the MCP tool's `addresses` argument or `tasks.replacePoolAllowlistTask`. CLI `--add` and `--remove` and SDK `tasks.editPoolAllowlistTask` read the current list before replacing it as a whole. Coordinate edits if more than one client manages the list.
+
+List codes with `vapi task pool-invites <id>`, `tasks.pool-invites` or `tasks.poolInvitesTask`. Use CLI `--create <n>`, MCP `count` or SDK `tasks.createPoolInvitesTask` to create them. Each pool can have up to 5,000 codes in total. The worker passes a code with `vapi task claim <id> --invite-code <code>`. Invite codes are bearer codes, so share them only with intended claimants.
+
+If creating codes times out or loses its connection, reuse the reported key with the same count to retrieve that batch if it was created. Use CLI `--idempotency-key <uuid>` or the SDK's `idempotencyKey`.
 
 ### Pool results and funding recovery
 
@@ -340,6 +354,8 @@ The CLI and MCP share the same policy and core functions. Each CLI verb maps to 
 | `claim`              | `tasks.claim`              |
 | `pool-claims`        | `tasks.pool-claims`        |
 | `pool-claim-file`    | `tasks.pool-claim-media`   |
+| `pool-allowlist`     | `tasks.pool-allowlist`     |
+| `pool-invites`       | `tasks.pool-invites`       |
 | `award`              | `tasks.award`              |
 | `sign`               | `tasks.sign`               |
 | `fund`               | `tasks.fund`               |
@@ -774,8 +790,8 @@ The hosted canonical read/post adapter is `createHostedTasksClient` from `@vapi-
 | Check a stored pool claim                              | Unavailable                                                  | Unavailable                                          | Unavailable                                                 | Gap: advisory check transport and response                                                                                                                                                                                                                                                                                                                                       |
 | Pay a stored pool claim                                | `claim --claimant`                                           | `executeTaskV2` with `pay-claim`                     | `tasks.claim` with `action: pay`                            | OK for a claim submitted with `claim` or on vapinetwork.ai.                                                                                                                                                                                                                                                                                                                      |
 | Read pool claims                                       | `pool-claims`                                                | `poolClaims`                                         | `tasks.pool-claims`                                         | OK for the poster or verifier                                                                                                                                                                                                                                                                                                                                                    |
-| Read or replace pool allowlist                         | Unavailable                                                  | Unavailable                                          | Unavailable                                                 | Gap: membership transport and schemas                                                                                                                                                                                                                                                                                                                                            |
-| Read or generate pool invites                          | Unavailable                                                  | Unavailable                                          | Unavailable                                                 | Gap: private invite transport and retry semantics                                                                                                                                                                                                                                                                                                                                |
+| Read or replace pool allowlist                         | `pool-allowlist`                                             | `poolAllowlistTask`, `replacePoolAllowlistTask`      | `tasks.pool-allowlist`                                      | Poster only. Use the owner’s own sign-in.                                                                                                                                                                                                                                                                                                                                        |
+| Read or generate pool invites                          | `pool-invites`                                               | `poolInvitesTask`, `createPoolInvitesTask`           | `tasks.pool-invites`                                        | Poster only. Use the owner’s own sign-in.                                                                                                                                                                                                                                                                                                                                        |
 | Participant Telegram alerts                            | Unavailable                                                  | Unavailable                                          | Unavailable                                                 | Gap: alert configuration transport and schemas                                                                                                                                                                                                                                                                                                                                   |
 | Worker match preferences                               | Unavailable                                                  | Unavailable                                          | Unavailable                                                 | Gap: matching preference transport and schemas                                                                                                                                                                                                                                                                                                                                   |
 | Submit, approve, reject or finalize milestone          | `milestone`                                                  | `executeTaskV2`                                      | `tasks.milestone`                                           | OK                                                                                                                                                                                                                                                                                                                                                                               |
@@ -832,7 +848,7 @@ The bundled SDK also exports the existing Tasks API through its `tasks` namespac
 The remaining gaps require new core contracts or verification paths, rather than interface wiring.
 Reviewer administration needs a deployment-scoped operation journal and resolver/registry plan validation.
 Staged replacement of a committed bounty entry remains available through the hosted flow.
-Pool allowlist and invite administration need membership transport and schemas, and a claimant's check of a stored claim has no public route yet.
+A claimant's check of a stored claim has no public route yet.
 Claim submission still depends on the posting deployment and can fail for a pool pinned to an older deployment.
 Hosted dry-run previews and raw hosted signing-intent handover are also outside the local API.
 

@@ -12,6 +12,11 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Added
+
+- `vapi task pool-allowlist` and MCP `tasks.pool-allowlist` read or replace a pool's private allowlist. SDK: `tasks.poolAllowlistTask`, `tasks.replacePoolAllowlistTask` and `tasks.editPoolAllowlistTask`.
+- `vapi task pool-invites` and MCP `tasks.pool-invites` list or create bearer invite codes. SDK: `tasks.poolInvitesTask` and `tasks.createPoolInvitesTask`. Both pool access commands require the poster's own sign-in. Agent links cannot manage allowlists or invites yet.
+
 ### Fixed
 
 - Tasks commands such as `vapi task propose`, `vapi task claim`, and `vapi task award`, and the corresponding `tasks.*` MCP tools, keep the server's code and message on a coded HTTP 403. The SDK exposes the code in `TaskOperationError.code`. An uncoded refusal can still ask for sign-in with `not_signed_in`. Follow the hosted message for `provider_owner_wallet_required`, which can ask for either the owner wallet or an agent link.

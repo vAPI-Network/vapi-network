@@ -28,6 +28,8 @@ describe("task interface parity", () => {
       "claim",
       "pool-claims",
       "pool-claim-file",
+      "pool-allowlist",
+      "pool-invites",
       "award",
       "sign",
       "fund",

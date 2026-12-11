@@ -104,6 +104,7 @@ import {
   TASK_PROVIDER_VERBS,
   taskProviderCommand,
 } from "./task-provider.js";
+import { TASK_POOL_ACCESS_OPTIONS, taskPoolAccessCommand } from "./task-pool-access.js";
 
 export const TASK_HELP = `Usage:
   vapi task search [--open] [--min <usd>] [--tab trending|new|closing|paid] [--limit <n>] [--json]
@@ -120,6 +121,8 @@ export const TASK_HELP = `Usage:
   vapi task claim <id> --claimant <addr> [--no-wait] [--timeout 120s] [--json] | <id> [--proof <https-url>...] [--file <path>...] [--note <text>] [--proof-json <file>] [--invite-code <code>] [--account <name>] [--json]
   vapi task pool-claims <id> [--wait [--timeout <duration>]] [--download <dir>] [--account <name>] [--json]
   vapi task pool-claim-file <taskId> <claimId> <fileId> [--out <path>] [--force] [--account <name>] [--json]
+  vapi task pool-allowlist <id> [--set <a,b,c> | --file <path|-> | --add <a,b> --remove <a,b>] [--account <name>] [--json]
+  vapi task pool-invites <id> [--create <n> [--idempotency-key <uuid>]] [--account <name>] [--json]
   vapi task award <id> [<proposalId>|--worker <addr> [--action request-consent]|--winners a,b,c] [--account <name>] [--json]
   vapi task sign <id> [--action award-consent|split-consent|bump-consent-nonce --index N --to-worker <base-units> --new-nonce N] [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
   vapi task fund <id> [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
@@ -154,6 +157,7 @@ Vote --commit seals the salt in a local ballot under VAPI_HOME before vAPI sees 
 Watch requires an interval of at least 1s and a positive timeout. Auto-release uses the acting wallet's agent profile, or defaults, and releases only amounts strictly below the threshold.
 Posting without --fund moves no money. --fund applies task and daily caps before signing. Fund, post --fund, approve-bond, sign --action award-consent and award --worker need vAPI to report Tasks as available and stop before signing when it does not; a rerun of an operation that already signed something is resumed instead. Show or raise task limits with vapi accounts caps <name> [--max-per-task <usd>] [--approve-above <usd>].
 Claim with --claimant pays a stored pool claim as its verifier. Without --claimant it submits your own claim. Use --proof for HTTPS links, --file for uploads and --note for text, or use --proof-json for a ProofFill array with labels or other presets. Use --invite-code for an invite-only pool. Claim checks the pool's proof requirements and signs locally. Submitting a claim moves no money. vAPI admits one claim per owner account. A linked agent claims for its owner, and the reward goes to the owner's wallet.
+--set, --file, --add and --remove replace the whole allowlist. --add and --remove read the current list before replacing it. Invite codes are bearer codes. Treat them as secrets.
 Base mainnet runs V2 only: the poster asks a worker with a pending offer to sign with award --worker <addr> --action request-consent, which moves no money (only a directly invited worker may sign without it); the worker runs sign --action award-consent, then the poster runs award --worker <addr> while the consent lasts, up to 30 minutes and never past the award cutoff. propose sends an offer the poster can read. award <proposalId> and sign without --action are V1 only. Task reads require tasks:read and writes require tasks:write; write access includes reads.
 Provider: profile without options shows your provider profile, its services, and its verification status with the three checks vAPI runs. The first run needs --name, --bio and at least one --skill. Later runs change --bio, --language (up to 5), --location or the photo (--photo takes a PNG, JPEG or WebP image of at most 5 MB). The name and skills of a live profile cannot be changed from here yet. A new profile is live at once and vAPI reviews every unverified provider for the Verified badge on its own, so there is nothing to request.
 offer without options lists your services. With --title, --description and one to three --package values it publishes a service on the network vAPI reports; offer <offerId> changes the given fields, and --pause or --resume hides or shows it. A package is tier:usd:delivery time:summary with tier starter, standard or advanced, delivery time from 1h to 90d (90m, 48h, 7d), and a summary of 10 to 160 characters, for example starter:150:3d:One landing page with copy. --category defaults to general-digital. Profile and offer move no money; a buyer funds escrow only when they hire.
@@ -260,6 +264,9 @@ async function taskCommandInner(
       ...(verb === "claim" ? ["--claimant", ...CLAIM_SUBMIT_OPTIONS] : []),
       ...(verb === "pool-claim-file" ? ["--out"] : []),
       ...(verb === "pool-claims" ? ["--download"] : []),
+      ...(verb === "pool-allowlist" || verb === "pool-invites"
+        ? TASK_POOL_ACCESS_OPTIONS[verb]
+        : []),
       ...(verb === "status" ? ["--operation", "--step"] : []),
       ...([
         "sign",
@@ -350,6 +357,10 @@ async function taskCommandInner(
           ? 2
           : 1,
   });
+  if (verb === "pool-allowlist" || verb === "pool-invites") {
+    await taskPoolAccessCommand(verb, parsed, json, io, dependencies, readProcessStdin);
+    return;
+  }
   if ((TASK_PROVIDER_VERBS as readonly string[]).includes(verb!))
     return await taskProviderCommand(
       verb as (typeof TASK_PROVIDER_VERBS)[number],

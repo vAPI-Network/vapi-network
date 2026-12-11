@@ -6,6 +6,7 @@ import {
   taskViewFields,
 } from "./v2.js";
 import { taskV2ProofSchema } from "./v2-write.js";
+import { TaskInputError } from "./task-errors.js";
 
 import {
   milestoneTermsSchema,
@@ -94,6 +95,30 @@ export const submissionProofSchema = z.discriminatedUnion("kind", [
 
 // vapi-app shared/pool-gate.ts poolInviteCodeSchema.
 export const poolInviteCodeSchema = z.string().regex(/^[A-Z2-7]{8}$/u);
+
+export const poolInviteCountSchema = z.int().min(1).max(5000);
+export const createPoolInvitesInputSchema = z.strictObject({ count: poolInviteCountSchema });
+
+/** Validate and normalize the wallet addresses before a pool allowlist write. */
+export function normalizePoolAddresses(addresses: readonly string[]): `0x${string}`[] {
+  const unique = new Set<`0x${string}`>();
+  for (const address of addresses) {
+    const parsed = addressSchema.safeParse(typeof address === "string" ? address.trim() : address);
+    if (!parsed.success)
+      throw new TaskInputError(
+        `Invalid allowlist address ${JSON.stringify(address)}. Expected 0x followed by 40 hex digits.`,
+      );
+    unique.add(parsed.data);
+  }
+  return [...unique];
+}
+
+export function poolAllowlistBody(addresses: readonly string[]): { addresses: string[] } {
+  const body = { addresses: normalizePoolAddresses(addresses) };
+  if (Buffer.byteLength(JSON.stringify(body)) > 256 * 1024)
+    throw new TaskInputError("The allowlist body exceeds 256 KB. Nothing was sent.");
+  return body;
+}
 
 // Mirrors vapi-app shared/bounty-submission-hash.ts workProposalPayloadSchema: a pool claim is
 // kind "claim" with preset proof fills and an optional invite code, both inside the signed bytes.
@@ -1135,6 +1160,8 @@ const taskQuestionSchema = z.looseObject({
   replies: z.array(taskQuestionReplySchema).default([]),
 });
 
+const poolAllowlistResponseSchema = z.looseObject({ addresses: z.array(addressSchema) });
+
 export const tasksResponseSchemas = {
   listOrders: z.looseObject({ workOrders: z.array(orderSchema), page: pageSchema }),
   getOrder: z.looseObject({
@@ -1192,6 +1219,10 @@ export const tasksResponseSchemas = {
   disputeEscrow: escrowActionResponseSchema,
   counterEvidenceEscrow: escrowActionResponseSchema,
   resolveUnmatchedEscrow: escrowActionResponseSchema,
+  poolAllowlist: poolAllowlistResponseSchema,
+  replacePoolAllowlist: poolAllowlistResponseSchema,
+  poolInvites: z.looseObject({ invites: z.array(z.looseObject({ code: z.string() })) }),
+  createPoolInvites: z.looseObject({ codes: z.array(poolInviteCodeSchema) }),
   poolClaims: z.looseObject({
     workOrderId: uuidSchema,
     claims: z.array(
@@ -1410,6 +1441,9 @@ export type ResolveUnmatchedEscrowResponse = z.infer<
 export type DisputeEscrowResponse = z.infer<typeof tasksResponseSchemas.disputeEscrow>;
 export type ChainStateResponse = z.infer<typeof tasksResponseSchemas.chainState>;
 export type PoolClaimsResponse = z.infer<typeof tasksResponseSchemas.poolClaims>;
+export type PoolAllowlistResponse = z.infer<typeof tasksResponseSchemas.poolAllowlist>;
+export type PoolInvitesResponse = z.infer<typeof tasksResponseSchemas.poolInvites>;
+export type CreatePoolInvitesResponse = z.infer<typeof tasksResponseSchemas.createPoolInvites>;
 export type PoolClaimMediaResponse = z.infer<typeof tasksResponseSchemas.poolClaimMedia>;
 export type CreateUploadResponse = z.infer<typeof tasksResponseSchemas.createUpload>;
 export type FinalizeUploadResponse = z.infer<typeof tasksResponseSchemas.finalizeUpload>;

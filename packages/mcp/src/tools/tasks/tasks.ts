@@ -65,6 +65,11 @@ import {
   postTask,
   poolClaimsTask,
   poolClaimMediaTask,
+  poolAllowlistTask,
+  replacePoolAllowlistTask,
+  poolInviteCountSchema,
+  poolInvitesTask,
+  createPoolInvitesTask,
   prepareTaskPost,
   taskTermsFields,
   checkinInputSchema,
@@ -359,6 +364,24 @@ export const tasksPoolClaimsTool = descriptor(
 export const tasksPoolClaimMediaTool = descriptor(
   "Does not move money. Read a fresh 60-second URL and the recorded metadata for one pool claim file as its poster or verifier.",
   { ...walletArgument, workOrderId: id, claimId: id, fileId: id },
+);
+export const tasksPoolAllowlistTool = descriptor(
+  "Does not move money. Signs nothing. Read a pool's allowlist as its poster, or pass addresses to replace the whole list.",
+  {
+    ...participant,
+    addresses: z
+      .array(
+        z
+          .string()
+          .trim()
+          .regex(/^0x[0-9a-fA-F]{40}$/u),
+      )
+      .optional(),
+  },
+);
+export const tasksPoolInvitesTool = descriptor(
+  "Does not move money. Signs nothing. List a pool's invite codes as its poster, or pass count to create bearer codes. Keep the codes private.",
+  { ...participant, count: poolInviteCountSchema.optional() },
 );
 export const tasksAwardTool = descriptor(
   "Award a V1 proposal, select a V2 worker, or pay V2 bounty winners in one hosted-prepared transaction. Returns gross · fee · net. With action request-consent and worker, the poster asks that provider (who has a pending offer) to sign award consent instead; that signs nothing and moves no money, a provider who was not invited directly can sign only after it, and the consent lasts up to 30 minutes, never past the award cutoff.",
@@ -1090,6 +1113,22 @@ export function createTasksTools(options: TasksToolsOptions) {
     },
     async poolClaimMedia(input: Input<typeof tasksPoolClaimMediaTool>) {
       return taskResult(await poolClaimMediaTask(await acting(input.wallet), input));
+    },
+    async poolAllowlist(input: Input<typeof tasksPoolAllowlistTool>) {
+      const ctx = await acting(input.wallet);
+      return taskResult(
+        input.addresses === undefined
+          ? await poolAllowlistTask(ctx, input)
+          : await replacePoolAllowlistTask(ctx, { id: input.id, addresses: input.addresses }),
+      );
+    },
+    async poolInvites(input: Input<typeof tasksPoolInvitesTool>) {
+      const ctx = await acting(input.wallet);
+      return taskResult(
+        input.count === undefined
+          ? await poolInvitesTask(ctx, input)
+          : await createPoolInvitesTask(ctx, { id: input.id, count: input.count }),
+      );
     },
     async award(input: Input<typeof tasksAwardTool>) {
       if (input.action === "request-consent") {
