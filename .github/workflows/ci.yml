@@ -56,6 +56,9 @@ jobs:
       - name: Verify publish tarballs
         run: pnpm pack:check
 
+      - name: Smoke-test the packed tarballs
+        run: pnpm pack:smoke
+
   headless-linux:
     name: Setup without a keyring (Linux)
     runs-on: ubuntu-latest
