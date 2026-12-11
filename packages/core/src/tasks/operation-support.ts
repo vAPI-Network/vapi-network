@@ -27,6 +27,8 @@ import { TaskInputError, TaskOperationError } from "./task-errors.js";
 import {
   type EventsResponse,
   type GetOrderResponse,
+  type PoolClaimProof,
+  type PoolClaimSigningPayload,
   type ProposeInput,
   type UploadFileInput,
 } from "./types.js";
@@ -386,6 +388,50 @@ export function proposalTerms(
           network: deployment.network as `eip155:${number}`,
           asset: `${deployment.network}/erc20:${deployment.usdc}`,
           amountBaseUnits: terms.amount.toString(),
+        },
+        escrow: { protocol: "escrow-v1", contract: deployment.escrowContract },
+        evidenceRules: { acceptedInputs: ["text", "private-file"], exactCommitRequired: false },
+      },
+    ],
+  };
+}
+export type PoolClaimTerms = {
+  title: string;
+  description: string;
+  /** The pool's reward per claim in USDC base units; vAPI refuses any other amount. */
+  rewardBaseUnits: string;
+  proof: PoolClaimProof;
+  inviteCode?: string;
+};
+/**
+ * The work-proposal-v1 payload of a pool claim, shaped as vAPI's own claim form builds it
+ * (vapi-app client/v2/simple/pool-claim.tsx). The invite code is part of the signed payload.
+ */
+export function poolClaimTerms(
+  id: string,
+  address: `0x${string}`,
+  deployment: ConfiguredDeployment,
+  terms: PoolClaimTerms,
+): PoolClaimSigningPayload {
+  return {
+    version: "work-proposal-v1",
+    workOrderId: id,
+    providerAddress: address.toLowerCase() as `0x${string}`,
+    pricingModel: "fixed",
+    kind: "claim",
+    proof: terms.proof,
+    ...(terms.inviteCode === undefined ? {} : { inviteCode: terms.inviteCode }),
+    milestones: [
+      {
+        version: "work-milestone-terms-v1",
+        title: terms.title,
+        description: terms.description,
+        acceptanceCriteria: ["Proof matches the posted pool brief"],
+        acceptanceWindowSeconds: 604800,
+        budget: {
+          network: deployment.network as `eip155:${number}`,
+          asset: `${deployment.network}/erc20:${deployment.usdc}`,
+          amountBaseUnits: terms.rewardBaseUnits,
         },
         escrow: { protocol: "escrow-v1", contract: deployment.escrowContract },
         evidenceRules: { acceptedInputs: ["text", "private-file"], exactCommitRequired: false },

@@ -3,12 +3,13 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { recoverMessageAddress } from "viem";
+import { recoverMessageAddress, verifyMessage } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { readSpendLedger } from "../pay/spend-policy.js";
 import {
+  claimPoolTask,
   deliverTaskOperation,
   fundTaskOperation,
   TaskInputError,
@@ -26,6 +27,11 @@ import { missingTasksChain, TasksChainUnavailableError, type TasksChain } from "
 import { createTasksClient, TasksClientError, type TasksClient } from "./client.js";
 import { canonicalJson } from "./canonical-json.js";
 import { freezeScopeTerms } from "./scope-terms.js";
+import {
+  poolClaimSigningPayloadSchema,
+  proposalSigningPayloadSchema,
+  submitInputSchema,
+} from "./types.js";
 
 const directories: string[] = [];
 const ORDER = "11111111-1111-4111-8111-111111111111";
@@ -1327,5 +1333,346 @@ describe("submission terms for a task without a duration (#143)", () => {
         unlock,
       }),
     ).rejects.toMatchObject({ code: "not_available" });
+  });
+});
+
+describe("claimPoolTask", () => {
+  const deployment = {
+    configured: true as const,
+    chainId: 84532,
+    network: "eip155:84532",
+    usdc: "0x1111111111111111111111111111111111111111",
+    escrowContract: "0x2222222222222222222222222222222222222222",
+  };
+  const pool = {
+    workOrder: {
+      id: ORDER,
+      title: "Count the birds",
+      description: "Post a photo of a bird in your garden.",
+      terms: {
+        shape: "pool",
+        pool: { rewardPerClaimBaseUnits: "2000000", budgetBaseUnits: "20000000" },
+      },
+    },
+  };
+  const proof = [
+    { preset: "link" as const, value: "https://example.com/bird" },
+    { preset: "text" as const, value: "A robin." },
+  ];
+  // What vAPI verifies: canonicalJson(workProposalPayloadSchema.parse(signedPayload)) from
+  // vapi-app shared/bounty-submission-hash.ts, with the milestone defaults filled in and the
+  // invite code inside the signed payload. Written out by hand, not built by client code.
+  const hostedMessage = `{"inviteCode":"ABCDEFGH","kind":"claim","milestones":[{"acceptanceCriteria":["Proof matches the posted pool brief"],"acceptanceWindowSeconds":604800,"budget":{"amountBaseUnits":"2000000","asset":"eip155:84532/erc20:0x1111111111111111111111111111111111111111","network":"eip155:84532"},"description":"Post a photo of a bird in your garden.","escrow":{"contract":"0x2222222222222222222222222222222222222222","protocol":"escrow-v1"},"evidenceRules":{"acceptedInputs":["text","private-file"],"exactCommitRequired":false},"title":"Count the birds","version":"work-milestone-terms-v1"}],"pricingModel":"fixed","proof":[{"preset":"link","value":"https://example.com/bird"},{"preset":"text","value":"A robin."}],"providerAddress":"${worker.address.toLowerCase()}","version":"work-proposal-v1","workOrderId":"${ORDER}"}`;
+
+  function claimFixture(respond: () => Response = () => Response.json({}), order: unknown = pool) {
+    const requests: Array<{ url: string; method?: string; headers: Headers; body: string }> = [];
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      requests.push({
+        url: String(input),
+        method: init?.method,
+        headers: new Headers(init?.headers),
+        body: String(init?.body),
+      });
+      const response = respond();
+      if (response.status !== 200) return response;
+      const body = JSON.parse(String(init?.body)) as {
+        signedPayload: { milestones: unknown[] };
+        signature: string;
+      };
+      return Response.json({
+        proposal: {
+          id: KEY,
+          workOrderId: ORDER,
+          providerAddress: worker.address.toLowerCase(),
+          state: "pending",
+          signedPayload: body.signedPayload,
+          signature: body.signature,
+          signatureHash: HASH,
+          proposedMilestones: body.signedPayload.milestones,
+          acceptedAt: null,
+          createdAt: NOW.toISOString(),
+          updatedAt: NOW.toISOString(),
+          checkerStatus: "queued",
+        },
+      });
+    });
+    const client = Object.assign(
+      createTasksClient({ baseUrl: "https://tasks.example", token: "bearer", fetch }),
+      {
+        getOrder: vi.fn().mockResolvedValue(order),
+        deployment: vi.fn().mockResolvedValue(deployment),
+      },
+    );
+    const signMessage = vi.fn((message: string) => worker.signMessage({ message }));
+    const unlock = vi.fn(async () => ({ address: worker.address, signMessage }));
+    return {
+      context: { ...operationFixture(), client, randomUUID: () => KEY },
+      fetch,
+      requests,
+      unlock,
+      signMessage,
+    };
+  }
+
+  it("accepts kind claim with preset proof and an invite code only on the claim schema", () => {
+    const payload = JSON.parse(hostedMessage) as Record<string, unknown>;
+    expect(poolClaimSigningPayloadSchema.safeParse(payload).success).toBe(true);
+    expect(proposalSigningPayloadSchema.safeParse(payload).success).toBe(true);
+    expect(submitInputSchema.safeParse({ signedPayload: payload, signature: HASH }).success).toBe(
+      true,
+    );
+    expect(proposalSigningPayloadSchema.safeParse({ ...payload, kind: "submission" }).success).toBe(
+      false,
+    );
+    // A submission with preset proof fills is refused even without an invite code.
+    expect(
+      proposalSigningPayloadSchema.safeParse({
+        ...payload,
+        inviteCode: undefined,
+        kind: "submission",
+      }).success,
+    ).toBe(false);
+    expect(
+      proposalSigningPayloadSchema.safeParse({ ...payload, inviteCode: "abcdefgh" }).success,
+    ).toBe(false);
+    expect(proposalSigningPayloadSchema.safeParse({ ...payload, proof: undefined }).success).toBe(
+      false,
+    );
+  });
+
+  it("signs the canonical claim vAPI verifies and posts it with the invite code inside", async () => {
+    const f = claimFixture();
+    const result = await claimPoolTask(f.context, {
+      id: ORDER,
+      proof,
+      inviteCode: " abcdefgh ",
+      unlock: f.unlock,
+    });
+    expect(result.proposal).toMatchObject({ id: KEY, checkerStatus: "queued" });
+    expect(f.requests).toHaveLength(1);
+    const [request] = f.requests;
+    expect(request!.url).toBe(`https://tasks.example/v1/work-orders/${ORDER}/proposals`);
+    expect(request!.method).toBe("POST");
+    expect(request!.headers.get("Authorization")).toBe("Bearer bearer");
+    expect(request!.headers.get("Idempotency-Key")).toBe(KEY);
+    const body = JSON.parse(request!.body) as {
+      signedPayload: Record<string, unknown>;
+      signature: `0x${string}`;
+    };
+    // vAPI's body schema is strict: only the signed payload and its signature.
+    expect(Object.keys(body).sort()).toEqual(["signature", "signedPayload"]);
+    expect(body.signedPayload).toStrictEqual(JSON.parse(hostedMessage));
+    expect(canonicalJson(body.signedPayload)).toBe(hostedMessage);
+    expect(f.signMessage).toHaveBeenCalledExactlyOnceWith(hostedMessage);
+    await expect(
+      verifyMessage({ address: worker.address, message: hostedMessage, signature: body.signature }),
+    ).resolves.toBe(true);
+  });
+
+  it("checks required proof slots before unlocking or signing a pool claim", async () => {
+    const receipt = { preset: "link" as const, label: "Receipt" };
+    const specs = [
+      {
+        spec: [receipt],
+        invalid: proof,
+        valid: [{ ...proof[0]!, label: "Receipt" }],
+      },
+      {
+        spec: { items: [{ preset: "link" as const }, receipt] },
+        invalid: [{ ...proof[0]!, label: "Receipt" }],
+        valid: [{ ...proof[0]!, label: "Receipt" }, proof[0]!],
+      },
+      {
+        spec: {
+          items: [
+            { preset: "text" as const, minLength: 10 },
+            { preset: "onchain-tx" as const, chain: "base" as const },
+          ],
+          anyOf: true,
+        },
+        invalid: [proof[1]!, { preset: "onchain-tx" as const, value: "A".repeat(88) }],
+        valid: [{ preset: "onchain-tx" as const, value: HASH }],
+      },
+    ];
+    for (const { spec, invalid, valid } of specs) {
+      const f = claimFixture(undefined, {
+        workOrder: {
+          ...pool.workOrder,
+          terms: { ...pool.workOrder.terms, proofSpec: spec },
+        },
+      });
+      await expect(
+        claimPoolTask(f.context, { id: ORDER, proof: invalid, unlock: f.unlock }),
+      ).rejects.toMatchObject({ code: "proof_requirements_not_met" });
+      expect(f.unlock).not.toHaveBeenCalled();
+      expect(f.signMessage).not.toHaveBeenCalled();
+      expect(f.fetch).not.toHaveBeenCalled();
+      await expect(
+        claimPoolTask(f.context, { id: ORDER, proof: valid, unlock: f.unlock }),
+      ).resolves.toMatchObject({ proposal: { id: KEY } });
+      expect(f.fetch).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("omits explicit undefined proof fields before signing", async () => {
+    const f = claimFixture();
+    const fills = [
+      ...proof,
+      { preset: "file", value: "ab".repeat(32) },
+      { preset: "x-post", value: "https://x.com/worker/status/1" },
+      { preset: "onchain-tx", value: HASH },
+      { preset: "pr", value: "https://github.com/example/project/pull/42" },
+      { preset: "media", value: KEY },
+    ] as const;
+    await claimPoolTask(f.context, {
+      id: ORDER,
+      proof: [
+        ...fills.map((fill) => ({ ...fill, label: undefined })),
+        { ...proof[1]!, label: "Note" },
+      ],
+      unlock: f.unlock,
+    });
+    const body = JSON.parse(f.requests[0]!.body);
+    expect(body.signedPayload.proof).toStrictEqual([...fills, { ...proof[1]!, label: "Note" }]);
+    expect(f.signMessage).toHaveBeenCalledExactlyOnceWith(canonicalJson(body.signedPayload));
+  });
+
+  it("refuses a task that is not a pool before any upload, unlock, signature or request", async () => {
+    const f = claimFixture(undefined, {
+      workOrder: { ...pool.workOrder, terms: { shape: "bounty" } },
+    });
+    const lazyProof = vi.fn(async () => proof);
+    await expect(
+      claimPoolTask(f.context, { id: ORDER, proof: lazyProof, unlock: f.unlock }),
+    ).rejects.toMatchObject({
+      code: "not_a_pool",
+      message: `Task ${ORDER} is not a reward pool, so it takes no claims. Nothing was signed or sent.`,
+    });
+    expect(lazyProof).not.toHaveBeenCalled();
+    expect(f.unlock).not.toHaveBeenCalled();
+    expect(f.signMessage).not.toHaveBeenCalled();
+    expect(f.fetch).not.toHaveBeenCalled();
+    expect(f.context.client.deployment).not.toHaveBeenCalled();
+  });
+
+  it("maps a failed proof upload like any other task request and sends nothing", async () => {
+    const f = claimFixture();
+    await expect(
+      claimPoolTask(f.context, {
+        id: ORDER,
+        proof: async () => {
+          throw new TasksClientError("http", "insufficient_scope", 403, "insufficient_scope");
+        },
+        unlock: f.unlock,
+      }),
+    ).rejects.toMatchObject({ code: "insufficient_scope" });
+    expect(f.unlock).not.toHaveBeenCalled();
+    expect(f.fetch).not.toHaveBeenCalled();
+  });
+
+  it("refuses a malformed invite code before reading the order", async () => {
+    const f = claimFixture();
+    await expect(
+      claimPoolTask(f.context, { id: ORDER, proof, inviteCode: "ABC", unlock: f.unlock }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(f.context.client.getOrder).not.toHaveBeenCalled();
+    expect(f.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "a second claim from the same owner account",
+      () =>
+        Response.json(
+          { error: { code: "proposal_exists", message: "A proposal already exists" } },
+          { status: 409 },
+        ),
+      {
+        code: "pool_claim_exists",
+        message: "This account already has a claim on this pool. Nothing was submitted.",
+      },
+    ],
+    [
+      "a linked agent wallet",
+      () =>
+        Response.json(
+          {
+            error: {
+              code: "provider_owner_wallet_required",
+              message: "Offers are sent from your account on the website.",
+            },
+          },
+          { status: 403 },
+        ),
+      {
+        code: "provider_owner_wallet_required",
+        message:
+          "This vAPI server still refuses pool claims from linked agent wallets. Claim with the owner wallet. Nothing was submitted.",
+      },
+    ],
+    [
+      "a second claim from the same wallet",
+      () => new Response("A pending or replayed proposal already exists", { status: 409 }),
+      {
+        code: "pool_claim_exists",
+        message: "This account already has a claim on this pool. Nothing was submitted.",
+      },
+    ],
+    [
+      "an expired sign-in",
+      () => Response.json({ error: { code: "token_expired", message: "x" } }, { status: 401 }),
+      { code: "not_signed_in" },
+    ],
+    [
+      "a forbidden response without a code",
+      () => new Response("Forbidden", { status: 403 }),
+      { code: "not_signed_in" },
+    ],
+    [
+      "another plain-text conflict",
+      () => new Response("This work order is not accepting proposals", { status: 409 }),
+      { code: "http_409", message: "This work order is not accepting proposals" },
+    ],
+    [
+      "an unknown 403",
+      () => Response.json({ error: { code: "forbidden", message: "x" } }, { status: 403 }),
+      { code: "not_signed_in" },
+    ],
+  ])("maps vAPI's refusal of %s", async (_name, respond, expected) => {
+    const f = claimFixture(respond);
+    await expect(
+      claimPoolTask(f.context, { id: ORDER, proof, unlock: f.unlock }),
+    ).rejects.toMatchObject(expected);
+    expect(f.fetch).toHaveBeenCalledOnce();
+  });
+
+  it("preserves hosted audience and pool eligibility codes and messages", async () => {
+    const refusals = [
+      ["audience_verified_only", "This order is limited to verified providers"],
+      ["audience_agents_only", "This order is limited to agents"],
+      ["audience_humans_only", "This order is limited to humans"],
+      ["audience_invited_only", "This order requires an invited provider"],
+      ["vapi_id_required", "The claimant does not meet this pool's gate"],
+      ["vapi_id_unavailable", "Pool eligibility is not available yet"],
+      ["pool_gate_unavailable", "Pool eligibility is not available yet"],
+      ["pool_gate_changed", "The pool gate changed; retry the claim"],
+      ["paid_outcome_required", "The claimant does not meet this pool's gate"],
+      ["not_allowlisted", "The claimant does not meet this pool's gate"],
+      ["invite_required", "The claimant does not meet this pool's gate"],
+      ["invite_invalid", "The claimant does not meet this pool's gate"],
+      ["invite_used", "The claimant does not meet this pool's gate"],
+      ["x_not_linked", "The claimant does not meet this pool's gate"],
+      ["x_account_too_new", "The claimant does not meet this pool's gate"],
+      ["x_check_unavailable", "Pool eligibility is not available yet"],
+      ["phone_not_available", "The claimant does not meet this pool's gate"],
+      ["open_check_required", "The claimant does not meet this pool's gate"],
+      ["invalid_claimant", "The claimant does not meet this pool's gate"],
+    ];
+    for (const [code, message] of refusals) {
+      const f = claimFixture(() => Response.json({ error: { code, message } }, { status: 403 }));
+      await expect(
+        claimPoolTask(f.context, { id: ORDER, proof, unlock: f.unlock }),
+      ).rejects.toMatchObject({ code, message });
+    }
   });
 });

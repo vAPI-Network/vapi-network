@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { getVapiPaths, spendCapsForWallet } from "@vapi-network/core";
 import { registeredAgentProfileSchema } from "@vapi-network/mcp";
 import {
+  claimPoolTask,
   executeTaskV2,
   commitBountyEntryTask,
   withdrawBountyCommitmentTask,
@@ -14,6 +15,7 @@ import {
   taskV2IndexSchema,
   recoverTaskV2,
   requestAwardConsentTask,
+  TaskOperationError,
   type TaskV2Action,
   type TaskV2Consent,
 } from "@vapi-network/core/tasks";
@@ -22,12 +24,25 @@ import {
   taskContext,
   taskId,
   taskIndexTimeout,
+  taskOutput,
   waitAfterPoolAction,
 } from "./task-context.js";
 import { parseArguments, UsageError } from "../../args.js";
 import { type CliDependencies, type CliIo } from "../../cli-context.js";
+import { unlockTarget } from "../../wallet-session.js";
 
 type Parsed = ReturnType<typeof parseArguments>;
+/** The options of `claim` without --claimant, which submits the acting wallet's own claim. */
+export const CLAIM_SUBMIT_OPTIONS = [
+  "--proof",
+  "--file",
+  "--note",
+  "--proof-json",
+  "--invite-code",
+] as const;
+const CLAIM_PAY_OPTIONS = ["--no-wait", "--timeout", "--yes"] as const;
+const CLAIM_MODES =
+  "Claim either pays a stored claim with --claimant <addr> [--no-wait] [--timeout 120s], or submits your own claim with --proof, --file, --note, --proof-json and --invite-code. The two do not mix.";
 export async function taskV2Command(
   verb: string,
   id: string,
@@ -84,6 +99,21 @@ export async function taskV2Command(
     ].includes(verb)
   )
     return null;
+  // Without --claimant, claim submits the acting wallet's own claim instead of paying one.
+  const claimSubmit = verb === "claim" && parsed.one("--claimant") === undefined;
+  if (verb === "claim") {
+    const given = (option: string) => parsed.one(option) !== undefined || parsed.has(option);
+    if ((claimSubmit ? CLAIM_PAY_OPTIONS : CLAIM_SUBMIT_OPTIONS).some(given))
+      throw new UsageError(CLAIM_MODES);
+    if (claimSubmit && given("--proof-json") && ["--proof", "--file", "--note"].some(given))
+      throw new UsageError(
+        "Use --proof-json on its own or supply proof with --proof, --file and --note.",
+      );
+    if (claimSubmit && !CLAIM_SUBMIT_OPTIONS.slice(0, 4).some(given))
+      throw new UsageError(
+        `Claim needs proof: --proof, --file, --note or --proof-json. ${CLAIM_MODES}`,
+      );
+  }
   const context = await taskContext(parsed, io, dependencies);
   const target = signedIn(context);
   let poolFunding = false;
@@ -103,7 +133,8 @@ export async function taskV2Command(
         : client;
     if (!(await taskUsesV2({ client: versionClient }, id))) return null;
   }
-  const waitTimeout = verb === "claim" || poolFunding ? taskIndexTimeout(parsed, now) : undefined;
+  const waitTimeout =
+    (verb === "claim" && !claimSubmit) || poolFunding ? taskIndexTimeout(parsed, now) : undefined;
   if (verb === "status" && parsed.one("--operation")) {
     const operationId = parsed.one("--operation")!;
     const step = taskV2StepSchema.safeParse(parsed.one("--step"));
@@ -150,7 +181,7 @@ export async function taskV2Command(
       throw new UsageError("--index must be a zero-based milestone index from 0 to 4.");
     return value;
   };
-  const proof = async () => {
+  const proof = async (what = "delivery") => {
     const proofFile = parsed.one("--proof-json");
     if (proofFile) {
       try {
@@ -173,9 +204,36 @@ export async function taskV2Command(
     if (note) values.push({ preset: "text", value: note });
     const result = taskV2ProofSchema.safeParse(values);
     if (!result.success)
-      throw new UsageError("Supply delivery with --proof, --file, --note or --proof-json.");
+      throw new UsageError(`Supply ${what} with --proof, --file, --note or --proof-json.`);
     return result.data;
   };
+  if (claimSubmit) {
+    const inviteCode = parsed.one("--invite-code");
+    const result = await claimPoolTask(context, {
+      id,
+      // Runs after the order is confirmed as a pool, so files upload only for a pool.
+      proof: () => proof("claim proof"),
+      ...(inviteCode === undefined ? {} : { inviteCode }),
+      unlock: async () => {
+        const { account } = await unlockTarget(target, dependencies);
+        return {
+          address: account.address,
+          signMessage: (message) => account.signMessage({ message }),
+        };
+      },
+    }).catch((error: unknown) => {
+      if (error instanceof TaskOperationError && error.code === "proof_requirements_not_met")
+        throw new TaskOperationError(
+          error.code,
+          `${error.message} For labeled proof, use --proof-json with the required labels.`,
+        );
+      throw error;
+    });
+    taskOutput(io, json, context, verb, result, [
+      `Submitted a claim on pool ${id}. The pool's verifier reviews it and pays an approved claim.`,
+    ]);
+    return;
+  }
   try {
     if (verb === "milestone") {
       const action = parsed.positionals[1];

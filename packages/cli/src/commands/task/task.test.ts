@@ -6493,3 +6493,214 @@ describe("pool result contract", () => {
     );
   });
 });
+
+describe("vapi task claim without --claimant submits a pool claim", () => {
+  const claimant = "0x3333333333333333333333333333333333333333";
+  const modes =
+    "Claim either pays a stored claim with --claimant <addr> [--no-wait] [--timeout 120s], or submits your own claim with --proof, --file, --note, --proof-json and --invite-code. The two do not mix.";
+  function poolOrder(shape: "pool" | "bounty" = "pool") {
+    const view = order();
+    Object.assign(view.workOrder, {
+      terms:
+        shape === "pool"
+          ? {
+              shape,
+              pool: { rewardPerClaimBaseUnits: "2000000", budgetBaseUnits: "20000000" },
+            }
+          : { shape },
+    });
+    return view;
+  }
+  async function claimFixture(shape: "pool" | "bounty" = "pool") {
+    const f = await fixture(true, fakeClient({ getOrder: vi.fn(async () => poolOrder(shape)) }));
+    const executeV2 = vi.fn();
+    f.dependencies.tasks!.chain = { ...missingTasksChain, available: true, executeV2 };
+    return { ...f, executeV2 };
+  }
+
+  it("signs a claim with proof and the invite code inside the signed payload", async () => {
+    const f = await claimFixture();
+    const path = join(f.home, "bird.txt");
+    await writeFile(path, "robin");
+    const result = await invoke(
+      [
+        "claim",
+        ID,
+        "--proof",
+        "https://example.com/bird",
+        "--file",
+        path,
+        "--note",
+        "A robin.",
+        "--invite-code",
+        "abcdefgh",
+      ],
+      f.dependencies,
+    );
+    expect(result.code).toBe(0);
+    expect(f.executeV2).not.toHaveBeenCalled();
+    expect(f.client.submit).toHaveBeenCalledOnce();
+    const [id, input, call] = vi.mocked(f.client.submit).mock.calls[0]!;
+    expect(id).toBe(ID);
+    expect(call).toEqual({ idempotencyKey: KEY });
+    if (!("signedPayload" in input)) throw new Error("Expected a signed claim");
+    expect(Object.keys(input).sort()).toEqual(["signature", "signedPayload"]);
+    expect(input.signedPayload).toMatchObject({
+      kind: "claim",
+      inviteCode: "ABCDEFGH",
+      workOrderId: ID,
+      proof: [
+        { preset: "link", value: "https://example.com/bird" },
+        { preset: "file", value: "ab".repeat(32) },
+        { preset: "text", value: "A robin." },
+      ],
+      milestones: [{ budget: { amountBaseUnits: "2000000" } }],
+    });
+    expect(
+      await verifyMessage({
+        address: input.signedPayload.providerAddress as `0x${string}`,
+        signature: input.signature as `0x${string}`,
+        message: canonicalJson(input.signedPayload),
+      }),
+    ).toBe(true);
+    expect(result.value).toMatchObject({
+      command: "task claim",
+      wallet: "worker",
+      proposal: { id: PROPOSAL_ID },
+    });
+
+    const human = await invoke(
+      ["claim", ID, "--proof", "https://example.com/bird"],
+      f.dependencies,
+      false,
+    );
+    expect(human.code).toBe(0);
+    expect(human.stdout).toContain(
+      `Submitted a claim on pool ${ID}. The pool's verifier reviews it and pays an approved claim.`,
+    );
+  });
+
+  it("keeps --claimant as the pay-claim path", async () => {
+    const f = await claimFixture();
+    f.executeV2.mockResolvedValue({
+      ok: true as const,
+      money: v2TestMoney(),
+      orderId: ID,
+      operation: v2TestOperation(),
+      lifecycle: { shape: "pool" as const, state: "Open" as const },
+      nextAction: { action: "none" as const },
+    });
+    const result = await invoke(["claim", ID, "--claimant", claimant, "--no-wait"], f.dependencies);
+    expect(result.code).toBe(0);
+    expect(f.executeV2).toHaveBeenCalledWith(
+      expect.objectContaining({ id: ID, write: { action: "pay-claim", claimant } }),
+    );
+    expect(f.client.submit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [["--claimant", claimant, "--proof", "https://example.com/bird"], modes],
+    [["--claimant", claimant, "--invite-code", "ABCDEFGH"], modes],
+    [["--claimant", claimant, "--note", "A robin."], modes],
+    [["--proof", "https://example.com/bird", "--no-wait"], modes],
+    [["--proof", "https://example.com/bird", "--timeout", "10s"], modes],
+    [
+      ["--invite-code", "ABCDEFGH"],
+      `Claim needs proof: --proof, --file, --note or --proof-json. ${modes}`,
+    ],
+    [[], `Claim needs proof: --proof, --file, --note or --proof-json. ${modes}`],
+  ])("refuses %j as a usage error before any request", async (args, message) => {
+    const f = await claimFixture();
+    const result = await invoke(["claim", ID, ...args], f.dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toEqual({ ok: false, error: { code: "usage_error", message } });
+    expect(f.client.getOrder).not.toHaveBeenCalled();
+    expect(f.client.submit).not.toHaveBeenCalled();
+    expect(f.executeV2).not.toHaveBeenCalled();
+  });
+
+  it("refuses mixing --proof-json with inline claim proof before any request", async () => {
+    const f = await claimFixture();
+    const path = join(f.home, "proof.json");
+    const link = "https://example.com/bird";
+    await writeFile(path, JSON.stringify([{ preset: "link", value: link }]));
+    for (const [flag, value] of [
+      ["--proof", link],
+      ["--file", path],
+      ["--note", "A robin."],
+    ] as const) {
+      const result = await invoke(["claim", ID, "--proof-json", path, flag, value], f.dependencies);
+      expect(result.code).toBe(1);
+      expect(result.value).toEqual({
+        ok: false,
+        error: {
+          code: "usage_error",
+          message: "Use --proof-json on its own or supply proof with --proof, --file and --note.",
+        },
+      });
+    }
+    expect(f.client.getOrder).not.toHaveBeenCalled();
+    expect(f.client.uploadFile).not.toHaveBeenCalled();
+    expect(f.client.submit).not.toHaveBeenCalled();
+  });
+
+  it("directs a worker with labeled proof requirements to --proof-json", async () => {
+    const f = await claimFixture();
+    const view = poolOrder();
+    Object.assign(view.workOrder.terms!, {
+      proofSpec: { items: [{ preset: "link", label: "Receipt" }] },
+    });
+    vi.mocked(f.client.getOrder).mockResolvedValue(view);
+    const value = "https://example.com/bird";
+    const result = await invoke(["claim", ID, "--proof", value], f.dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({
+      error: {
+        code: "proof_requirements_not_met",
+        message: expect.stringContaining("--proof-json"),
+      },
+    });
+    expect(f.client.submit).not.toHaveBeenCalled();
+
+    const path = join(f.home, "receipt.json");
+    await writeFile(path, JSON.stringify([{ preset: "link", value, label: "Receipt" }]));
+    expect((await invoke(["claim", ID, "--proof-json", path], f.dependencies)).code).toBe(0);
+    expect(f.client.submit).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a task that is not a pool in JSON before uploading or signing", async () => {
+    const f = await claimFixture("bounty");
+    const path = join(f.home, "bird.txt");
+    await writeFile(path, "robin");
+    const result = await invoke(["claim", ID, "--file", path], f.dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toEqual({
+      ok: false,
+      error: {
+        code: "not_a_pool",
+        message: `Task ${ID} is not a reward pool, so it takes no claims. Nothing was signed or sent.`,
+      },
+    });
+    expect(f.client.uploadFile).not.toHaveBeenCalled();
+    expect(f.client.submit).not.toHaveBeenCalled();
+  });
+
+  it("reports a duplicate pool claim in JSON", async () => {
+    const f = await claimFixture();
+    vi.mocked(f.client.submit).mockRejectedValueOnce(
+      new TasksClientError("http", "A pending or replayed proposal already exists", 409),
+    );
+    const result = await invoke(
+      ["claim", ID, "--proof", "https://example.com/bird"],
+      f.dependencies,
+    );
+    expect(result.code).toBe(1);
+    expect(result.value).toEqual({
+      ok: false,
+      error: {
+        code: "pool_claim_exists",
+        message: "This account already has a claim on this pool. Nothing was submitted.",
+      },
+    });
+  });
+});
