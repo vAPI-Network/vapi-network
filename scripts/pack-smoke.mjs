@@ -73,6 +73,7 @@ async function smoke() {
     const tarballs = join(temporaryRoot, "tarballs");
     const home = join(temporaryRoot, "home");
     const vapiHome = join(temporaryRoot, "vapi");
+    const offlineEndpoint = "http://[::1]:1";
     for (const directory of [tarballs, home, vapiHome]) await mkdir(directory);
     const env = {
       ...process.env,
@@ -82,8 +83,8 @@ async function smoke() {
       TMP: temporaryRoot,
       TEMP: temporaryRoot,
       VAPI_HOME: vapiHome,
-      VAPI_REGISTRY_URL: "http://127.0.0.1:1",
-      BASE_RPC_URL: "http://127.0.0.1:1",
+      VAPI_REGISTRY_URL: offlineEndpoint,
+      BASE_RPC_URL: offlineEndpoint,
       NODE_PATH: "",
       NODE_COMPILE_CACHE: join(temporaryRoot, "node-compile-cache"),
       npm_config_userconfig: join(home, ".npmrc"),
