@@ -112,6 +112,14 @@ function memorySecretStore(
   };
 }
 
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 function deviceStart(overrides: Partial<DeviceLinkStart> = {}): DeviceLinkStart {
   return {
     clientId: `agent_${account.address.toLowerCase()}`,
@@ -921,6 +929,63 @@ describe("trustedLinkBearer", () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
+  it.each(["timeout", "caller abort"] as const)(
+    "handles a default wallet refresh interrupted by %s",
+    async (interruption) => {
+      const home = await temporaryHome();
+      const wallets = await storeWithAccounts(home, ["secondary", "main"], "main");
+      await wallets.setLink("main", agentLink({ clientId: "agent_main" }));
+      await wallets.setLink("secondary", agentLink({ clientId: "agent_secondary" }));
+      const mainTokens = agentSecretAccounts("main").tokens;
+      const before = JSON.stringify(storedTokens("main-token", 0));
+      const secrets = memorySecretStore({
+        [mainTokens]: before,
+        [agentSecretAccounts("secondary").tokens]: JSON.stringify(
+          storedTokens("secondary-token", 0),
+        ),
+      });
+      const started = deferred();
+      const fetchImpl = vi
+        .fn<typeof fetch>()
+        .mockImplementationOnce(() => {
+          started.resolve();
+          return new Promise<Response>(() => undefined);
+        })
+        .mockImplementation(async () =>
+          Response.json({ access_token: "secondary-refreshed", expires_in: 3600 }),
+        );
+      const caller = new AbortController();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const bearer = trustedLinkBearer({
+        store: wallets,
+        secrets,
+        apiBase: API_BASE,
+        fetchImpl,
+        now: () => 1_000,
+        timeoutMs: 1_000,
+        signal: caller.signal,
+      });
+      const outcome =
+        interruption === "timeout"
+          ? expect(bearer).resolves.toBe("secondary-refreshed")
+          : expect(bearer).rejects.toMatchObject({
+              code: "http",
+              message: "The vAPI agent token refresh was cancelled.",
+            });
+      await started.promise;
+      if (interruption === "timeout") await vi.advanceTimersByTimeAsync(1_000);
+      else caller.abort(new Error("Stop looking for a linked wallet"));
+      await outcome;
+      expect(fetchImpl).toHaveBeenCalledTimes(interruption === "timeout" ? 2 : 1);
+      expect(new URLSearchParams(String(fetchImpl.mock.calls[0]?.[1]?.body)).get("client_id")).toBe(
+        "agent_main",
+      );
+      expect(await secrets.get(mainTokens)).toBe(before);
+      expect((await readdir(home)).filter((name) => name.endsWith(".lock"))).toEqual([]);
+    },
+    2_000,
+  );
+
   it("ignores links from another API origin", async () => {
     const home = await temporaryHome();
     const wallets = await storeWithAccounts(home, ["main"]);
@@ -1154,6 +1219,180 @@ describe("stored agent links", () => {
 });
 
 describe("agentAccessToken", () => {
+  async function expiredLink() {
+    const home = await temporaryHome();
+    const wallets = await walletStore(home);
+    await wallets.setLink("main", agentLink());
+    const account = agentSecretAccounts("main").tokens;
+    const before = JSON.stringify({ ...linkResult().tokens, expiresAt: 0 });
+    const secrets = memorySecretStore({ [account]: before });
+    return { home, account, before, wallets, secrets, wallet: "main", now: () => 1_000 };
+  }
+
+  it.each(["abort-aware fetch", "abort-ignoring fetch", "response body"] as const)(
+    "times out a stalled %s and leaves credentials available for another refresh",
+    async (stall) => {
+      const args = await expiredLink();
+      const registry = await readFile(args.wallets.registryPath, "utf8");
+      const started = deferred();
+      let signal: AbortSignal | null | undefined;
+      const fetchImpl: typeof fetch = async (_input, init) => {
+        signal = init?.signal;
+        if (stall === "response body") {
+          const response = new Response();
+          vi.spyOn(response, "text").mockImplementation(() => {
+            started.resolve();
+            return new Promise<string>(() => undefined);
+          });
+          return response;
+        }
+        started.resolve();
+        return new Promise<Response>((_, reject) => {
+          if (stall === "abort-aware fetch") {
+            signal?.addEventListener("abort", () => reject(signal?.reason), { once: true });
+          }
+        });
+      };
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const customTimeout = stall === "abort-aware fetch";
+      const refresh = agentAccessToken({
+        ...args,
+        fetchImpl,
+        ...(customTimeout && { timeoutMs: 1_000 }),
+      });
+      const outcome = refresh.catch((error: unknown) => error);
+      await started.promise;
+      await vi.advanceTimersByTimeAsync(customTimeout ? 999 : 19_999);
+      expect(signal?.aborted ?? false).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      const error = await outcome;
+      expect(error).toBeInstanceOf(AgentLinkError);
+      expect(error).toMatchObject({
+        code: "http",
+        message: customTimeout
+          ? "vAPI did not answer the agent token refresh within 1 second."
+          : "vAPI did not answer the agent token refresh within 20 seconds.",
+      });
+      expect(signal?.aborted).toBe(true);
+      expect(await args.secrets.get(args.account)).toBe(args.before);
+      expect(args.secrets.setCalls).toEqual([]);
+      expect(args.secrets.removeCalls).toEqual([]);
+      expect(await readFile(args.wallets.registryPath, "utf8")).toBe(registry);
+      expect((await readdir(args.home)).filter((name) => name.endsWith(".lock"))).toEqual([]);
+      await expect(
+        agentAccessToken({
+          ...args,
+          fetchImpl: async () => Response.json({ access_token: "retried", expires_in: 3600 }),
+        }),
+      ).resolves.toBe("retried");
+    },
+    2_000,
+  );
+
+  it.each(["caller abort", "timeout"] as const)(
+    "reports %s when it interrupts the refresh first",
+    async (first) => {
+      const args = await expiredLink();
+      const started = deferred();
+      const caller = new AbortController();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const refresh = agentAccessToken({
+        ...args,
+        signal: caller.signal,
+        timeoutMs: 60_000,
+        fetchImpl: () => {
+          started.resolve();
+          return new Promise<Response>(() => undefined);
+        },
+      });
+      const outcome = refresh.catch((error: unknown) => error);
+      await started.promise;
+      if (first === "timeout") vi.advanceTimersByTime(60_000);
+      caller.abort(new Error("Stop refreshing"));
+      if (first === "caller abort") vi.advanceTimersByTime(60_000);
+      const error = await outcome;
+      expect(error).toBeInstanceOf(AgentLinkError);
+      expect(error).toMatchObject({
+        code: "http",
+        message:
+          first === "timeout"
+            ? "vAPI did not answer the agent token refresh within 60 seconds."
+            : "The vAPI agent token refresh was cancelled.",
+      });
+    },
+    2_000,
+  );
+
+  it("keeps the deadline referenced under the credential lock and clears it before storing rotated tokens", async () => {
+    const args = await expiredLink();
+    const locked = deferred();
+    const release = deferred();
+    const holder = withAgentCredentialLock(args.wallets, agentLink().clientId, async () => {
+      locked.resolve();
+      await release.promise;
+    });
+    await locked.promise;
+    const set = args.secrets.set;
+    let timersDuringStore: number | undefined;
+    args.secrets.set = async (name, value) => {
+      timersDuringStore = vi.getTimerCount();
+      await vi.advanceTimersByTimeAsync(1_000);
+      await set(name, value);
+    };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const waiting = deferred();
+    const schedule = setTimeout;
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    const timerSpy = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation((callback, delay, ...args) => {
+        const timer = schedule(callback, delay, ...args);
+        if (delay === 20) waiting.resolve();
+        if (delay === 1_000) deadlineTimer = timer;
+        return timer;
+      });
+    let fetchSignal: AbortSignal | null | undefined;
+    let timersDuringRequest: number | undefined;
+    let deadlineReferenced: boolean | undefined;
+    let heldLocks: string[] = [];
+    const refresh = agentAccessToken({
+      ...args,
+      timeoutMs: 1_000,
+      fetchImpl: async (_input, init) => {
+        fetchSignal = init?.signal;
+        timersDuringRequest = vi.getTimerCount();
+        deadlineReferenced = deadlineTimer?.hasRef();
+        heldLocks = (await readdir(args.home)).filter((name) => name.endsWith(".agent-link.lock"));
+        return Response.json({
+          access_token: "rotated-access",
+          refresh_token: "rotated-refresh",
+          expires_in: 3600,
+        });
+      },
+    });
+    try {
+      await waiting.promise;
+      const timersWhileWaiting = vi.getTimerCount();
+      release.resolve();
+      await holder;
+      await vi.advanceTimersByTimeAsync(20);
+      await expect(refresh).resolves.toBe("rotated-access");
+      expect(timersWhileWaiting).toBe(1); // Only the lock poll is scheduled.
+      expect(timersDuringRequest).toBe(1);
+      expect(deadlineReferenced).toBe(true);
+      expect(heldLocks).toHaveLength(1);
+      expect(timersDuringStore).toBe(0);
+      expect(fetchSignal?.aborted).toBe(false);
+      expect(JSON.parse((await args.secrets.get(args.account))!)).toMatchObject({
+        refreshToken: "rotated-refresh",
+      });
+    } finally {
+      release.resolve();
+      await holder;
+      timerSpy.mockRestore();
+    }
+  }, 2_000);
+
   it("keeps logout from interleaving with a refresh token store", async () => {
     const home = await temporaryHome();
     const wallets = await walletStore(home);

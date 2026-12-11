@@ -76,6 +76,8 @@ const publicFetch = createPublicFetch({ allowPrivateNetwork: false });
 const AGENT_REVOCATION_TIMEOUT_MS = 10_000;
 /** How long starting a link may take, nonce and device authorization together. */
 const START_DEVICE_LINK_TIMEOUT_MS = 20_000;
+const AGENT_TOKEN_REFRESH_TIMEOUT_MS = 20_000;
+const AGENT_TOKEN_REFRESH = "agent token refresh";
 
 export async function startDeviceLink(args: {
   apiBase: string;
@@ -103,32 +105,12 @@ export async function startDeviceLink(args: {
     throw new AgentLinkError("invalid_scope", "The requested agent scope is not allowed.");
   }
 
-  const timeoutMs = args.timeoutMs ?? START_DEVICE_LINK_TIMEOUT_MS;
-  const timedOut = new Error("The agent link start timed out.");
-  const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(timedOut), timeoutMs);
-  timer.unref();
-  const signal =
-    args.signal === undefined ? deadline.signal : AbortSignal.any([deadline.signal, args.signal]);
-  try {
-    // Racing the signal bounds every await, including a transport that ignores aborts.
-    return await abortable(signal, () => requestDeviceLink(args, scopes, signal));
-  } catch (error) {
-    // The combined signal keeps the first reason, so a later caller abort cannot hide the timeout.
-    if (signal.reason === timedOut) {
-      const seconds = Math.max(1, Math.ceil(timeoutMs / 1_000));
-      throw new AgentLinkError(
-        "http",
-        `vAPI did not answer the agent link request within ${seconds} second${seconds === 1 ? "" : "s"}.`,
-      );
-    }
-    if (signal.aborted && error === signal.reason) {
-      throw new AgentLinkError("http", "The vAPI agent link request was cancelled.");
-    }
-    throw error;
-  } finally {
-    clearTimeout(timer);
-  }
+  return await withAgentDeadline(
+    "agent link request",
+    args.timeoutMs ?? START_DEVICE_LINK_TIMEOUT_MS,
+    (signal) => requestDeviceLink(args, scopes, signal),
+    { signal: args.signal, timeoutReason: "The agent link start timed out.", unrefTimer: true },
+  );
 }
 
 async function requestDeviceLink(
@@ -296,15 +278,21 @@ export async function trustedLinkBearer(args: {
   exclude?: WalletName;
   fetchImpl?: typeof fetch;
   now?: () => number;
+  signal?: AbortSignal;
+  /** Upper bound for each wallet's token refresh request and response body. */
+  timeoutMs?: number;
 }): Promise<string | undefined> {
+  throwIfTokenRefreshCancelled(args.signal);
   if (!args.secrets.available) return undefined;
   let origin: string;
   try {
     origin = new URL(args.apiBase).origin;
     await args.store.reload();
   } catch {
+    throwIfTokenRefreshCancelled(args.signal);
     return undefined;
   }
+  throwIfTokenRefreshCancelled(args.signal);
 
   const defaultName = args.store.defaultName;
   const names = [
@@ -313,8 +301,9 @@ export async function trustedLinkBearer(args: {
   ];
   for (const name of names) {
     if (name === args.exclude) continue;
+    let bearer: string | undefined;
     try {
-      const bearer = await withAgentCredentialLock(args.store, `wallet:${name}`, async () => {
+      bearer = await withAgentCredentialLock(args.store, `wallet:${name}`, async () => {
         await args.store.reload();
         const link = args.store.entry(name)?.link;
         if (link === undefined || new URL(link.apiBase).origin !== origin) return undefined;
@@ -324,12 +313,15 @@ export async function trustedLinkBearer(args: {
           wallet: name,
           ...(args.fetchImpl === undefined ? {} : { fetchImpl: args.fetchImpl }),
           ...(args.now === undefined ? {} : { now: args.now }),
+          ...(args.signal === undefined ? {} : { signal: args.signal }),
+          ...(args.timeoutMs === undefined ? {} : { timeoutMs: args.timeoutMs }),
         });
       });
-      if (bearer !== undefined) return bearer;
     } catch {
       // A stale link must not prevent another linked local account from being tried.
     }
+    throwIfTokenRefreshCancelled(args.signal);
+    if (bearer !== undefined) return bearer;
   }
   return undefined;
 }
@@ -469,7 +461,11 @@ export async function agentAccessToken(args: {
   wallet: WalletName;
   fetchImpl?: typeof fetch;
   now?: () => number;
+  signal?: AbortSignal;
+  /** Upper bound for the token refresh request and response body. */
+  timeoutMs?: number;
 }): Promise<string> {
+  throwIfTokenRefreshCancelled(args.signal);
   return await resolveAgentAccessToken(args, {});
 }
 
@@ -488,7 +484,7 @@ export async function agentFetch(
 }
 
 /**
- * `agentFetch` with one deadline over remote requests and refresh response bodies.
+ * The revocation deadline spans remote requests and refresh response bodies.
  * Credential locks retain their own timeout. A caller's own `init.signal` still
  * reaches only its requests, so cancelling a request cannot drop a refreshed
  * token before it is stored.
@@ -497,10 +493,11 @@ async function agentFetchWithin(
   args: Parameters<typeof agentFetch>[0],
   url: string,
   init: RequestInit | undefined,
-  signal: AbortSignal | undefined,
+  revocation: AbortController | undefined,
 ): Promise<Response> {
   const fetchImpl = args.fetchImpl ?? publicFetch;
-  const accessToken = await resolveAgentAccessToken(args, { signal });
+  const signal = revocation?.signal;
+  const accessToken = await resolveAgentAccessToken(args, { revocation });
   const response = await abortable(signal, () =>
     safeAgentFetch(fetchImpl, url, withBearer(init, accessToken)),
   );
@@ -508,7 +505,7 @@ async function agentFetchWithin(
 
   const refreshedToken = await resolveAgentAccessToken(args, {
     rejectedAccessToken: accessToken,
-    signal,
+    revocation,
   });
   const refreshedResponse = await abortable(signal, () =>
     safeAgentFetch(fetchImpl, url, withBearer(init, refreshedToken)),
@@ -543,7 +540,7 @@ export async function forgetAgentLink(args: {
           args,
           apiEndpoint(link.apiBase, "/api/agents/self"),
           { method: "DELETE", signal: deadline.signal },
-          deadline.signal,
+          deadline,
         );
       } catch (error) {
         if (
@@ -583,15 +580,10 @@ export async function forgetAgentLink(args: {
 }
 
 async function resolveAgentAccessToken(
-  args: {
-    secrets: SecretStore;
-    wallets: WalletStore;
-    wallet: WalletName;
-    fetchImpl?: typeof fetch;
-    now?: () => number;
-  },
-  options: { rejectedAccessToken?: string; signal?: AbortSignal | undefined },
+  args: Parameters<typeof agentAccessToken>[0],
+  options: { rejectedAccessToken?: string; revocation?: AbortController | undefined },
 ): Promise<string> {
+  const revocationSignal = options.revocation?.signal;
   await args.wallets.reload();
   const link = args.wallets.entry(args.wallet)?.link;
   if (link === undefined || !args.secrets.available) throw notLinkedError();
@@ -604,7 +596,7 @@ async function resolveAgentAccessToken(
   }
 
   return await withAgentCredentialLock(args.wallets, link.clientId, async () => {
-    options.signal?.throwIfAborted();
+    revocationSignal?.throwIfAborted();
     const { currentLink, currentAccounts, current } = await withCredentialPublishLock(
       args.wallets,
       args.wallet,
@@ -631,23 +623,28 @@ async function resolveAgentAccessToken(
     const refreshToken = current.refreshToken;
     if (refreshToken === undefined) throw notLinkedError();
 
-    const { response, payload } = await abortable(options.signal, async () => {
-      const response = await safeFetch(
-        args.fetchImpl ?? publicFetch,
-        apiEndpoint(currentLink.apiBase, "/oauth/token"),
-        {
-          method: "POST",
-          headers: { "content-type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            grant_type: "refresh_token",
-            refresh_token: refreshToken,
-            client_id: currentLink.clientId,
-          }),
-          ...(options.signal === undefined ? {} : { signal: options.signal }),
-        },
-      );
-      return { response, payload: await responseRecord(response) };
-    });
+    const { response, payload } = await withAgentDeadline(
+      AGENT_TOKEN_REFRESH,
+      args.timeoutMs ?? AGENT_TOKEN_REFRESH_TIMEOUT_MS,
+      async (signal) => {
+        const response = await safeFetch(
+          args.fetchImpl ?? publicFetch,
+          apiEndpoint(currentLink.apiBase, "/oauth/token"),
+          {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              grant_type: "refresh_token",
+              refresh_token: refreshToken,
+              client_id: currentLink.clientId,
+            }),
+            signal,
+          },
+        );
+        return { response, payload: await responseRecord(response) };
+      },
+      { signal: args.signal, controller: options.revocation },
+    );
     if (!response.ok) {
       if (response.status === 400 && stringField(payload, "error") === "invalid_grant") {
         throw new AgentLinkError("not_linked", AGENT_LINK_REVOKED_MESSAGE);
@@ -676,11 +673,57 @@ async function resolveAgentAccessToken(
       ) {
         throw notLinkedError();
       }
-      options.signal?.throwIfAborted();
+      revocationSignal?.throwIfAborted();
       await safeSetSecret(args.secrets, currentAccounts.tokens, JSON.stringify(refreshed));
       return refreshed.accessToken;
     });
   });
+}
+
+async function withAgentDeadline<T>(
+  request: string,
+  timeoutMs: number,
+  operation: (signal: AbortSignal) => Promise<T>,
+  options: {
+    signal?: AbortSignal | undefined;
+    controller?: AbortController | undefined;
+    timeoutReason?: string;
+    unrefTimer?: boolean;
+  },
+): Promise<T> {
+  const timedOut = new Error(options.timeoutReason ?? `The ${request} timed out.`);
+  // Revocation shares its controller with the refresh so both deadlines abort the same signal.
+  const deadline = options.controller ?? new AbortController();
+  const timer = setTimeout(() => deadline.abort(timedOut), timeoutMs);
+  // A stalled refresh needs to reject and release its credential locks before Node exits.
+  if (options.unrefTimer) timer.unref();
+  const signal =
+    options.signal === undefined
+      ? deadline.signal
+      : AbortSignal.any([deadline.signal, options.signal]);
+  try {
+    return await abortable(signal, () => operation(signal));
+  } catch (error) {
+    // The combined signal keeps the first reason, so a later caller abort cannot hide the timeout.
+    if (signal.reason === timedOut) {
+      const seconds = Math.max(1, Math.ceil(timeoutMs / 1_000));
+      throw httpError(
+        `vAPI did not answer the ${request} within ${seconds} second${seconds === 1 ? "" : "s"}.`,
+      );
+    }
+    if (signal.aborted && error === signal.reason) throw agentRequestCancelled(request);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function agentRequestCancelled(request: string): AgentLinkError {
+  return httpError(`The vAPI ${request} was cancelled.`);
+}
+
+function throwIfTokenRefreshCancelled(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw agentRequestCancelled(AGENT_TOKEN_REFRESH);
 }
 
 /** Bound injected transports too, even when they ignore the abort signal. */
