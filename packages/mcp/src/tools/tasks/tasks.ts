@@ -365,6 +365,7 @@ export const tasksPoolClaimMediaTool = descriptor(
   "Does not move money. Read a fresh 60-second URL and the recorded metadata for one pool claim file as its poster or verifier.",
   { ...walletArgument, workOrderId: id, claimId: id, fileId: id },
 );
+const poolAddressFormat = "Expected 0x followed by 40 hex digits.";
 export const tasksPoolAllowlistTool = descriptor(
   "Does not move money. Signs nothing. Read a pool's allowlist as its poster, or pass addresses to replace the whole list.",
   {
@@ -372,16 +373,16 @@ export const tasksPoolAllowlistTool = descriptor(
     addresses: z
       .array(
         z
-          .string()
+          .string(poolAddressFormat)
           .trim()
-          .regex(/^0x[0-9a-fA-F]{40}$/u),
+          .regex(/^0x[0-9a-fA-F]{40}$/u, poolAddressFormat),
       )
       .optional(),
   },
 );
 export const tasksPoolInvitesTool = descriptor(
-  "Does not move money. Signs nothing. List a pool's invite codes as its poster, or pass count to create bearer codes. Keep the codes private.",
-  { ...participant, count: poolInviteCountSchema.optional() },
+  "Does not move money. Signs nothing. List a pool's invite codes as its poster, or pass count to create bearer codes. Keep the codes private. With count, pass the original idempotencyKey to replay a creation request.",
+  { ...participant, count: poolInviteCountSchema.optional(), idempotencyKey: z.uuid().optional() },
 );
 export const tasksAwardTool = descriptor(
   "Award a V1 proposal, select a V2 worker, or pay V2 bounty winners in one hosted-prepared transaction. Returns gross · fee · net. With action request-consent and worker, the poster asks that provider (who has a pending offer) to sign award consent instead; that signs nothing and moves no money, a provider who was not invited directly can sign only after it, and the consent lasts up to 30 minutes, never past the award cutoff.",
@@ -1123,12 +1124,27 @@ export function createTasksTools(options: TasksToolsOptions) {
       );
     },
     async poolInvites(input: Input<typeof tasksPoolInvitesTool>) {
+      const { id, count, idempotencyKey } = input;
+      if (count === undefined && idempotencyKey !== undefined)
+        throw new TaskInputError("idempotencyKey requires count.");
       const ctx = await acting(input.wallet);
-      return taskResult(
-        input.count === undefined
-          ? await poolInvitesTask(ctx, input)
-          : await createPoolInvitesTask(ctx, { id: input.id, count: input.count }),
-      );
+      if (count === undefined) return taskResult(await poolInvitesTask(ctx, { id }));
+      try {
+        return taskResult(
+          await createPoolInvitesTask(ctx, {
+            id,
+            count,
+            ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+          }),
+        );
+      } catch (error) {
+        if (!(error instanceof TaskOperationError)) throw error;
+        const replayKey = error.details?.idempotencyKey;
+        if (typeof replayKey !== "string") throw error;
+        return tasksErrorResult(error, {
+          retryArgs: { id, wallet: ctx.selected.name, count, idempotencyKey: replayKey },
+        });
+      }
     },
     async award(input: Input<typeof tasksAwardTool>) {
       if (input.action === "request-consent") {

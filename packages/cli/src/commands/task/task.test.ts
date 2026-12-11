@@ -6977,6 +6977,75 @@ describe("pool access commands", () => {
     expect(replacePoolAllowlist).not.toHaveBeenCalled();
   });
 
+  it("reports an invalid entry from a file without printing its value in either output mode", async () => {
+    const replacePoolAllowlist = vi.fn();
+    const { home, dependencies } = await fixture(true, fakeClient({ replacePoolAllowlist }));
+    const path = join(home, "allowlist.txt");
+    const rejected = `0x${"12".repeat(32)}`;
+    await writeFile(path, `${address}\n\n${rejected}\n`);
+    const args = ["pool-allowlist", ID, "--file", path];
+    for (const json of [false, true]) {
+      const result = await invoke(args, dependencies, json);
+      expect(result.code).toBe(1);
+      expect([...result.stdout, ...result.stderr].join("\n")).not.toContain(rejected);
+      expect([...result.stdout, ...result.stderr].join("\n")).toContain(
+        "Invalid allowlist address at entry 2. Expected 0x followed by 40 hex digits.",
+      );
+      if (json) expect(result.value).toMatchObject({ ok: false, error: { code: "usage_error" } });
+    }
+    expect(replacePoolAllowlist).not.toHaveBeenCalled();
+  });
+
+  it("clears the whole list only on explicit --clear", async () => {
+    const poolAllowlist = vi.fn();
+    const replacePoolAllowlist = vi.fn(async () => ({ addresses: [] }));
+    const { dependencies } = await fixture(
+      true,
+      fakeClient({ poolAllowlist, replacePoolAllowlist }),
+    );
+    const result = await invoke(["pool-allowlist", ID, "--clear"], dependencies);
+    expect(result.code).toBe(0);
+    expect(result.value).toMatchObject({ addresses: [] });
+    expect(poolAllowlist).not.toHaveBeenCalled();
+    expect(replacePoolAllowlist).toHaveBeenCalledExactlyOnceWith(ID, { addresses: [] });
+  });
+
+  it.each(["--set", "--file", "--add", "--remove"])("refuses --clear with %s", async (option) => {
+    const replacePoolAllowlist = vi.fn();
+    const { dependencies } = await fixture(true, fakeClient({ replacePoolAllowlist }));
+    const result = await invoke(["pool-allowlist", ID, "--clear", option, address], dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({
+      ok: false,
+      error: {
+        code: "usage_error",
+        message: expect.stringContaining("--clear cannot be combined"),
+      },
+    });
+    expect(replacePoolAllowlist).not.toHaveBeenCalled();
+  });
+
+  it.each(["path", "stdin"])(
+    "refuses empty allowlist input from %s and points to --clear",
+    async (source) => {
+      const replacePoolAllowlist = vi.fn();
+      const { home, dependencies } = await fixture(true, fakeClient({ replacePoolAllowlist }));
+      const path = join(home, "empty.txt");
+      if (source === "path") await writeFile(path, "");
+      dependencies.readStdin = async () => "";
+      const result = await invoke(
+        ["pool-allowlist", ID, "--file", source === "path" ? path : "-"],
+        dependencies,
+      );
+      expect(result.code).toBe(1);
+      expect(result.value).toMatchObject({
+        ok: false,
+        error: { code: "usage_error", message: expect.stringContaining("Use --clear") },
+      });
+      expect(replacePoolAllowlist).not.toHaveBeenCalled();
+    },
+  );
+
   it("lists invites with metadata in JSON and prints one safe code per human line", async () => {
     const invites = [{ code: "ALPHA234\nforged line", remaining: 1 }];
     const poolInvites = vi.fn(async () => ({ invites }));
@@ -7061,28 +7130,40 @@ describe("pool access commands", () => {
     });
   });
 
-  it("reports lost invite responses with the replay key and without codes", async () => {
-    const createPoolInvites = vi.fn(async () => {
-      throw new TasksClientError("network", codes[0]!);
-    });
+  it("reports lost invite responses with an exact replay command and without codes", async () => {
+    const createPoolInvites = vi
+      .fn<NonNullable<TasksClient["createPoolInvites"]>>()
+      .mockRejectedValueOnce(new TasksClientError("http", codes[0]!, 502))
+      .mockRejectedValueOnce(new TasksClientError("invalid_response", codes[0]!, 200))
+      .mockResolvedValueOnce({ codes });
     const { dependencies } = await fixture(true, fakeClient({ createPoolInvites }));
-    const args = ["pool-invites", ID, "--create", "2"];
+    const args = ["pool-invites", ID, "--create", "2", "--account", "worker"];
+    const command = `vapi task ${args.join(" ")} --idempotency-key ${KEY}`;
     const human = await invoke(args, dependencies, false);
     expect(human.code).toBe(1);
     expect(human.stdout).toEqual([]);
-    expect(human.stderr.join()).toContain(KEY);
+    expect(human.stderr.join()).toContain(command);
     expect(human.stderr.join()).not.toContain(codes[0]);
 
     const json = await invoke(args, dependencies);
     expect(json.code).toBe(1);
-    expect(json.value).toEqual({
+    expect(json.value).toMatchObject({
       ok: false,
       idempotencyKey: KEY,
-      error: {
-        code: "network",
-        message: expect.stringContaining("same count and idempotency key"),
-      },
+      retryCommand: `${command} --json`,
+      error: { code: "invalid_response", message: expect.stringContaining(`${command} --json`) },
     });
     expect(json.stdout.join()).not.toContain(codes[0]);
+
+    const replay = (json.value?.retryCommand as string).split(" ").slice(2);
+    const result = await invoke(
+      replay.filter((argument) => argument !== "--json"),
+      dependencies,
+    );
+    expect(result.code).toBe(0);
+    expect(result.value).toMatchObject({ codes, idempotencyKey: KEY });
+    expect(createPoolInvites.mock.calls).toEqual(
+      Array.from({ length: 3 }, () => [ID, { count: 2 }, { idempotencyKey: KEY }]),
+    );
   });
 });

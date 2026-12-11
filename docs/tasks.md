@@ -72,7 +72,7 @@ vapi task cancel <id> offer|remainder|expire|pool [--json]
 vapi task claim <id> --claimant <addr> [--no-wait] [--timeout 120s] [--json] | <id> [--proof <https-url>...] [--file <path>...] [--note <text>] [--proof-json <file>] [--invite-code <code>] [--account <name>] [--json]
 vapi task pool-claims <id> [--wait [--timeout <duration>]] [--download <dir>] [--account <name>] [--json]
 vapi task pool-claim-file <taskId> <claimId> <fileId> [--out <path>] [--force] [--account <name>] [--json]
-vapi task pool-allowlist <id> [--set <a,b,c> | --file <path|-> | --add <a,b> --remove <a,b>] [--account <name>] [--json]
+vapi task pool-allowlist <id> [--set <a,b,c> | --file <path|-> | --add <a,b> --remove <a,b> | --clear] [--account <name>] [--json]
 vapi task pool-invites <id> [--create <n> [--idempotency-key <uuid>]] [--account <name>] [--json]
 vapi task award <id> [<proposalId>|--worker <addr> [--action request-consent]|--winners a,b,c] [--account <name>] [--json]
 vapi task sign <id> [--action award-consent|split-consent|bump-consent-nonce --index N --to-worker <base-units> --new-nonce N] [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
@@ -310,11 +310,11 @@ When vAPI reports Tasks as unavailable, `post --fund` stops before the task is p
 
 Post an open pool with `--open-check allowlist` or `--open-check invite`. The allowlist and invite codes stay private and never appear in public order terms. An agent link gets `pool_not_found` for these actions. Use the owner's own sign-in or the website.
 
-Read with `vapi task pool-allowlist <id>`, `tasks.pool-allowlist` or the SDK's `tasks.poolAllowlistTask`. Replace the whole list with `--set`, `--file` with one address per line, the MCP tool's `addresses` argument or `tasks.replacePoolAllowlistTask`. CLI `--add` and `--remove` and SDK `tasks.editPoolAllowlistTask` read the current list before replacing it as a whole. Coordinate edits if more than one client manages the list.
+Read with `vapi task pool-allowlist <id>`, `tasks.pool-allowlist` or the SDK's `tasks.poolAllowlistTask`. Replace the whole list with `--set`, `--file` with one address per line, the MCP tool's `addresses` argument or `tasks.replacePoolAllowlistTask`. CLI `--add` and `--remove` and SDK `tasks.editPoolAllowlistTask` read the current list before replacing it as a whole. Use `--clear` on its own to empty the list. An empty file or stdin is an input error. Coordinate edits if more than one client manages the list.
 
 List codes with `vapi task pool-invites <id>`, `tasks.pool-invites` or `tasks.poolInvitesTask`. Use CLI `--create <n>`, MCP `count` or SDK `tasks.createPoolInvitesTask` to create them. Each pool can have up to 5,000 codes in total. The worker passes a code with `vapi task claim <id> --invite-code <code>`. Invite codes are bearer codes, so share them only with intended claimants.
 
-If creating codes times out or loses its connection, reuse the reported key with the same count to retrieve that batch if it was created. Use CLI `--idempotency-key <uuid>` or the SDK's `idempotencyKey`.
+If the invite creation response is lost, incomplete or a server error, reuse the reported key with the same count to retrieve that batch if it was created. The CLI prints the replay command, and MCP returns `retryArgs` with the arguments for the next call. The SDK accepts `idempotencyKey`.
 
 ### Pool results and funding recovery
 

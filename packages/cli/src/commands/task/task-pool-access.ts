@@ -11,7 +11,14 @@ import {
 
 import { UsageError, type parseArguments } from "../../args.js";
 import type { CliDependencies, CliIo } from "../../cli-context.js";
-import { signedIn, taskContext, taskId, taskOutput } from "./task-context.js";
+import {
+  mapTaskError,
+  signedIn,
+  TaskCommandError,
+  taskContext,
+  taskId,
+  taskOutput,
+} from "./task-context.js";
 
 export const TASK_POOL_ACCESS_OPTIONS = {
   "pool-allowlist": ["--set", "--file", "--add", "--remove"],
@@ -45,18 +52,22 @@ export async function taskPoolAccessCommand(
     const add = parsed.one("--add")?.split(",");
     const remove = parsed.one("--remove")?.split(",");
     const edits = add !== undefined || remove !== undefined;
-    if (
-      (set !== undefined && file !== undefined) ||
-      (edits && (set !== undefined || file !== undefined))
-    )
+    const replace = set !== undefined || file !== undefined;
+    const clear = parsed.has("--clear");
+    if (clear && (edits || replace))
+      throw new UsageError("--clear cannot be combined with --set, --file, --add or --remove.");
+    if ((set !== undefined && file !== undefined) || (edits && replace))
       throw new UsageError("Use --set, --file or --add/--remove. These modes cannot be combined.");
 
-    const addresses =
-      file === undefined
+    const addresses = clear
+      ? []
+      : file === undefined
         ? set?.split(",")
         : await readAddresses(file, dependencies.readStdin ?? readProcessStdin);
-    if (addresses?.every((address) => address.trim() === ""))
-      throw new UsageError("Use --set or --file with at least one address.");
+    if (!clear && addresses?.every((address) => address.trim() === ""))
+      throw new UsageError(
+        "Use --set or --file with at least one address. Use --clear to empty the allowlist.",
+      );
 
     const context = await taskContext(parsed, io, dependencies);
     signedIn(context);
@@ -97,7 +108,7 @@ export async function taskPoolAccessCommand(
     throw new UsageError("--create expects an integer from 1 to 5,000.");
 
   const context = await taskContext(parsed, io, dependencies);
-  signedIn(context);
+  const target = signedIn(context);
   if (count === undefined) {
     const { invites } = await poolInvitesTask(context, { id });
     if (json) taskOutput(io, true, context, verb, { invites }, []);
@@ -108,6 +119,22 @@ export async function taskPoolAccessCommand(
     id,
     count: Number(count),
     ...(key === undefined ? {} : { idempotencyKey: key }),
+  }).catch((error: unknown) => {
+    const failure = mapTaskError(error);
+    if (!(failure instanceof TaskCommandError)) throw error;
+    const replayKey = failure.details?.idempotencyKey;
+    if (typeof replayKey !== "string") throw error;
+    const retryCommand = `vapi task pool-invites ${id} --create ${Number(count)} --account ${target.name} --idempotency-key ${replayKey}${json ? " --json" : ""}`;
+    throw new TaskCommandError(
+      failure.code,
+      `${failure.message}\n${retryCommand}`,
+      failure.manifestHash,
+      failure.prefixCode,
+      {
+        ...failure.details,
+        retryCommand,
+      },
+    );
   });
   if (json) {
     taskOutput(io, true, context, verb, { codes, idempotencyKey }, []);

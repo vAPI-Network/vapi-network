@@ -3968,6 +3968,72 @@ describe("pool access tools", () => {
     ]);
   });
 
+  it("rejects a private-key-shaped address with its position and format only", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const { server } = await watchServer({ now: () => new Date(NOW) }, fetch);
+    const rejected = `0x${"12".repeat(32)}`;
+    const result = await server.callTool({
+      name: "tasks.pool-allowlist",
+      arguments: { id: ID, addresses: [address, rejected] },
+    });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).not.toContain(rejected);
+    const { code, message } = JSON.parse(result.content[0]!.text);
+    expect(code).toBe("invalid_input");
+    expect(JSON.parse(message)).toMatchObject([
+      { path: ["addresses", 1], message: "Expected 0x followed by 40 hex digits." },
+    ]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("replays an invite timeout with the reported arguments, body and key", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockRejectedValueOnce(new DOMException("Timed out", "TimeoutError"))
+      .mockResolvedValueOnce(Response.json({ codes: ["BOARD234"] }));
+    const randomUUID = vi.fn(() => key);
+    const { server } = await watchServer({ now: () => new Date(NOW), randomUUID }, fetch);
+    const name = "tasks.pool-invites";
+    const first = await server.callTool({ name, arguments: { id: ID, count: 1 } });
+    expect(first.isError).toBe(true);
+    const error = JSON.parse(first.content[0]!.text);
+    expect(error).toMatchObject({
+      code: "timeout",
+      idempotencyKey: key,
+      retryArgs: { id: ID, wallet: "main", count: 1, idempotencyKey: key },
+    });
+
+    const replay = await server.callTool({ name, arguments: error.retryArgs });
+    expect(replay.isError).toBeUndefined();
+    expect(replay.structuredContent).toEqual({ codes: ["BOARD234"], idempotencyKey: key });
+    expect(
+      fetch.mock.calls.map(([, init]) => [
+        init?.method,
+        init?.body,
+        new Headers(init?.headers).get("Idempotency-Key"),
+      ]),
+    ).toEqual([
+      ["POST", '{"count":1}', key],
+      ["POST", '{"count":1}', key],
+    ]);
+    expect(randomUUID).toHaveBeenCalledOnce();
+  });
+
+  it.each([{ idempotencyKey: key }, { count: 1, idempotencyKey: "bad-key" }])(
+    "rejects an invite key without a count or a valid UUID",
+    async (args) => {
+      const fetch = vi.fn<typeof globalThis.fetch>();
+      const { server } = await watchServer({ now: () => new Date(NOW) }, fetch);
+      const result = await server.callTool({
+        name: "tasks.pool-invites",
+        arguments: { id: ID, ...args },
+      });
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(result.content[0]!.text)).toMatchObject({ code: "invalid_input" });
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
   it("returns pool_not_found with the owner sign-in guidance", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () =>
       Response.json({ error: { code: "pool_not_found" } }, { status: 404 }),

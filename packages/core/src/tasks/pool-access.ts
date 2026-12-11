@@ -8,6 +8,7 @@ import {
   TaskOperationError,
   type TaskOperationContext,
 } from "./operation-support.js";
+import { safeTaskRetryAfter } from "./retry-after.js";
 import { normalizePoolAddresses, poolAllowlistBody, poolInviteCountSchema } from "./types.js";
 
 type PoolAccessContext = Pick<TaskOperationContext, "client" | "signInHint" | "randomUUID">;
@@ -35,7 +36,7 @@ async function poolAccessRequest<T>(
   verb: "pool-allowlist" | "pool-invites",
   route: PoolAccessRoute,
   operation: () => Promise<T>,
-  idempotencyKey?: string,
+  retryArgs?: { id: string; count: number; idempotencyKey: string },
 ): Promise<T> {
   return taskRequest(
     verb,
@@ -52,13 +53,25 @@ async function poolAccessRequest<T>(
               "not_available",
               `${verb} is not available on this server yet.`,
             );
-          if (idempotencyKey && (error.code === "network" || error.code === "timeout"))
+          const status = error.status ?? 0;
+          const ambiguous =
+            error.code === "network" ||
+            error.code === "timeout" ||
+            (status >= 500 && status < 600) ||
+            (error.code === "invalid_response" && status >= 200 && status < 300);
+          if (retryArgs && ambiguous) {
+            const retryAfter = safeTaskRetryAfter(error.retryAfter);
             throw new TaskOperationError(
-              error.code,
-              `Invite codes may or may not have been created. Retry with the same count and idempotency key (${idempotencyKey}) to get the same codes if the request completed, without creating a second batch.`,
+              error.serverCode ?? (error.code === "http" ? `http_${status}` : error.code),
+              `Invite codes may or may not have been created. Retry with the same count (${retryArgs.count}) and idempotency key (${retryArgs.idempotencyKey}) to recover the batch if it was created.`,
               undefined,
-              { idempotencyKey },
+              {
+                idempotencyKey: retryArgs.idempotencyKey,
+                retryArgs,
+                ...(retryAfter === undefined ? {} : { retryAfter }),
+              },
             );
+          }
         }
         throw error;
       }
@@ -133,7 +146,7 @@ export async function createPoolInvitesTask(
         { count: input.count },
         { idempotencyKey },
       ),
-    idempotencyKey,
+    { id: input.id, count: input.count, idempotencyKey },
   );
   return { ...result, idempotencyKey };
 }

@@ -102,11 +102,11 @@ export const createPoolInvitesInputSchema = z.strictObject({ count: poolInviteCo
 /** Validate and normalize the wallet addresses before a pool allowlist write. */
 export function normalizePoolAddresses(addresses: readonly string[]): `0x${string}`[] {
   const unique = new Set<`0x${string}`>();
-  for (const address of addresses) {
+  for (const [index, address] of addresses.entries()) {
     const parsed = addressSchema.safeParse(typeof address === "string" ? address.trim() : address);
     if (!parsed.success)
       throw new TaskInputError(
-        `Invalid allowlist address ${JSON.stringify(address)}. Expected 0x followed by 40 hex digits.`,
+        `Invalid allowlist address at entry ${index + 1}. Expected 0x followed by 40 hex digits.`,
       );
     unique.add(parsed.data);
   }

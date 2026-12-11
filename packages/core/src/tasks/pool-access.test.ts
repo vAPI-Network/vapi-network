@@ -128,11 +128,15 @@ describe("pool access", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("refuses the first invalid address without sending a request", async () => {
+  it("reports the first invalid address position without including the rejected value", async () => {
     const { ctx, fetch } = fixture();
+    const rejected = `0x${"12".repeat(32)}`;
     await expect(
-      replacePoolAllowlistTask(ctx, { ...input, addresses: [A, "0x1", "bogus"] }),
-    ).rejects.toMatchObject({ code: "invalid_input", message: expect.stringContaining('"0x1"') });
+      replacePoolAllowlistTask(ctx, { ...input, addresses: [A, rejected, "bogus"] }),
+    ).rejects.toMatchObject({
+      code: "invalid_input",
+      message: "Invalid allowlist address at entry 2. Expected 0x followed by 40 hex digits.",
+    });
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -216,29 +220,32 @@ describe("pool access", () => {
     });
   });
 
-  it.each(["network", "timeout"])(
-    "returns the original key after a %s failure for explicit replay",
-    async (code) => {
-      const codes = ["BOARD234"];
-      const { ctx, fetch, requests } = fixture(Response.json({ codes }));
-      const connectionError =
-        code === "timeout" ? new DOMException("Timed out", "TimeoutError") : new Error(codes[0]);
-      fetch.mockRejectedValueOnce(connectionError);
-      await expect(createPoolInvitesTask(ctx, { ...input, count: 1 })).rejects.toMatchObject({
-        code,
-        details: { idempotencyKey: KEY },
-        message: expect.stringContaining(`same count and idempotency key (${KEY})`),
-      });
-      expect(fetch).toHaveBeenCalledOnce();
+  it.each([
+    ["network", () => Promise.reject(new Error("Connection lost"))],
+    ["timeout", () => Promise.reject(new DOMException("Timed out", "TimeoutError"))],
+    ["http_502", async () => new Response("Bad Gateway", { status: 502 })],
+    ["invalid_response", async () => new Response('{"codes":', { status: 200 })],
+    ["invalid_response", async () => Response.json({ codes: ["wrong format"] })],
+  ] as const)("replays the same body and key after %s", async (code, loseResponse) => {
+    const codes = ["BOARD234"];
+    const { ctx, fetch, requests } = fixture(Response.json({ codes }));
+    fetch.mockImplementationOnce(loseResponse);
+    const replay = { id: ID, count: 1, idempotencyKey: KEY };
+    await expect(createPoolInvitesTask(ctx, { ...input, count: 1 })).rejects.toMatchObject({
+      code,
+      details: { idempotencyKey: KEY, retryArgs: replay },
+      message: expect.stringContaining("Invite codes may or may not have been created"),
+    });
+    expect(fetch).toHaveBeenCalledOnce();
 
-      await expect(
-        createPoolInvitesTask(ctx, { ...input, count: 1, idempotencyKey: KEY }),
-      ).resolves.toEqual({ codes, idempotencyKey: KEY });
-      expect(requests()).toEqual([
-        request("invites", "POST", { count: 1 }, KEY),
-        request("invites", "POST", { count: 1 }, KEY),
-      ]);
-      expect(ctx.randomUUID).toHaveBeenCalledOnce();
-    },
-  );
+    await expect(createPoolInvitesTask(ctx, replay)).resolves.toEqual({
+      codes,
+      idempotencyKey: KEY,
+    });
+    expect(requests()).toEqual([
+      request("invites", "POST", { count: 1 }, KEY),
+      request("invites", "POST", { count: 1 }, KEY),
+    ]);
+    expect(ctx.randomUUID).toHaveBeenCalledOnce();
+  });
 });

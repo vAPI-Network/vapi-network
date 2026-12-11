@@ -58,6 +58,7 @@ const destructiveTools = [
   "tasks.milestone",
   "tasks.cancel",
   "tasks.claim",
+  "tasks.pool-allowlist",
   "tasks.fund",
   "tasks.release",
   "tasks.refund",
@@ -128,17 +129,17 @@ describe("MCP tool presentation", () => {
     expect(TOOL_PRESENTATION["wallet.use"]?.annotations.destructiveHint).toBe(false);
   });
 
-  it.each(["tasks.pool-allowlist", "tasks.pool-invites"])(
-    "shows %s as a non-destructive write",
-    (name) => {
-      expect(TOOL_PRESENTATION[name]?.annotations).toEqual({
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: false,
-        openWorldHint: false,
-      });
-    },
-  );
+  it.each([
+    ["tasks.pool-allowlist", true],
+    ["tasks.pool-invites", false],
+  ] as const)("marks %s as a write with destructive hint %s", (name, destructiveHint) => {
+    expect(TOOL_PRESENTATION[name]?.annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint,
+      idempotentHint: false,
+      openWorldHint: false,
+    });
+  });
 
   it("gives each deprecated alias its target's title and hints", () => {
     for (const [alias, target] of Object.entries(aliases)) {
