@@ -265,6 +265,7 @@ export async function startAccountLink(args: StartAccountLinkArgs): Promise<Acco
       exclude: args.account,
       ...(args.fetchImpl === undefined ? {} : { fetchImpl: args.fetchImpl }),
       ...(args.now === undefined ? {} : { now: args.now }),
+      ...(args.signal === undefined ? {} : { signal: args.signal }),
     });
     const perDayCapUsd = formatUsdc(
       BigInt(args.store.resolve({ name: args.account }).entry.spendCaps.perDayAtomic),

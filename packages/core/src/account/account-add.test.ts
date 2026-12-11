@@ -281,6 +281,38 @@ describe("createAccount", () => {
 });
 
 describe("addAccount", () => {
+  it("stops linking when the caller aborts the trusted bearer refresh", async () => {
+    const { store, secrets } = await initializedStore();
+    await linkMainAccount(store, secrets);
+    const caller = new AbortController();
+    const startDeviceLink = vi.fn(async () => deviceStart());
+    const fetchImpl = vi.fn<typeof fetch>(async () => {
+      caller.abort(new Error("Stop linking"));
+      return Response.json({ access_token: "refreshed-access", expires_in: 3600 });
+    });
+
+    const result = await addAccount({
+      store,
+      secrets,
+      name: "research",
+      apiBase: API_BASE,
+      env: {},
+      hostname: "Test Host",
+      now: () => 3_600_000,
+      signal: caller.signal,
+      fetchImpl,
+      startDeviceLink,
+    });
+
+    expect(result).toMatchObject({
+      created: true,
+      linked: false,
+      linkError: "The vAPI agent token refresh was cancelled.",
+    });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(startDeviceLink).not.toHaveBeenCalled();
+  }, 2_000);
+
   it("passes the trusted bearer and per-day cap as the router allowance", async () => {
     const { store, secrets } = await initializedStore();
     await linkMainAccount(store, secrets);
