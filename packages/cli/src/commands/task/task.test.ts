@@ -909,6 +909,27 @@ describe("pool claim cutoff and evidence", () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
+  it("shows each bulk download refusal code and escaped message in JSON and stderr", async () => {
+    const code = "pool_review_forbidden";
+    const hostedMessage = "Review permission is required.\nSwitch wallets.";
+    const message = String.raw`Review permission is required.\nSwitch wallets.`;
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === path)
+        return Response.json({ workOrderId: ID, claims: [{ ...claim, media: [media] }] });
+      expect(url.pathname).toBe(mediaPath);
+      return Response.json({ error: { code, message: hostedMessage } }, { status: 403 });
+    });
+    const { dependencies, home } = await transport(fetchImpl);
+    const args = ["pool-claims", ID, "--download", join(home, "review")];
+    const json = await invoke(args, dependencies);
+    expect(json.code).toBe(1);
+    expect(json.value).toMatchObject({ ok: false, downloads: [{ error: { code, message } }] });
+    const human = await invoke(args, dependencies, false);
+    expect(human.code).toBe(1);
+    expect(human.stderr).toContain(`${claimId} / ${fileId}: ${code}: ${message}`);
+  });
+
   it("uses fresh links in bulk, skips existing verified files, and continues after errors", async () => {
     const badId = "66666666-6666-4666-8666-666666666666";
     const lastId = "77777777-7777-4777-8777-777777777777";
