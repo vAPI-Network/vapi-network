@@ -29,6 +29,9 @@ sentence under it is the summary shown on the
 
 ### Fixed
 
+- `vapi router chat`, SDK `routerChat` and MCP `router.chat` switch to the Router balance whenever the Router reports the Compute allowance's budget as used up, whatever the wording or HTTP status. They read LiteLLM's `budget_exceeded` error type and keep the older wording check for plain-text answers. A rate limit still does not touch the balance.
+- When that retry on the Router balance also fails, for example because the model's provider is unavailable, the error now says the balance was tried.
+
 - `vapi logout` and `auth.unlink` report `revocationConfirmed` separately from local removal. If vAPI cannot confirm revocation, check your account and remove the link there. Experimental `vapi agent revoke` reports the same outcome in `revoked`.
 
 - Confirmed Tasks V2 steps and completed recoveries keep their outcome when the status refresh fails. Results include `statusRefreshed: false`.
