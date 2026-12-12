@@ -466,7 +466,8 @@ export function createVapiServer(options: VapiServerOptions = {}) {
   }
   const account = options.account;
   const config = options.config;
-  const secrets = options.secretStore ?? secretStore();
+  const secrets =
+    options.secretStore ?? secretStore({ home: options.store?.home, env: options.env });
   const session = new WalletSession({
     account,
     store: options.store,

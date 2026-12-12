@@ -128,7 +128,7 @@ export async function createVapiClient(options: VapiClientOptions = {}): Promise
   const paths = getVapiPaths(home);
   const requestedName = typeof options.account === "string" ? options.account : options.wallet;
   const injected = typeof options.account === "object" ? options.account : undefined;
-  const secrets = options.secretStore ?? createSecretStore();
+  const secrets = options.secretStore ?? createSecretStore({ home, env });
   const docs = docsNamespace(options.fetch, env);
   const [config, wallets] = await Promise.all([
     loadConfig(paths.config, env),

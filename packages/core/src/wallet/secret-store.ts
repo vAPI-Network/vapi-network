@@ -81,7 +81,7 @@ export type SecretStoreRunner = (
 export type { SecretStore } from "./secret-store-type.js";
 
 export type SecretStoreOptions = {
-  /** The vAPI home whose secret-store pin decides the backend. Defaults to getVapiPaths().directory. */
+  /** The vAPI home whose secret-store pin decides the backend. Defaults to `env`'s VAPI_HOME, then getVapiPaths().directory. */
   home?: string | undefined;
   /** Defaults to `process.platform`. */
   platform?: NodeJS.Platform | undefined;
@@ -104,8 +104,8 @@ type HomeSecretStore = SecretStore & {
  * and watch for the pin so references opened before vault creation stay usable.
  */
 export function secretStore(options: SecretStoreOptions = {}): SecretStore {
-  const home = options.home ?? getVapiPaths().directory;
   const env = options.env ?? process.env;
+  const home = options.home ?? getVapiPaths(env.VAPI_HOME?.trim() || undefined).directory;
   const backend = readSecretBackendPin(home);
   let osStore: SecretStore | undefined;
   const os = () => (osStore ??= osSecretStore(options));

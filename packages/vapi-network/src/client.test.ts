@@ -6,13 +6,18 @@ import {
   BASE_MAINNET_CAIP2,
   VAULT_LOCKED_MESSAGE,
   VAULT_SESSION_ACCOUNT,
+  FILE_SECRET_STORE_PASSWORD_ENV,
   WalletStore,
+  createFileSecretStore,
   createKeystoreFromPrivateKey,
   drainCeilingSweeps,
+  fileSecretStore,
   getDefaultConfig,
   getVapiPaths,
   lockVault,
   protectVault,
+  secretBackendPath,
+  secretsFilePath,
   unlockProtectedVault,
   writeAgentProfile,
   type AgentLink,
@@ -227,6 +232,33 @@ describe("createVapiClient", () => {
       apiKey: ROUTER_KEY,
     });
     expect(client.wallet).toMatchObject({ name: "main", address: account.address, owner: OWNER });
+  });
+
+  it("reads its secrets from the home it was given, not the process home", async () => {
+    const home = await registryHome({ link: agentLink() });
+    const account = await externalAccount(home);
+    const processHome = await temporaryHome();
+    const env = { [FILE_SECRET_STORE_PASSWORD_ENV]: "file store password for tests" };
+    // Both homes keep their secrets in the encrypted file; only the given one holds the key.
+    for (const directory of [home, processHome]) {
+      await writeFile(secretBackendPath(directory), JSON.stringify({ v: 1, backend: "file" }));
+      await createFileSecretStore({ path: secretsFilePath(directory), env });
+    }
+    await fileSecretStore({ path: secretsFilePath(home), env }).set(
+      agentSecretAccounts("main").routerStake,
+      ROUTER_KEY,
+    );
+    vi.stubEnv("VAPI_HOME", processHome);
+    vi.stubEnv(FILE_SECRET_STORE_PASSWORD_ENV, env[FILE_SECRET_STORE_PASSWORD_ENV]);
+    try {
+      const client = await createVapiClient({ account, home, env });
+      await expect(client.router.openai()).resolves.toEqual({
+        baseURL: "https://router.example/gateway/v1",
+        apiKey: ROUTER_KEY,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("returns typed stake status for the selected linked wallet", async () => {
