@@ -614,7 +614,8 @@ export function createTasksTools(options: TasksToolsOptions) {
             wallet: selected.name,
             baseUrl: options.apiBase,
             signInHint,
-            fetchImpl: guardedFetch,
+            // Never the caller-bounded fetch: a token refresh cut off mid-request ends the link.
+            fetchImpl: options.fetchImpl,
             now: () => now().getTime(),
           })
         : undefined;

@@ -665,11 +665,17 @@ describe("vapi whoami and logout", () => {
       }),
     ).toBe(0);
     expect(JSON.parse(json.stdout[0]!)).toMatchObject({ status: "revoked" });
+    // The first run kept vAPI's invalid_grant locally, so the second sends nothing with the dead link.
     expect(
       fetchImpl.mock.calls.filter(
         ([input]) => String(input) === "https://api.vapinetwork.ai/api/agents/self",
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
+    expect(
+      fetchImpl.mock.calls.filter(
+        ([input]) => String(input) === "https://api.vapinetwork.ai/oauth/token",
+      ),
+    ).toHaveLength(1);
     expectNoSecrets(allOutput(json));
   });
 

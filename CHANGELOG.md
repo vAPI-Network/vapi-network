@@ -35,6 +35,8 @@ sentence under it is the summary shown on the
 
 - `vapi router chat`, SDK `routerChat` and MCP `router.chat` switch to the Router balance whenever the Router reports the Compute allowance's budget as used up, whatever the wording or HTTP status. They read LiteLLM's `budget_exceeded` error type and keep the older wording check for plain-text answers. A rate limit still does not touch the balance.
 - When that retry on the Router balance also fails, for example because the model's provider is unavailable, the error now says the balance was tried.
+- An agent token refresh is no longer cut off when its caller gives up. vAPI rotates the refresh token as soon as it receives the request, so a refresh that was aborted by a caller's deadline or cancellation, including the `vapi code` launch check and MCP `tasks.watch`, could leave the agent with a used token and end its link on the next refresh. The request now runs to completion and stores the new pair; the caller still stops waiting at its own deadline. Concurrent callers in one process share one refresh, a refresh never runs under the lock of a client that was relinked meanwhile, and a refresh that has not answered within two minutes is ended.
+- Once vAPI answers a refresh with `invalid_grant`, the client keeps that answer locally and stops sending the revoked refresh token; later requests report the revoked link until `vapi login` links it again.
 
 - `vapi logout` and `auth.unlink` report `revocationConfirmed` separately from local removal. If vAPI cannot confirm revocation, check your account and remove the link there. Experimental `vapi agent revoke` reports the same outcome in `revoked`.
 

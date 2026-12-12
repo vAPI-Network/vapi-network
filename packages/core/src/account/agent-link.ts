@@ -83,6 +83,14 @@ const AGENT_REVOCATION_TIMEOUT_MS = 10_000;
 /** How long starting a link may take, nonce and device authorization together. */
 const START_DEVICE_LINK_TIMEOUT_MS = 20_000;
 const AGENT_TOKEN_REFRESH_TIMEOUT_MS = 20_000;
+/**
+ * The only limit on a refresh request itself. The server rotates the refresh
+ * token as soon as it receives the request, so a client that hangs up keeps a
+ * token whose next use revokes the link. Callers stop waiting at their own
+ * deadline; the request runs on until it answers or this limit, which stays
+ * well below the five minutes after which a credential lock counts as stale.
+ */
+const AGENT_TOKEN_REFRESH_HARD_LIMIT_MS = 120_000;
 const AGENT_TOKEN_REFRESH = "agent token refresh";
 
 export function validateAgentLinkLabel(label: string): void {
@@ -636,7 +644,6 @@ async function resolveAgentAccessToken(
   args: Parameters<typeof agentAccessToken>[0],
   options: { rejectedAccessToken?: string; revocation?: AbortController | undefined },
 ): Promise<string> {
-  const revocationSignal = options.revocation?.signal;
   await args.wallets.reload();
   const link = args.wallets.entry(args.wallet)?.link;
   if (link === undefined || !args.secrets.available) throw notLinkedError();
@@ -648,7 +655,88 @@ async function resolveAgentAccessToken(
     return tokens.accessToken;
   }
 
-  return await withAgentCredentialLock(args.wallets, link.clientId, async () => {
+  if (options.revocation !== undefined) {
+    return await refreshAgentTokens(args, link.clientId, options, {
+      timeoutMs: args.timeoutMs ?? AGENT_TOKEN_REFRESH_TIMEOUT_MS,
+      signal: args.signal,
+      controller: options.revocation,
+    });
+  }
+  const shared = sharedRefresh(args, link.clientId, options.rejectedAccessToken);
+  return await withAgentDeadline(
+    AGENT_TOKEN_REFRESH,
+    args.timeoutMs ?? AGENT_TOKEN_REFRESH_TIMEOUT_MS,
+    async () => await shared,
+    { signal: args.signal },
+  );
+}
+
+const inFlightRefreshes = new Map<string, Promise<string>>();
+
+/**
+ * One refresh per agent in this process, shared by every caller whatever made
+ * it refresh, and detached from each: a caller that aborts or times out only
+ * stops waiting for it. A caller whose access token was rejected and who gets
+ * that same token back from a shared refresh starts a forced one after it.
+ */
+function sharedRefresh(
+  args: Parameters<typeof agentAccessToken>[0],
+  clientId: string,
+  rejectedAccessToken: string | undefined,
+): Promise<string> {
+  const key = [args.wallets.registryPath, clientId, args.wallet].join("\0");
+  const running = inFlightRefreshes.get(key);
+  if (running !== undefined) {
+    const joined = running.then((token) =>
+      rejectedAccessToken !== undefined && token === rejectedAccessToken
+        ? sharedRefresh(args, clientId, rejectedAccessToken)
+        : token,
+    );
+    // A caller that gave up before it waited never handles this promise.
+    void joined.catch(() => undefined);
+    return joined;
+  }
+  const refresh: Promise<string> = refreshAgentTokens(
+    args,
+    clientId,
+    rejectedAccessToken === undefined ? {} : { rejectedAccessToken },
+    { timeoutMs: AGENT_TOKEN_REFRESH_HARD_LIMIT_MS, unrefTimer: true },
+  ).finally(() => {
+    // Removed before anyone sees the result, so a forced follow-up starts fresh.
+    if (inFlightRefreshes.get(key) === refresh) inFlightRefreshes.delete(key);
+  });
+  inFlightRefreshes.set(key, refresh);
+  void refresh.catch(() => undefined);
+  return refresh;
+}
+
+/**
+ * Whether a request is the agent token refresh. A transport wrapper that adds a
+ * caller's deadline or cancellation must leave this request alone: vAPI rotates
+ * the refresh token when it receives it, so cutting it off ends the link.
+ */
+export function isAgentTokenRequest(input: RequestInfo | URL): boolean {
+  try {
+    return new URL(input instanceof Request ? input.url : input).pathname === "/oauth/token";
+  } catch {
+    return false;
+  }
+}
+
+async function refreshAgentTokens(
+  args: Parameters<typeof agentAccessToken>[0],
+  clientId: string,
+  options: { rejectedAccessToken?: string; revocation?: AbortController | undefined },
+  deadline: {
+    timeoutMs: number;
+    signal?: AbortSignal | undefined;
+    controller?: AbortController | undefined;
+    unrefTimer?: boolean;
+  },
+): Promise<string> {
+  const revocationSignal = options.revocation?.signal;
+  const now = args.now ?? Date.now;
+  return await withAgentCredentialLock(args.wallets, clientId, async () => {
     revocationSignal?.throwIfAborted();
     const { currentLink, currentAccounts, current } = await withCredentialPublishLock(
       args.wallets,
@@ -672,13 +760,22 @@ async function resolveAgentAccessToken(
     if (options.rejectedAccessToken === undefined && current.expiresAt - 60_000 > now()) {
       return current.accessToken;
     }
+    // A relink to another client landed while this waited for the old client's
+    // lock. Its tokens belong to the new client's lock; never refresh them here.
+    if (currentLink.clientId !== clientId) {
+      throw httpError("The agent link changed during the token refresh. Retry the request.");
+    }
 
     const refreshToken = current.refreshToken;
-    if (refreshToken === undefined) throw notLinkedError();
+    if (refreshToken === undefined) {
+      throw current.revoked
+        ? new AgentLinkError("not_linked", AGENT_LINK_REVOKED_MESSAGE)
+        : notLinkedError();
+    }
 
     const { response, payload } = await withAgentDeadline(
       AGENT_TOKEN_REFRESH,
-      args.timeoutMs ?? AGENT_TOKEN_REFRESH_TIMEOUT_MS,
+      deadline.timeoutMs,
       async (signal) => {
         const response = await safeFetch(
           args.fetchImpl ?? publicFetch,
@@ -696,10 +793,15 @@ async function resolveAgentAccessToken(
         );
         return { response, payload: await responseRecord(response) };
       },
-      { signal: args.signal, controller: options.revocation },
+      {
+        signal: deadline.signal,
+        controller: deadline.controller,
+        ...(deadline.unrefTimer === undefined ? {} : { unrefTimer: deadline.unrefTimer }),
+      },
     );
     if (!response.ok) {
       if (response.status === 400 && stringField(payload, "error") === "invalid_grant") {
+        await rememberRevokedLink(args, currentAccounts.tokens, current);
         throw new AgentLinkError("not_linked", AGENT_LINK_REVOKED_MESSAGE);
       }
       throw httpError("The vAPI agent token refresh failed.");
@@ -731,6 +833,40 @@ async function resolveAgentAccessToken(
       return refreshed.accessToken;
     });
   });
+}
+
+/**
+ * Keeps a revoked link's answer locally: the stored pair becomes an expired,
+ * non-refreshable access token, so later checks report not_linked without
+ * sending the revoked refresh token again. vapi login replaces it.
+ */
+async function rememberRevokedLink(
+  args: Parameters<typeof agentAccessToken>[0],
+  account: string,
+  sent: ParsedAgentTokens,
+): Promise<void> {
+  await withCredentialPublishLock(args.wallets, args.wallet, async () => {
+    const stored = parseTokens(await safeGetSecret(args.secrets, account));
+    // A login or another refresh that wrote since then wins.
+    if (
+      stored === undefined ||
+      stored.refreshToken !== sent.refreshToken ||
+      stored.accessToken !== sent.accessToken
+    ) {
+      return;
+    }
+    await safeSetSecret(
+      args.secrets,
+      account,
+      JSON.stringify({
+        accessToken: stored.accessToken,
+        refreshable: false,
+        revoked: true,
+        expiresAt: 0,
+        scopes: stored.scopes,
+      }),
+    );
+  }).catch(() => undefined);
 }
 
 async function withAgentDeadline<T>(
@@ -942,7 +1078,11 @@ async function safeRemoveSecret(secrets: SecretStore, account: string): Promise<
   }
 }
 
-type ParsedAgentTokens = Omit<AgentTokens, "refreshToken"> & { refreshToken?: string };
+type ParsedAgentTokens = Omit<AgentTokens, "refreshToken"> & {
+  refreshToken?: string;
+  /** vAPI answered a refresh with invalid_grant; see rememberRevokedLink. */
+  revoked?: true;
+};
 
 function parseTokens(value: string | undefined): ParsedAgentTokens | undefined {
   if (value === undefined) return undefined;
@@ -970,6 +1110,7 @@ function parseTokens(value: string | undefined): ParsedAgentTokens | undefined {
   return {
     accessToken,
     ...(refreshToken === undefined ? {} : { refreshToken }),
+    ...(refreshToken === undefined && parsed.revoked === true ? { revoked: true as const } : {}),
     expiresAt,
     scopes: scopes as string[],
   };

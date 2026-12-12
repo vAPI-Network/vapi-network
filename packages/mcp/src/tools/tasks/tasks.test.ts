@@ -810,7 +810,7 @@ describe("bounded task watch", () => {
     expect(events).toHaveBeenCalledOnce();
   });
 
-  it("bounds pending sign-in refresh and starts no poll after timeout", async () => {
+  it("stops waiting for a pending sign-in refresh, lets it finish and starts no poll after timeout", async () => {
     const clock = fakeClock();
     const started = deferred<AbortSignal>();
     const refresh = deferred<Response>();
@@ -838,7 +838,8 @@ describe("bounded task watch", () => {
     expect(await result).toMatchObject({
       structuredContent: { events: [], nextCursor: 0, timedOut: true },
     });
-    expect(signal.aborted).toBe(true);
+    // The watch gave up, but the refresh request itself must run on and store its pair.
+    expect(signal.aborted).toBe(false);
     expect(events).not.toHaveBeenCalled();
     refresh.resolve(
       Response.json({
@@ -849,7 +850,12 @@ describe("bounded task watch", () => {
         scope: "tasks",
       }),
     );
-    await Promise.resolve();
+    await vi.waitFor(async () =>
+      expect(JSON.parse((await secrets.get(agentSecretAccounts("main").tokens))!)).toMatchObject({
+        accessToken: "refreshed",
+        refreshToken: "next",
+      }),
+    );
     expect(events).not.toHaveBeenCalled();
   });
 
