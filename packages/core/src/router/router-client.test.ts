@@ -338,7 +338,7 @@ describe("Router credential publish exclusion", () => {
       () => undefined,
       (error: unknown) => error,
     );
-    let logout: Promise<void> | undefined;
+    let logout: ReturnType<typeof forgetAgentLink> | undefined;
     try {
       await response.arrived;
       logout = forgetAgentLink({ ...deps, wallets: competing });
@@ -470,7 +470,7 @@ describe("Router credential publish exclusion", () => {
       () => undefined,
       (error: unknown) => error,
     );
-    let logout: Promise<void> | undefined;
+    let logout: ReturnType<typeof forgetAgentLink> | undefined;
     try {
       await response.arrived;
       logout = forgetAgentLink({ ...deps, wallets: competing });

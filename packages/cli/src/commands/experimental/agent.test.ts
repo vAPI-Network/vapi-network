@@ -16,7 +16,6 @@ import {
 } from "@vapi-network/core";
 import {
   AGENT_LINK_REVOKED_MESSAGE,
-  AgentLinkError,
   type DeviceLinkStart,
   type LinkResult,
   type forgetAgentLink,
@@ -1683,7 +1682,7 @@ describe("vapi agent lifecycle", () => {
     expect(await readAgentProfile(home, "researcher")).toMatchObject({ paused: false });
   });
 
-  it("revokes the link, removes the profile, keeps the wallet, and prints the sweep hint", async () => {
+  it("reports missing confirmation, removes the profile, keeps the wallet, and prints the sweep hint", async () => {
     const home = await homeWithAgent();
     const store = await WalletStore.open(home);
     await store.setLink("researcher", linkedAgent());
@@ -1711,6 +1710,7 @@ describe("vapi agent lifecycle", () => {
     expect(retained.has("researcher")).toBe(true);
     expect(retained.entry("researcher")?.link).toBeUndefined();
     expect(captured.stdout).toEqual([
+      "The link may still show in your vAPI account; remove it there.",
       `The wallet researcher still holds $2.5. Send it back with vapi sweep ${OWNER} --account researcher.`,
     ]);
   });
@@ -1920,7 +1920,7 @@ describe("vapi agent lifecycle", () => {
     const home = await homeWithAgent();
     const store = await WalletStore.open(home);
     await store.setLink("researcher", linkedAgent());
-    const forget = vi.fn<typeof forgetAgentLink>(async () => undefined);
+    const forget = vi.fn<typeof forgetAgentLink>(async () => true);
     const captured = captureIo();
 
     expect(
@@ -1942,20 +1942,20 @@ describe("vapi agent lifecycle", () => {
     ]);
   });
 
-  it("removes the profile even when the link was already revoked remotely", async () => {
+  it("removes the profile without claiming an unconfirmed revocation", async () => {
     const home = await homeWithAgent();
     const store = await WalletStore.open(home);
     await store.setLink("researcher", linkedAgent());
-    const forget = vi.fn<typeof forgetAgentLink>(async () => {
-      throw new AgentLinkError("not_linked", AGENT_LINK_REVOKED_MESSAGE);
-    });
+    const forget = vi.fn<typeof forgetAgentLink>(async () => false);
+    const captured = captureIo();
 
     expect(
-      await runCli(["agent", "revoke", "researcher"], captureIo().io, {
+      await runCli(["agent", "revoke", "researcher", "--json"], captured.io, {
         ...createDependencies(),
         agentLink: { forgetAgentLink: forget },
       }),
-    ).toBe(1);
+    ).toBe(0);
+    expect(JSON.parse(onlyStdout(captured))).toMatchObject({ revoked: false, walletKept: true });
     await expect(readAgentProfile(home, "researcher")).rejects.toThrow("No agent named researcher");
   });
 

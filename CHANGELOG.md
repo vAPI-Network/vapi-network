@@ -12,7 +12,13 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Breaking
+
+- `forgetAgentLink` now returns `Promise<boolean>` instead of `Promise<void>`. A rejected or expired sign-in during logout now returns `false` after local cleanup.
+
 ### Added
+
+- MCP `auth.unlink` removes one wallet's local credentials and stops its pending approval in the current server.
 
 - `vapi task pool-allowlist` and MCP `tasks.pool-allowlist` read or replace a pool's private allowlist. SDK: `tasks.poolAllowlistTask`, `tasks.replacePoolAllowlistTask` and `tasks.editPoolAllowlistTask`.
 - `vapi task pool-invites` and MCP `tasks.pool-invites` list or create bearer invite codes. SDK: `tasks.poolInvitesTask` and `tasks.createPoolInvitesTask`. Both pool access commands require the poster's own sign-in. Agent links cannot manage allowlists or invites yet.
@@ -22,6 +28,8 @@ sentence under it is the summary shown on the
 - `vapi publish revise <slug>` returns a rejected Call listing to draft.
 
 ### Fixed
+
+- `vapi logout` and `auth.unlink` report `revocationConfirmed` separately from local removal. If vAPI cannot confirm revocation, check your account and remove the link there. Experimental `vapi agent revoke` reports the same outcome in `revoked`.
 
 - Confirmed Tasks V2 steps and completed recoveries keep their outcome when the status refresh fails. Results include `statusRefreshed: false`.
 - Tasks commands such as `vapi task propose`, `vapi task claim`, and `vapi task award`, and the corresponding `tasks.*` MCP tools, keep the server's code and message on a coded HTTP 403. The SDK exposes the code in `TaskOperationError.code`. An uncoded refusal can still ask for sign-in with `not_signed_in`. Follow the hosted message for `provider_owner_wallet_required`, which can ask for either the owner wallet or an agent link.

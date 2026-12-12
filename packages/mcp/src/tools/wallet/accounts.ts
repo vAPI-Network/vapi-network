@@ -1,7 +1,8 @@
 import {
   AccountCapsRaiseError,
   activeAgentMarker,
-  addAccount,
+  createAccount,
+  startAccountLink,
   appendAudit,
   formatCeilingUsd,
   formatUsdc,
@@ -15,9 +16,11 @@ import {
   type WalletName,
   type WalletStore,
 } from "@vapi-network/core";
+import { pollDeviceLink, saveAgentLink } from "@vapi-network/core/agent-link";
 import { z } from "zod";
 
 import type { WalletSession } from "../../wallet-session.js";
+import type { LinkApprovals } from "./link-approvals.js";
 
 const NO_STORE_MESSAGE =
   "No wallet store is available on this machine, so accounts cannot be changed. Run vapi setup.";
@@ -134,6 +137,7 @@ export type AccountsToolOverrides = {
 
 export type AccountsToolsOptions = AccountsToolOverrides & {
   session: WalletSession;
+  approvals: LinkApprovals;
   secrets: SecretStore;
   wallets?: WalletStore | undefined;
   fetchImpl: typeof fetch;
@@ -172,39 +176,7 @@ export function createAccountsTools(options: AccountsToolsOptions): {
   const pending = new Map<WalletName, PublicLink>();
   const starting = new Map<WalletName, Promise<AccountAddResult>>();
 
-  const start = async (input: {
-    name: string;
-    caps?: { perCallUsd?: number; perDayUsd?: number };
-    routerAllowanceUsd?: number;
-    link?: boolean;
-  }): Promise<AccountAddResult> => {
-    const wallets = requireWalletStore(options.wallets ?? options.session.store);
-    const result = await addAccount({
-      store: wallets,
-      secrets: options.secrets,
-      name: input.name,
-      existing: "return",
-      apiBase: options.apiBase,
-      fetchImpl: options.fetchImpl,
-      ...(options.signal === undefined ? {} : { signal: options.signal }),
-      ...(options.scopes === undefined ? {} : { scopes: options.scopes }),
-      ...(input.caps === undefined ? {} : { caps: input.caps }),
-      ...(input.routerAllowanceUsd === undefined
-        ? {}
-        : { routerAllowanceUsd: input.routerAllowanceUsd }),
-      ...(input.link === undefined ? {} : { link: input.link }),
-      ...(options.env === undefined ? {} : { env: options.env }),
-      ...(options.configPath === undefined ? {} : { configPath: options.configPath }),
-      ...(options.hostname === undefined ? {} : { hostname: options.hostname }),
-      ...(options.now === undefined ? {} : { now: options.now }),
-      ...(options.sleep === undefined ? {} : { sleep: options.sleep }),
-      ...(options.startDeviceLink === undefined
-        ? {}
-        : { startDeviceLink: options.startDeviceLink }),
-      ...(options.pollDeviceLink === undefined ? {} : { pollDeviceLink: options.pollDeviceLink }),
-      ...(options.saveAgentLink === undefined ? {} : { saveAgentLink: options.saveAgentLink }),
-    });
-
+  const recordCreation = async (result: AccountAddResult): Promise<AccountAddResult> => {
     if (result.created) {
       const marker = activeAgentMarker(options.env ?? process.env);
       await appendAudit(options.session.home, {
@@ -215,25 +187,81 @@ export function createAccountsTools(options: AccountsToolsOptions): {
         detail: "mcp accounts.add",
       });
     }
-
-    if (result.link !== undefined && result.completion !== undefined) {
-      pending.set(result.account, result.link);
-      void result.completion.then(
-        () => {
-          if (pending.get(result.account) === result.link) pending.delete(result.account);
-        },
-        () => {
-          if (pending.get(result.account) === result.link) pending.delete(result.account);
-        },
-      );
-    }
     return result;
+  };
+
+  const start = async (input: {
+    name: string;
+    caps?: { perCallUsd?: number; perDayUsd?: number };
+    routerAllowanceUsd?: number;
+    link?: boolean;
+  }): Promise<AccountAddResult> => {
+    const wallets = requireWalletStore(options.wallets ?? options.session.store);
+    const account = await createAccount({
+      store: wallets,
+      name: input.name,
+      existing: "return",
+      ...(input.caps === undefined ? {} : { caps: input.caps }),
+    });
+    if (!account.created || input.link === false) {
+      return await recordCreation({
+        ...account,
+        linked: wallets.entry(account.account)?.link !== undefined,
+        autoApproved: false,
+      });
+    }
+    return await options.approvals.run(account.account, async (approval) => {
+      const result = {
+        ...account,
+        ...(await startAccountLink({
+          store: wallets,
+          secrets: options.secrets,
+          account: account.account,
+          apiBase: options.apiBase,
+          fetchImpl: options.fetchImpl,
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+          ...(options.scopes === undefined ? {} : { scopes: options.scopes }),
+          ...(input.routerAllowanceUsd === undefined
+            ? {}
+            : { routerAllowanceUsd: input.routerAllowanceUsd }),
+          ...(options.env === undefined ? {} : { env: options.env }),
+          ...(options.configPath === undefined ? {} : { configPath: options.configPath }),
+          ...(options.hostname === undefined ? {} : { hostname: options.hostname }),
+          ...(options.now === undefined ? {} : { now: options.now }),
+          ...(options.sleep === undefined ? {} : { sleep: options.sleep }),
+          ...(options.startDeviceLink === undefined
+            ? {}
+            : { startDeviceLink: options.startDeviceLink }),
+          pollDeviceLink: (args) =>
+            (options.pollDeviceLink ?? pollDeviceLink)({
+              ...args,
+              stopSignal: approval.stopSignal,
+            }),
+          saveAgentLink: (args) => approval.save(options.saveAgentLink ?? saveAgentLink, args),
+        })),
+      };
+
+      if (result.link !== undefined && result.completion !== undefined) {
+        pending.set(result.account, result.link);
+        void result.completion.then(
+          () => {
+            if (pending.get(result.account) === result.link) pending.delete(result.account);
+          },
+          () => {
+            if (pending.get(result.account) === result.link) pending.delete(result.account);
+          },
+        );
+      }
+      return { value: recordCreation(result), completion: result.completion };
+    });
   };
 
   return {
     async add(input) {
       if ((options.wallets ?? options.session.store) === undefined) return noStoreResult();
       const name = walletNameSchema.parse(input.name);
+      if (input.link !== false && options.approvals.isUnlinking(name))
+        return errorResult("Wait for the current unlink to finish.");
       let operation = starting.get(name);
       if (operation === undefined) {
         operation = start(input);

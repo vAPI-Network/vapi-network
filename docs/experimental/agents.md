@@ -10,9 +10,9 @@ Agents is live on production. Link accounts and set each agent's daily Router al
 | `vapi agent show <name>`         | None                                                                                                                                                                                                                                               | Prints the agent's spend policy, caps and tools                                                                  |
 | `vapi agent pause <name>`        | None                                                                                                                                                                                                                                               | Stops future runs until the agent is resumed                                                                     |
 | `vapi agent resume <name>`       | None                                                                                                                                                                                                                                               | Allows a paused agent to run again                                                                               |
-| `vapi agent revoke <name>`       | None                                                                                                                                                                                                                                               | Revokes the link and removes the profile, but keeps its wallet                                                   |
+| `vapi agent revoke <name>`       | None                                                                                                                                                                                                                                               | Removes the profile, keeps its wallet and reports whether vAPI confirmed revocation                              |
 | `vapi login`                     | `--account <name>`, `--label <name>`, `--publish`, `--no-browser`                                                                                                                                                                                  | Links the local agent wallet to your vAPI account                                                                |
-| `vapi logout`                    | `--account <name>`                                                                                                                                                                                                                                 | Removes the selected wallet's agent link and stored credentials                                                  |
+| `vapi logout`                    | `--account <name>`                                                                                                                                                                                                                                 | Removes the wallet's local credentials and reports whether vAPI confirmed revocation                             |
 | `vapi whoami`                    | `--account <name>`                                                                                                                                                                                                                                 | Shows the chosen wallet's owner link and permissions, whether the link is live, and its ERC-8004 agent identity. |
 
 ## Task policy
@@ -101,7 +101,8 @@ vapi agent resume researcher
 
 To wind it down, pause it, sweep any remaining USDC to your owner address, then
 revoke the owner link. Revocation removes the agent profile but keeps the empty
-wallet on disk.
+wallet on disk. If `--json` reports `revoked: false`, check your vAPI account
+and remove the link there if it still appears.
 
 ```bash
 vapi agent pause researcher

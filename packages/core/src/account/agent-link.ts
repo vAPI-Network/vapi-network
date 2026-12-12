@@ -2,13 +2,14 @@ import { createHash } from "node:crypto";
 import { mkdir, open, stat, unlink } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { dirname } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { createSiweMessage } from "viem/siwe";
 
 import { FileLockedError } from "../atomic-file.js";
 import { appendAudit } from "../audit.js";
 import { isAlreadyExists } from "../errno.js";
-import { discardBody } from "../http-response.js";
+import { discardBody, readBoundedBytes } from "../http-response.js";
 import { DEVICE_NAME_PATTERN } from "../wallet/device.js";
 import { createPublicFetch, describeNetworkFailure } from "../pay/net-guard.js";
 import type { SecretStore } from "../wallet/secret-store.js";
@@ -17,6 +18,8 @@ import type { AgentLink, WalletName, WalletStore } from "../wallet/wallet-store.
 export const AGENT_LINK_STATEMENT = "Link this wallet to a vAPI account as an agent.";
 export const AGENT_LINK_REVOKED_MESSAGE =
   "This agent's link was revoked or has expired. Run vapi login to link it again.";
+export const UNCONFIRMED_REVOCATION_MESSAGE =
+  "The link may still show in your vAPI account; remove it there.";
 
 export type DeviceLinkStart = {
   clientId: string;
@@ -210,6 +213,7 @@ export async function pollDeviceLink(args: {
   now?: () => number;
   immediate?: boolean;
   signal?: AbortSignal;
+  stopSignal?: AbortSignal;
 }): Promise<LinkResult> {
   const fetchImpl = args.fetchImpl ?? publicFetch;
   const sleep = args.sleep ?? sleepFor;
@@ -220,14 +224,21 @@ export async function pollDeviceLink(args: {
   expiryTimer.unref();
   const signal =
     args.signal === undefined ? expiry.signal : AbortSignal.any([expiry.signal, args.signal]);
+  const waitSignal =
+    args.stopSignal === undefined ? signal : AbortSignal.any([signal, args.stopSignal]);
+  let stopTimer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    stopTimer = setTimeout(() => expiry.abort(), AGENT_REVOCATION_TIMEOUT_MS);
+  };
+  args.stopSignal?.addEventListener("abort", stop, { once: true });
   let interval = args.start.interval;
   let firstPoll = true;
 
   try {
-    while (now() < deadline && !signal.aborted) {
-      if (args.immediate !== true || !firstPoll) await sleep(interval * 1_000, signal);
+    while (now() < deadline && !waitSignal.aborted) {
+      if (args.immediate !== true || !firstPoll) await sleep(interval * 1_000, waitSignal);
       firstPoll = false;
-      if (now() >= deadline || signal.aborted) break;
+      if (now() >= deadline || waitSignal.aborted) break;
 
       const body = new URLSearchParams({
         grant_type: "urn:ietf:params:oauth:grant-type:device_code",
@@ -236,17 +247,19 @@ export async function pollDeviceLink(args: {
       });
       let response: Response;
       try {
-        response = await safeFetch(fetchImpl, apiEndpoint(args.apiBase, "/oauth/token"), {
-          method: "POST",
-          headers: { "content-type": "application/x-www-form-urlencoded" },
-          body,
-          signal,
-        });
+        response = await abortable(expiry.signal, () =>
+          safeFetch(fetchImpl, apiEndpoint(args.apiBase, "/oauth/token"), {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body,
+            signal,
+          }),
+        );
       } catch (error) {
         if (expiry.signal.aborted) throw expiredLinkError();
         throw error;
       }
-      const payload = await responseRecord(response);
+      const payload = await abortable(expiry.signal, () => responseRecord(response));
 
       if (response.ok) {
         const scope = requiredString(payload, "scope");
@@ -278,6 +291,8 @@ export async function pollDeviceLink(args: {
       throw linkRequestError(response.status, payload);
     }
   } finally {
+    args.stopSignal?.removeEventListener("abort", stop);
+    clearTimeout(stopTimer);
     clearTimeout(expiryTimer);
   }
 
@@ -529,6 +544,42 @@ async function agentFetchWithin(
   return refreshedResponse;
 }
 
+async function revocationConfirmed(response: Response, signal: AbortSignal): Promise<boolean> {
+  if (response.status === 204) return true;
+  if (response.status !== 200) {
+    discardBody(response);
+    return false;
+  }
+  const bytes = await readBoundedBytes(response, 256 * 1024, { signal });
+  if (!bytes) return false;
+  const result: unknown = JSON.parse(new TextDecoder().decode(bytes));
+  return (
+    isRecord(result) &&
+    result.derivedStateCleanup === "complete" &&
+    result.routerCleanup === "complete"
+  );
+}
+
+export async function revokeUnstoredAgentLink(args: {
+  apiBase: string;
+  accessToken: string;
+  fetchImpl?: typeof fetch;
+}): Promise<boolean> {
+  return await withAgentDeadline(
+    "pending agent link revocation",
+    AGENT_REVOCATION_TIMEOUT_MS,
+    async (signal) => {
+      const response = await safeAgentFetch(
+        args.fetchImpl ?? publicFetch,
+        apiEndpoint(args.apiBase, "/api/agents/self"),
+        withBearer({ method: "DELETE", redirect: "error", signal }, args.accessToken),
+      );
+      return await revocationConfirmed(response, signal);
+    },
+    {},
+  ).catch(() => false);
+}
+
 export async function forgetAgentLink(args: {
   secrets: SecretStore;
   wallets: WalletStore;
@@ -536,59 +587,49 @@ export async function forgetAgentLink(args: {
   fetchImpl?: typeof fetch;
   home?: string;
   revocationTimeoutMs?: number;
-}): Promise<void> {
+}): Promise<boolean> {
   return await withLinkPurchaseLock(args.wallets, args.wallet, async () => {
     await args.wallets.reload();
     const link = args.wallets.entry(args.wallet)?.link;
-    let revokedError: AgentLinkError | undefined;
-    if (link !== undefined) {
-      const deadline = new AbortController();
-      const timer = setTimeout(
-        () => deadline.abort(),
-        args.revocationTimeoutMs ?? AGENT_REVOCATION_TIMEOUT_MS,
+    if (!link) return false;
+    if (!args.secrets.available)
+      throw httpError(
+        "The OS secret store is unavailable. Local credentials could not be removed.",
       );
-      try {
-        // Let any in-flight local token write finish before cleanup can remove it.
-        await agentFetchWithin(
-          args,
-          apiEndpoint(link.apiBase, "/api/agents/self"),
-          { method: "DELETE", signal: deadline.signal },
-          deadline,
-        );
-      } catch (error) {
-        if (
-          error instanceof AgentLinkError &&
-          error.code === "not_linked" &&
-          error.message === AGENT_LINK_REVOKED_MESSAGE
-        ) {
-          revokedError = error;
-        }
-        // Remote revocation is best effort. Local secrets must still be removed.
-      } finally {
-        clearTimeout(timer);
-      }
+    let confirmed = false;
+    const deadline = new AbortController();
+    const timer = setTimeout(
+      () => deadline.abort(),
+      args.revocationTimeoutMs ?? AGENT_REVOCATION_TIMEOUT_MS,
+    );
+    try {
+      // Let any in-flight local token write finish before cleanup can remove it.
+      const response = await agentFetchWithin(
+        args,
+        apiEndpoint(link.apiBase, "/api/agents/self"),
+        { method: "DELETE", redirect: "error", signal: deadline.signal },
+        deadline,
+      );
+      confirmed = await revocationConfirmed(response, deadline.signal);
+    } catch {
+      // Remote revocation is best effort. Local secrets must still be removed.
+    } finally {
+      clearTimeout(timer);
     }
 
     await withAgentCredentialLock(args.wallets, `wallet:${args.wallet}`, async () => {
       await withCredentialPublishLock(args.wallets, args.wallet, async () => {
-        if (args.secrets.available) {
-          if (link !== undefined) {
-            await removeSecretAccounts(args.secrets, agentSecretAccounts(args.wallet));
-          }
-        }
-        if (args.wallets.entry(args.wallet) !== undefined)
-          await args.wallets.clearLink(args.wallet);
+        await removeSecretAccounts(args.secrets, agentSecretAccounts(args.wallet));
+        await args.wallets.clearLink(args.wallet);
       });
     });
-    if (link !== undefined) {
-      await appendAudit(args.home ?? args.wallets.home, {
-        event: "agent.unlinked",
-        wallet: args.wallet,
-        owner: link.owner,
-        tty: Boolean(process.stderr.isTTY),
-      });
-    }
-    if (revokedError !== undefined) throw revokedError;
+    await appendAudit(args.home ?? args.wallets.home, {
+      event: "agent.unlinked",
+      wallet: args.wallet,
+      owner: link.owner,
+      tty: Boolean(process.stderr.isTTY),
+    });
+    return confirmed;
   });
 }
 
@@ -1120,6 +1161,10 @@ function splitScopes(scope: string): string[] {
   return scope.split(/\s+/u).filter(Boolean);
 }
 
-async function sleepFor(milliseconds: number): Promise<void> {
-  await new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
+async function sleepFor(milliseconds: number, signal?: AbortSignal): Promise<void> {
+  try {
+    await delay(milliseconds, undefined, { signal });
+  } catch (error) {
+    if (!signal?.aborted) throw error;
+  }
 }

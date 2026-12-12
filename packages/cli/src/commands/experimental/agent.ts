@@ -27,7 +27,7 @@ import {
   writeJsonAtomic,
   type AgentProfile,
 } from "@vapi-network/core";
-import { forgetAgentLink } from "@vapi-network/core/agent-link";
+import { forgetAgentLink, UNCONFIRMED_REVOCATION_MESSAGE } from "@vapi-network/core/agent-link";
 import { routerUsage } from "@vapi-network/core/router-client";
 import {
   agentToolNames,
@@ -634,8 +634,9 @@ async function revokeCommand(
     // Revocation and local credential removal must not depend on a balance read.
   }
   const forget = dependencies.agentLink?.forgetAgentLink ?? forgetAgentLink;
+  let revoked: boolean;
   try {
-    await forget({
+    revoked = await forget({
       secrets: getSecretStore(dependencies),
       wallets: target.store,
       wallet: target.name,
@@ -647,6 +648,7 @@ async function revokeCommand(
     await removeProfile(paths.directory, name);
   }
   const sweep = `vapi sweep ${owner ?? "<address>"} --account ${profile.wallet}`;
+  if (!json && !revoked) io.stdout(UNCONFIRMED_REVOCATION_MESSAGE);
   const message =
     balance === undefined
       ? `The wallet ${profile.wallet} still holds funds. Send it back with ${sweep}.`
@@ -656,7 +658,7 @@ async function revokeCommand(
       ? JSON.stringify({
           name,
           wallet: profile.wallet,
-          revoked: true,
+          revoked,
           walletKept: true,
           ...(balance === undefined ? {} : { balanceUsd: balance }),
           message,

@@ -807,6 +807,44 @@ describe("pollDeviceLink", () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
+  it("stops a waiting approval immediately without sending an exchange", async () => {
+    vi.useFakeTimers();
+    const stop = new AbortController();
+    const fetchImpl = vi.fn<typeof fetch>();
+    const polling = pollDeviceLink({
+      apiBase: API_BASE,
+      start: deviceStart(),
+      stopSignal: stop.signal,
+      fetchImpl,
+    });
+    stop.abort();
+    const outcome = expect(polling).rejects.toBeDefined();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+    await outcome;
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("bounds an unfinished exchange body when unlink stops polling", async () => {
+    vi.useFakeTimers();
+    const stop = new AbortController();
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(new ReadableStream()));
+    const polling = pollDeviceLink({
+      apiBase: API_BASE,
+      start: deviceStart(),
+      immediate: true,
+      stopSignal: stop.signal,
+      fetchImpl,
+    });
+    const outcome = expect(polling).rejects.toBeDefined();
+    await vi.advanceTimersByTimeAsync(0);
+    stop.abort();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetchImpl.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    await outcome;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("aborts a hanging token request when the device code expires", async () => {
     let requestSignal: AbortSignal | undefined;
     const fetchImpl = vi.fn<typeof fetch>(async (_input, init) => {
@@ -2275,6 +2313,57 @@ describe("agentFetch", () => {
 });
 
 describe("forgetAgentLink", () => {
+  it("leaves name-based secrets alone when this home has no link for the wallet", async () => {
+    const wallets = await walletStore(await temporaryHome());
+    const account = agentSecretAccounts("main").tokens;
+    const secrets = memorySecretStore({ [account]: "another-home" });
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(forgetAgentLink({ secrets, wallets, wallet: "main", fetchImpl })).resolves.toBe(
+      false,
+    );
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(secrets.removeCalls).toEqual([]);
+    expect(secrets.entries[account]).toBe("another-home");
+  });
+
+  it("does not claim local removal when the secret store is unavailable", async () => {
+    const wallets = await walletStore(await temporaryHome());
+    await wallets.setLink("main", agentLink());
+    const secrets = memorySecretStore({}, false);
+    await expect(
+      forgetAgentLink({ secrets, wallets, wallet: "main", fetchImpl: vi.fn() }),
+    ).rejects.toThrow("Local credentials could not be removed");
+    expect(wallets.entry("main")?.link).toBeDefined();
+  });
+
+  it.each([
+    [200, { derivedStateCleanup: "complete", routerCleanup: "complete" }, true],
+    [200, { derivedStateCleanup: "incomplete", routerCleanup: "complete" }, false],
+    [200, { derivedStateCleanup: "complete", routerCleanup: "incomplete" }, false],
+    [200, {}, false],
+    [403, { error: "forbidden" }, false],
+    [503, { error: ACCESS_TOKEN }, false],
+  ] as const)(
+    "checks the hosted cleanup result for HTTP %i %j",
+    async (status, body, confirmed) => {
+      const wallets = await walletStore(await temporaryHome());
+      await wallets.setLink("main", agentLink());
+      const secrets = memorySecretStore({
+        [agentSecretAccounts("main").tokens]: JSON.stringify({
+          ...linkResult().tokens,
+          expiresAt: Number.MAX_SAFE_INTEGER,
+        }),
+      });
+      const fetchImpl = vi.fn<typeof fetch>(async () => Response.json(body, { status }));
+      await expect(forgetAgentLink({ secrets, wallets, wallet: "main", fetchImpl })).resolves.toBe(
+        confirmed,
+      );
+      expect(secrets.entries).toEqual({});
+      expect(wallets.entry("main")?.link).toBeUndefined();
+      expect(fetchImpl).toHaveBeenCalledOnce();
+    },
+  );
+
   it("waits for another refresh past the revocation deadline before removing all credentials", async () => {
     const home = await temporaryHome();
     const wallets = await walletStore(home);
@@ -2434,7 +2523,7 @@ describe("forgetAgentLink", () => {
     ]);
   });
 
-  it.each(["delete", "refresh", "refresh-body"] as const)(
+  it.each(["delete", "delete-body", "refresh", "refresh-body"] as const)(
     "bounds stalled %s with one deadline and completes local logout",
     async (stage) => {
       const home = await temporaryHome();
@@ -2458,12 +2547,12 @@ describe("forgetAgentLink", () => {
       const fetchImpl: typeof fetch = async (input, init) => {
         expect(init?.signal).toBeInstanceOf(AbortSignal);
         signals.push(init!.signal!);
-        if (stage !== "delete" && new URL(String(input)).pathname === "/api/agents/self") {
+        if (stage.startsWith("refresh") && new URL(String(input)).pathname === "/api/agents/self") {
           await vi.advanceTimersByTimeAsync(6);
           return new Response(null, { status: 401 });
         }
         reached();
-        if (stage === "refresh-body") {
+        if (stage.endsWith("-body")) {
           return new Response(new ReadableStream({ start() {} }));
         }
         return await new Promise<Response>(() => undefined);
@@ -2477,8 +2566,8 @@ describe("forgetAgentLink", () => {
         revocationTimeoutMs: 10,
       });
       await stalled;
-      await vi.advanceTimersByTimeAsync(stage === "delete" ? 10 : 4);
-      await expect(logout).resolves.toBeUndefined();
+      await vi.advanceTimersByTimeAsync(stage.startsWith("delete") ? 10 : 4);
+      await expect(logout).resolves.toBe(false);
       expect(signals.every((signal) => signal === signals[0] && signal.aborted)).toBe(true);
       expect(secrets.entries).toEqual({});
       expect((await WalletStore.open(home)).entry("main")?.link).toBeUndefined();
@@ -2511,7 +2600,7 @@ describe("forgetAgentLink", () => {
 
     await expect(
       forgetAgentLink({ secrets, wallets, wallet: "main", fetchImpl, home }),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
 
     expect(calls[0]![0]).toBe(`${API_BASE}/api/agents/self`);
     expect(calls[0]![1]?.method).toBe("DELETE");
@@ -2533,7 +2622,7 @@ describe("forgetAgentLink", () => {
 
     await expect(
       forgetAgentLink({ secrets, wallets, wallet: "main", fetchImpl, home }),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
   });
 });
 
