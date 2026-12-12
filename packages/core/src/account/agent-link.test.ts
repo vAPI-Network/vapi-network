@@ -3078,6 +3078,41 @@ describe("agent token refresh, review follow-ups", () => {
     }
   });
 
+  it("reports a revoked link it already knows without waiting for the credential lock", async () => {
+    const args = await linked(0);
+    await args.secrets.set(
+      args.account,
+      JSON.stringify({
+        accessToken: "revoked-access",
+        refreshable: false,
+        revoked: true,
+        expiresAt: 0,
+        scopes: linkResult().tokens.scopes,
+      }),
+    );
+    const locked = deferred();
+    const release = deferred();
+    const holder = withAgentCredentialLock(args.wallets, agentLink().clientId, async () => {
+      locked.resolve();
+      await release.promise;
+    });
+    await locked.promise;
+    const fetchImpl = vi.fn<typeof fetch>();
+    try {
+      let settled: unknown = "pending";
+      void agentLinkWarning({ ...args, fetchImpl, now: () => 1_000 }).then((value) => {
+        settled = value;
+      });
+      await vi.waitFor(() => expect(settled).toBe(AGENT_NOT_LINKED_CALL_WARNING), {
+        timeout: 1_000,
+      });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    } finally {
+      release.resolve();
+      await holder;
+    }
+  });
+
   it("reports a revoked link to a late 401 and to a paid-Call check that joins it", async () => {
     const args = await linked(10_000_000);
     const oldAccess = (JSON.parse(args.secrets.entries[args.account]!) as { accessToken: string })

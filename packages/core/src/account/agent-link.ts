@@ -692,6 +692,8 @@ async function resolveAgentAccessToken(
   const accounts = agentSecretAccounts(args.wallet);
   const tokens = parseTokens(await safeGetSecret(args.secrets, accounts.tokens));
   if (tokens === undefined) throw notLinkedError();
+  // Only vapi login replaces a revoked record, so it needs no lock to report.
+  if (tokens.revoked) throw new AgentLinkError("not_linked", AGENT_LINK_REVOKED_MESSAGE);
   const now = args.now ?? Date.now;
   if (options.rejectedAccessToken === undefined && tokens.expiresAt - 60_000 > now()) {
     return tokens.accessToken;

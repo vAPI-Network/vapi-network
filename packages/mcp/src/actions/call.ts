@@ -340,7 +340,13 @@ export async function payWithLinkCheck(
   pay: () => Promise<CallToolResult>,
   linkCheck?: () => Promise<string | undefined>,
 ): Promise<CallToolResult> {
-  const check = linkCheck?.().catch(() => undefined);
+  let check: Promise<string | undefined> | undefined;
+  try {
+    check = linkCheck?.().catch(() => undefined);
+  } catch {
+    // A check that throws before it returns a promise must not skip the payment.
+    check = undefined;
+  }
   const result = await pay();
   const notLinked =
     result.payment === null || check === undefined

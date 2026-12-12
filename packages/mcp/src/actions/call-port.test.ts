@@ -9,7 +9,7 @@ vi.mock("../tools/call/call.js", async (importOriginal) => ({
 }));
 
 const { callService } = await import("../tools/call/call.js");
-const { callToolResultSchema, createCallPort } = await import("./call.js");
+const { callToolResultSchema, createCallPort, payWithLinkCheck } = await import("./call.js");
 
 const NOT_LINKED =
   "This agent is no longer linked to your vAPI account; Earn is not counting these Calls. Run `vapi login` to relink.";
@@ -62,7 +62,7 @@ describe("paid Calls from an agent that is no longer linked", () => {
 
     expect(checkStartedBeforePayment).toBe(true);
     expect(result.warnings).toEqual([{ code: "agent_not_linked", message: NOT_LINKED }]);
-    expect(callToolResultSchema.safeParse({ ...result, hints: [] }).success).toBe(true);
+    expect(callToolResultSchema.parse({ ...result, hints: [] }).warnings).toEqual(result.warnings);
   });
 
   it("do not wait long for a slow check: the payment result comes back without a warning", async () => {
@@ -98,5 +98,17 @@ describe("paid Calls from an agent that is no longer linked", () => {
         throw new Error("secret store unavailable");
       }).pay({ url: "https://service.example/paid" }),
     ).resolves.toMatchObject({ status: 200 });
+  });
+
+  it("still pay when the check throws before it returns a promise", async () => {
+    vi.mocked(callService).mockResolvedValue(paid);
+    const result = await payWithLinkCheck(
+      async () => await callService({} as Parameters<typeof callService>[0]),
+      () => {
+        throw new Error("secret store unavailable");
+      },
+    );
+    expect(result).toMatchObject({ status: 200 });
+    expect(callService).toHaveBeenCalledOnce();
   });
 });
