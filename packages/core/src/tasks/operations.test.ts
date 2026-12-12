@@ -1976,6 +1976,36 @@ describe("shareTask", () => {
     expect(JSON.stringify({ ...(refused as TasksClientError) })).not.toContain(used);
   });
 
+  it("checks the missing-route code against a bearer the fetch refreshed in place", async () => {
+    const refreshed = "c2VjcmV0LXRva2VuLXZhbHVlLTAwMDQ";
+    const refused = await publicNotFoundFetch(async (_input, init) => {
+      new Headers(init?.headers).get("Authorization");
+      (init!.headers as Headers).set("Authorization", `Bearer ${refreshed}`);
+      return Response.json({ code: refreshed }, { status: 404 });
+    }, "https://tasks.example")("https://tasks.example/api/tasks/readiness", {
+      headers: new Headers({ Authorization: "Bearer c2VjcmV0LXRva2VuLXZhbHVlLW9sZA" }),
+    }).catch((error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(TasksClientError);
+    expect(JSON.stringify({ ...(refused as TasksClientError) })).not.toContain(refreshed);
+  });
+
+  it("sends headers that were passed as a one-time iterator", async () => {
+    const sent: (string | null)[] = [];
+    const response = await publicNotFoundFetch(async (_input, init) => {
+      sent.push(new Headers(init?.headers).get("Authorization"));
+      return Response.json({ ok: true });
+    }, "https://tasks.example")("https://tasks.example/api/tasks/readiness", {
+      // fetch accepts any iterable of pairs; the type of RequestInit names only reusable ones.
+      headers: new Headers({
+        Authorization: "Bearer sample-token-0005",
+      }).entries() as unknown as HeadersInit,
+    });
+
+    expect(response.status).toBe(200);
+    expect(sent).toEqual(["Bearer sample-token-0005"]);
+  });
+
   it("withholds a retry delay that is a numeric bearer written with leading zeros", async () => {
     const response = () =>
       Response.json(

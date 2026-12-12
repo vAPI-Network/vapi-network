@@ -90,14 +90,21 @@ export function isMissingTaskEntity(code: unknown, message: unknown): boolean {
 export function publicNotFoundFetch(fetchImpl: typeof fetch, baseUrl: string): typeof fetch {
   const base = baseUrl.replace(/\/+$/u, "");
   return async (input, init) => {
-    // Read the bearer before the call: as in fetch, headers passed with the call replace the
-    // request's own, and a caller may reuse or clear them once the request is on its way.
-    const bearerToken = new Headers(
-      init?.headers ?? (input instanceof Request ? input.headers : undefined),
-    )
-      .get("Authorization")
-      ?.slice("Bearer ".length);
-    const response = await fetchImpl(input, init);
+    // One set of headers for the call, as fetch builds it: headers passed with the call replace
+    // the request's own. The bearer is read before and after the call, because a caller may
+    // clear its own headers meanwhile and a fetch implementation may refresh the bearer in place.
+    const headers =
+      init?.headers === undefined
+        ? input instanceof Request
+          ? input.headers
+          : undefined
+        : new Headers(init.headers);
+    const bearer = () => headers?.get("Authorization")?.slice("Bearer ".length);
+    const sentWith = bearer();
+    const response = await fetchImpl(
+      input,
+      init?.headers === undefined ? init : { ...init, headers },
+    );
     const url = input instanceof Request ? input.url : String(input);
     if (
       response.status !== 404 ||
@@ -112,8 +119,12 @@ export function publicNotFoundFetch(fetchImpl: typeof fetch, baseUrl: string): t
     const refusal = parseTasksRefusal(raw);
     if (isMissingTaskEntity(refusal.code, refusal.message)) return response;
     await response.body?.cancel();
-    // The shared refusal handler decides whether the code may be shown.
-    const { serverCode } = tasksHttpError(404, refusal, undefined, undefined, { bearerToken });
+    // The shared refusal handler decides whether the code may be shown, for either bearer.
+    const codes = [sentWith, bearer()].map(
+      (bearerToken) =>
+        tasksHttpError(404, refusal, undefined, undefined, { bearerToken }).serverCode,
+    );
+    const serverCode = codes.every((code) => code !== undefined) ? codes[0] : undefined;
     throw new TasksClientError("http", "The public task route is unavailable.", 404, serverCode);
   };
 }
