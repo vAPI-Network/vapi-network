@@ -11,4 +11,11 @@ export {
   type VapiRegistryConfig,
   type VapiRegistrySourceOptions,
 } from "./vapi-registry.js";
+export {
+  DEFAULT_X402PILOT_BASE_URL,
+  mapX402PilotHandshake,
+  mapX402PilotProvider,
+  x402pilotSource,
+  type X402PilotSourceOptions,
+} from "./x402pilot.js";
 export { x402scanSource } from "./x402scan.js";
