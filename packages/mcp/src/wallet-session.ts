@@ -323,9 +323,7 @@ export class WalletSession {
   }
 
   #secretStore(): SecretStore {
-    this.#store ??=
-      this.options.secretStore ??
-      secretStore({ home: this.options.store?.home, env: this.options.env });
+    this.#store ??= this.options.secretStore ?? secretStore({ home: this.options.store?.home });
     return this.#store;
   }
 }

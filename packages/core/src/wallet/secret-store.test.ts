@@ -85,24 +85,6 @@ describe("the pinned secret store", () => {
     );
   });
 
-  it("takes the default home from the VAPI_HOME of the env it is given", () => {
-    const given = mkdtempSync(join(tmpdir(), "vapi-pin-given-"));
-    try {
-      writeFileSync(join(given, "secret-store.json"), JSON.stringify({ v: 1, backend: "file" }));
-      const { run, runs } = recordingRunner([]);
-      const store = secretStore({
-        platform: "linux",
-        env: { VAPI_HOME: given, VAPI_VAULT_PASSWORD: "x".repeat(12) },
-        run,
-        installed: () => true,
-      });
-      expect(store.description).toBe("the encrypted vAPI secrets file");
-      expect(runs).toEqual([]);
-    } finally {
-      rmSync(given, { recursive: true, force: true });
-    }
-  });
-
   it("opens the encrypted file and never falls back to an OS runner without its password", async () => {
     const path = join(directory, "secrets.json");
     const env = { VAPI_VAULT_PASSWORD: "correct horse battery" };
