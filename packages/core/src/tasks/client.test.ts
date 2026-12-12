@@ -1843,7 +1843,22 @@ describe("recorded Tasks v2 boundaries (hosted T7)", () => {
       ).fetch,
     });
 
-    await expect(client.show(ID)).rejects.toMatchObject({ code: "invalid_response" });
+    await expect(client.show(ID)).rejects.toMatchObject({
+      code: "invalid_response",
+      message: expect.stringContaining("nextAction.dueAt"),
+    });
+  });
+  it("refuses a next action that vAPI sends as null", async () => {
+    // null is this client's own reading of an unknown name; vAPI always names an action.
+    const client = createTasksClient({
+      baseUrl: "https://tasks.example",
+      fetch: recordedFetch(json({ workOrder: privateOrder, nextAction: null })).fetch,
+    });
+
+    await expect(client.show(ID)).rejects.toMatchObject({
+      code: "invalid_response",
+      message: expect.stringContaining("nextAction"),
+    });
   });
   it.each(["unfunded", "funded"] as const)(
     "reads the expiry of a task that was %s at its award cutoff",

@@ -655,7 +655,7 @@ export async function showTask(
   return redactTaskV2Ballots({
     task,
     lifecycle: task.lifecycle ?? null,
-    nextAction: viewNextAction(task),
+    nextAction: viewNextAction({ nextAction: task.nextAction }),
     ...(task.receiptUrl
       ? { receiptUrl: task.receiptUrl, receiptUrlSource: "server" as const }
       : {}),
@@ -728,7 +728,7 @@ export async function taskStatus(
   return redactTaskV2Ballots({
     task,
     lifecycle: task.lifecycle ?? null,
-    nextAction: viewNextAction(task),
+    nextAction: viewNextAction({ nextAction: task.nextAction }),
     ...(task.receiptUrl
       ? { receiptUrl: task.receiptUrl, receiptUrlSource: "server" as const }
       : {}),

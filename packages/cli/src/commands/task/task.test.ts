@@ -4766,7 +4766,25 @@ describe("Tasks v2 terminal verbs", () => {
       `Cancel and refund: vapi task cancel ${ID} offer --account worker`,
     );
   });
-  it("says that a task expired on a signed-out read whose lifecycle still reads Open", async () => {
+  it.each(["show", "status"])(
+    "reads only the public card's own next action on a signed-out %s",
+    async (verb) => {
+      const { dependencies } = await fixture(
+        false,
+        fakeClient({
+          publicTask: vi.fn(
+            async () =>
+              ({ ...card(), workOrder: { nextAction: { action: "future-action" } } }) as never,
+          ),
+        }),
+      );
+
+      expect((await invoke([verb, ID], dependencies)).value).toMatchObject({
+        nextAction: { action: "none" },
+      });
+    },
+  );
+  it("says that a task expired on a signed-out read whose lifecycle is still active", async () => {
     const { v2Lifecycle } = await import("../../../../core/src/tasks/fixtures/tasks-v2.js");
     const { dependencies } = await fixture(
       false,

@@ -234,22 +234,31 @@ const knownAction = (value: unknown) => nextActionSchema.shape.action.safeParse(
 /**
  * vAPI adds next actions over time. A name this client does not know reads as `null` ("there
  * is an action, this version cannot name it") instead of failing the whole read. An absent
- * field stays absent, and a known action with a malformed field is still refused.
+ * field stays absent. Anything else is refused as before: a known action with a malformed
+ * field, and a literal null, which vAPI never sends.
  */
-const viewNextActionSchema = z.preprocess(
-  (value) =>
-    typeof value === "object" &&
-    value !== null &&
-    "action" in value &&
-    typeof value.action === "string" &&
-    !knownAction(value.action)
-      ? null
-      : value,
-  nextActionSchema.nullable().optional(),
-);
+const viewNextActionSchema = z
+  .unknown()
+  .transform((value, context): z.infer<typeof nextActionSchema> | null => {
+    if (
+      typeof value === "object" &&
+      value !== null &&
+      "action" in value &&
+      typeof value.action === "string" &&
+      !knownAction(value.action)
+    )
+      return null;
+    const parsed = nextActionSchema.safeParse(value);
+    if (parsed.success) return parsed.data;
+    for (const { message, path } of parsed.error.issues)
+      context.issues.push({ code: "custom", message, path, input: value });
+    return z.NEVER;
+  })
+  .optional();
 /**
  * The next action of a hosted view. The view's own field wins whenever vAPI sent it, also when
  * its name is not known here (`null`); the order's field is read only when the view has none.
+ * Pass only fields that a schema has validated: a public card has no validated order.
  */
 export function viewNextAction(view: {
   nextAction?: TaskNextAction | null | undefined;

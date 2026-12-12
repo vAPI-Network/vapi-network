@@ -121,7 +121,7 @@ case "$step" in
   show)
     need "bounty id" "${1:-}"
     : "${POSTER_ACCOUNT:?Set POSTER_ACCOUNT to the poster wallet name}"
-    run "$POSTER_ACCOUNT" '"\(.workOrder.id) · \(.lifecycle.state // "unknown") · next: \(.nextAction.action // "none")"' \
+    run "$POSTER_ACCOUNT" '"\(.workOrder.id) · \(.lifecycle.state // "unknown") · next: \(if .nextAction == null then "not known to this version" else .nextAction.action end)"' \
       show "$1"
     ;;
   -h | --help | help) usage ;;
