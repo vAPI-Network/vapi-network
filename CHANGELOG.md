@@ -36,7 +36,7 @@ sentence under it is the summary shown on the
 
 - `vapi stake status`, SDK `client.stake.status()` and `stake.status` explain how to link the wallet when the hosted stake endpoint requires an agent link.
 - `vapi login --label` and `auth.link` report the allowed label format before requesting a device link.
-- Tasks keeps HTTP refusals when a funding probe cannot read a 403 body. A bearer token that a hosted refusal echoes is never shown, on any HTTP status and with surrounding whitespace in the configured value.
+- Tasks keeps the HTTP status when a funding probe or hosted read cannot read an error body. Error messages escape terminal controls. Tasks omits bearer tokens echoed in the response text, retry hints and suggested parent order commands.
 - Tasks V2 keeps retry delays on coded refusals, and pool invite creation keeps its replay key on hosted chain failures.
 - Tasks release finds share cards even when private milestones arrive out of order.
 

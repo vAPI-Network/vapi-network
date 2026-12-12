@@ -23,12 +23,13 @@ import {
   isCodedTasksRefusal,
   parseTasksRefusal,
   TasksClientError,
+  tasksHttpError,
   type TasksClient,
 } from "./client.js";
 import type { PendingTransactions } from "./pending-transactions.js";
 import { parseFeeBp, taskMoney, type TaskMoney } from "./money.js";
 import { safeTaskRetryAfter } from "./retry-after.js";
-import { terminalText } from "./terminal-text.js";
+import { terminalSafeMessage } from "./terminal-text.js";
 import { TaskInputError, TaskOperationError } from "./task-errors.js";
 import {
   boardQuerySchema,
@@ -89,7 +90,21 @@ export function isMissingTaskEntity(code: unknown, message: unknown): boolean {
 export function publicNotFoundFetch(fetchImpl: typeof fetch, baseUrl: string): typeof fetch {
   const base = baseUrl.replace(/\/+$/u, "");
   return async (input, init) => {
-    const response = await fetchImpl(input, init);
+    // One set of headers for the call, as fetch builds it: headers passed with the call replace
+    // the request's own. The bearer is read before and after the call, because a caller may
+    // clear its own headers meanwhile and a fetch implementation may refresh the bearer in place.
+    const headers =
+      init?.headers === undefined
+        ? input instanceof Request
+          ? input.headers
+          : undefined
+        : new Headers(init.headers);
+    const bearer = () => headers?.get("Authorization")?.slice("Bearer ".length);
+    const sentWith = bearer();
+    const response = await fetchImpl(
+      input,
+      init?.headers === undefined ? init : { ...init, headers },
+    );
     const url = input instanceof Request ? input.url : String(input);
     if (
       response.status !== 404 ||
@@ -101,10 +116,16 @@ export function publicNotFoundFetch(fetchImpl: typeof fetch, baseUrl: string): t
       .clone()
       .text()
       .catch(() => "");
-    const { code, message } = parseTasksRefusal(raw);
-    if (isMissingTaskEntity(code, message)) return response;
+    const refusal = parseTasksRefusal(raw);
+    if (isMissingTaskEntity(refusal.code, refusal.message)) return response;
     await response.body?.cancel();
-    throw new TasksClientError("http", "The public task route is unavailable.", 404, code);
+    // The shared refusal handler decides whether the code may be shown, for either bearer.
+    const codes = [sentWith, bearer()].map(
+      (bearerToken) =>
+        tasksHttpError(404, refusal, undefined, undefined, { bearerToken }).serverCode,
+    );
+    const serverCode = codes.every((code) => code !== undefined) ? codes[0] : undefined;
+    throw new TasksClientError("http", "The public task route is unavailable.", 404, serverCode);
   };
 }
 
@@ -224,9 +245,8 @@ export async function taskRequest<T>(
         );
       throw new TaskOperationError(
         refusal.serverCode ?? (refusal.status ? `http_${refusal.status}` : refusal.code),
-        route === "setShare" && refusal.status !== 403
-          ? terminalText(refusal.message)
-          : refusal.message,
+        // A client supplied by the caller raises its own errors; the HTTP ones are already safe.
+        terminalSafeMessage(refusal.message),
         undefined,
         taskRetryDetails(refusal.retryAfter, chainOutcome),
       );
