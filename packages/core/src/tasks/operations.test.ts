@@ -1833,12 +1833,12 @@ describe("claimPoolTask", () => {
 });
 
 describe("shareTask", () => {
-  const applyShare = (response: Response, publicShare = false) =>
+  const applyShare = (response: Response, publicShare = false, token = "poster-token") =>
     shareTask(
       {
         client: createTasksClient({
           baseUrl: "https://tasks.example",
-          token: "poster-token",
+          token,
           fetch: async () => response,
         }),
         chain: missingTasksChain,
@@ -1874,6 +1874,19 @@ describe("shareTask", () => {
       code: "share_on_child_order",
       message: `The share setting lives on the parent order ${ESCROW}. Run vapi task share ${ESCROW} ${flag}.`,
       details: { parentOrderId: ESCROW },
+    });
+  });
+
+  it.each([
+    { code: "share_on_child_order", parentOrderId: ESCROW },
+    { error: { code: "share_on_child_order", parentOrderId: ESCROW } },
+  ])("omits a UUID bearer from the suggested share command and details", async (body) => {
+    await expect(
+      applyShare(Response.json(body, { status: 409 }), true, ESCROW),
+    ).rejects.toMatchObject({
+      code: "share_on_child_order",
+      message: "The share setting lives on the parent order.",
+      details: undefined,
     });
   });
 

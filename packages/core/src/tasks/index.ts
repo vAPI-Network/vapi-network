@@ -20,6 +20,7 @@ export {
   createTasksClient,
   isCodedTasksRefusal,
   parseTasksRefusal,
+  readTasksHttpError,
   TasksClientError,
   tasksHttpError,
 } from "./client.js";

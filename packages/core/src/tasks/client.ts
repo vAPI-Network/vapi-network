@@ -6,6 +6,7 @@ import {
   pendingActionsResponseSchema,
   type CheckinInput,
 } from "./v2.js";
+import { safeTaskRetryAfter } from "./retry-after.js";
 import { ECHOED_VOTE, terminalText } from "./terminal-text.js";
 import { createPublicFetch } from "../pay/net-guard.js";
 import {
@@ -130,7 +131,7 @@ export class TasksClientError extends Error {
     message: string,
     readonly status?: number,
     readonly serverCode?: string,
-    /** Raw Retry-After header; only hinted HTTP 409 responses are retryable. */
+    /** Validated retry hint. Only hinted HTTP 409 responses are retryable. */
     readonly retryAfter?: string,
     /** For a failed ask, reuse this ID and the same body to replay the request. */
     readonly questionId?: string,
@@ -205,35 +206,42 @@ export function tasksHttpError(
   retryAfter?: string,
   options: { bearerToken?: string; singleLine?: boolean } = {},
 ): TasksClientError {
-  const { message, plainText } = refusal;
-  const { singleLine } = options;
   const bearerToken = options.bearerToken?.trim();
-  // A hosted refusal may echo the caller's bearer token on any status. It is never displayed.
   const echoesToken = (text: string | undefined) =>
     Boolean(bearerToken && text?.includes(bearerToken));
   const code = echoesToken(refusal.code) ? undefined : refusal.code;
   const auth = status === 401 || (status === 403 && !code);
-  const fullMessage = message || plainText || "";
-  const mayEchoVote = !auth && (refusal.invalidCode || ECHOED_VOTE.test(fullMessage));
-  let display = code ?? fallback;
-  // Authentication bodies can include credentials. Check the full refusal before displaying it.
-  if (!auth && !echoesToken(fullMessage)) {
-    if ((status === 403 && code) || singleLine) {
-      const text = fullMessage || display;
-      if (!/\bBearer\s+\S+/iu.test(text)) display = terminalText(text.slice(0, 300)).slice(0, 300);
-    } else {
-      display = message || plainText?.replace(/\s+/gu, " ").trim().slice(0, 300) || fallback;
-    }
-  }
+  const fullMessage = refusal.message || refusal.plainText || "";
+  const singleLine = (status === 403 && code) || options.singleLine;
+  const body = singleLine
+    ? fullMessage
+    : refusal.message || refusal.plainText?.replace(/\s+/gu, " ").trim();
+
+  // Check full strings before truncating or escaping. A reason phrase is hosted text too.
+  const unsafe = (text: string) => echoesToken(text) || /\bBearer\s+\S+/iu.test(text);
+  const safeFallback = unsafe(fallback) ? `HTTP ${status}` : fallback;
+  const display =
+    auth || unsafe(fullMessage)
+      ? (code ?? safeFallback)
+      : body || (singleLine && code) || safeFallback;
+  const mayEchoVote =
+    (!auth && (refusal.invalidCode || ECHOED_VOTE.test(fullMessage))) || ECHOED_VOTE.test(display);
+
+  // The chain also accepts fractional delays. Keep the original valid header for replay.
+  const hint = retryAfter?.trim();
+  const validHint =
+    hint &&
+    !echoesToken(hint) &&
+    (safeTaskRetryAfter(hint) !== undefined || /^\d+\.\d+$/u.test(hint));
   return new TasksClientError(
     "http",
-    display,
+    terminalText(display.slice(0, 300)).slice(0, 300),
     status,
     code,
-    retryAfter,
+    validHint ? hint : undefined,
     undefined,
     mayEchoVote || undefined,
-    z.uuid().safeParse(refusal.parentOrderId).data,
+    echoesToken(refusal.parentOrderId) ? undefined : z.uuid().safeParse(refusal.parentOrderId).data,
   );
 }
 
@@ -243,21 +251,35 @@ export function isCodedTasksRefusal(
   return error instanceof TasksClientError && error.status === 403 && Boolean(error.serverCode);
 }
 
-async function readTaskRefusalBody(
+/** Handle a non-success response identically across Tasks transports. */
+export async function readTasksHttpError(
   response: Response,
-  signal: AbortSignal,
-  callerSignal: AbortSignal | undefined,
-  preserveTransportFailure = false,
-) {
+  options: {
+    signal: AbortSignal;
+    callerSignal?: AbortSignal;
+    idempotentWrite?: boolean;
+    headers: Headers;
+    fallback?: string;
+  },
+): Promise<TasksClientError> {
+  const { signal, callerSignal, idempotentWrite, headers } = options;
+  let raw: string;
   try {
     signal.throwIfAborted();
-    const raw = await response.text();
+    raw = await response.text();
     signal.throwIfAborted();
-    return raw;
   } catch (error) {
-    if (callerSignal?.aborted || preserveTransportFailure) throw error;
-    return "";
+    // Preserve replay guidance on uncertain writes. A 5xx already carries it.
+    if (callerSignal?.aborted || (idempotentWrite && response.status < 500)) throw error;
+    raw = "";
   }
+  return tasksHttpError(
+    response.status,
+    parseTasksRefusal(raw),
+    options.fallback ?? (response.statusText || undefined),
+    response.headers.get("Retry-After") ?? undefined,
+    { bearerToken: headers.get("Authorization")?.slice("Bearer ".length) },
+  );
 }
 
 /** HTTP transport for Tasks; OAuth reads use tasks:read and writes use tasks:write.
@@ -349,22 +371,12 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
       const response = await fetchImpl(url, { method, headers, body, signal, redirect: "manual" });
       const notFound = call.notFoundAsNull && response.status === 404;
       if (!response.ok && !notFound) {
-        // A failed refusal read on an idempotent write may still require a replay hint.
-        // A 5xx status already preserves that classification.
-        const preserveTransportFailure = call.idempotencyKey !== undefined && response.status < 500;
-        const raw = await readTaskRefusalBody(
-          response,
+        throw await readTasksHttpError(response, {
           signal,
-          call.signal,
-          preserveTransportFailure,
-        );
-        throw tasksHttpError(
-          response.status,
-          parseTasksRefusal(raw),
-          response.statusText || undefined,
-          response.headers.get("Retry-After") ?? undefined,
-          { bearerToken: headers.get("Authorization")?.slice("Bearer ".length) },
-        );
+          callerSignal: call.signal,
+          idempotentWrite: call.idempotencyKey !== undefined,
+          headers,
+        });
       }
       signal.throwIfAborted();
       let json: unknown;
@@ -534,17 +546,12 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
         if (response.status === 402) return { request, response };
         const message = `Task funding probe returned HTTP ${response.status}.`;
         if (response.status === 403) {
-          const raw = await readTaskRefusalBody(response, request.signal, call.signal);
-          const retryAfter = response.headers.get("Retry-After") ?? undefined;
-          const refusal = tasksHttpError(
-            response.status,
-            parseTasksRefusal(raw),
-            message,
-            retryAfter,
-            { bearerToken: request.headers.get("Authorization")?.slice("Bearer ".length) },
-          );
-          if (isCodedTasksRefusal(refusal)) throw refusal;
-          throw new TasksClientError("http", message, response.status, undefined, retryAfter);
+          throw await readTasksHttpError(response, {
+            signal: request.signal,
+            callerSignal: call.signal,
+            headers: request.headers,
+            fallback: message,
+          });
         }
         await response.body?.cancel();
         if ([200, 204, 404, 405].includes(response.status)) return null;

@@ -99,6 +99,57 @@ describe("hosted Tasks views and preparation", () => {
   });
 });
 describe("hosted Tasks error parity", () => {
+  it("keeps the HTTP status and retry hint when reading a refusal fails", async () => {
+    const body = new ReadableStream({
+      start(controller) {
+        controller.error(new Error("Connection lost"));
+      },
+    });
+    const fetch = recordedFetch(
+      new Response(body, {
+        status: 503,
+        statusText: "Echo: hosted-secret",
+        headers: { "Retry-After": "15" },
+      }),
+    ).fetch;
+    const client = createHostedTasksClient({
+      baseUrl: "https://tasks.example",
+      fetch,
+      token: "hosted-secret",
+    });
+    await expect(client.show(ID)).rejects.toMatchObject({
+      code: "http",
+      status: 503,
+      message: "HTTP 503",
+      retryAfter: "15",
+    });
+  });
+
+  it.each(["HTTP", "tools/call", "JSON-RPC"])(
+    "protects retry metadata and escapes unexpected refusal text over %s",
+    async (transport) => {
+      const token = "86400";
+      const message = "Wait.\n\u001b\u202e";
+      const text = JSON.stringify({ status: 429, message, retryAfter: token });
+      const response =
+        transport === "HTTP"
+          ? new Response(text, { status: 429, headers: { "Retry-After": token } })
+          : transport === "tools/call"
+            ? json({ result: { isError: true, content: [{ type: "text", text }] } })
+            : json({ error: { code: -32000, message: text } });
+      const client = createHostedTasksClient({
+        baseUrl: "https://tasks.example",
+        fetch: recordedFetch(response).fetch,
+        token,
+      });
+      await expect(client.show(ID)).rejects.toMatchObject({
+        status: 429,
+        message: String.raw`Wait.\n\u001b\u202e`,
+        retryAfter: undefined,
+      });
+    },
+  );
+
   it.each([
     [
       "flat",
