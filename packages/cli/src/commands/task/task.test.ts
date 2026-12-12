@@ -4664,6 +4664,66 @@ describe("Tasks v2 terminal verbs", () => {
       `Best logo · award · Pick winners · $30.00 USDC · due 2026-10-11T12:00:00.000Z · https://api.vapinetwork.ai/orders/${ID}`,
     );
   });
+  it("renders the cancel-and-refund action without an amount or a due date", async () => {
+    const cancelOffer = {
+      orderId: ID,
+      title: "Build a page",
+      action: "cancel-offer",
+      role: "poster",
+      clientVerb: "cancel",
+      label: "Cancel and refund",
+      deepLink: `/orders/${ID}`,
+    };
+    const client = fakeClient({
+      pending: vi.fn(async () =>
+        pendingActionsResponseSchema.parse({ pendingActions: [cancelOffer] }),
+      ),
+    });
+    const { dependencies } = await fixture(true, client);
+
+    const human = await invoke(["pending"], dependencies, false);
+
+    expect(human.stdout.at(-1)).toBe(
+      `Build a page · cancel-offer · Cancel and refund · https://api.vapinetwork.ai/orders/${ID}`,
+    );
+    expect((await invoke(["pending"], dependencies)).value?.pendingActions).toEqual([cancelOffer]);
+  });
+  it.each([
+    [
+      "client",
+      "funded",
+      [
+        "Expired: no provider was hired before the deadline.",
+        `Cancel and refund: vapi task cancel ${ID} offer`,
+        "Next action: cancel-offer",
+      ],
+    ],
+    ["client", "unfunded", ["Expired: this task can no longer be funded.", "Next action: none"]],
+    [
+      "provider",
+      "funded",
+      ["This task expired before the poster hired a provider.", "Next action: none"],
+    ],
+  ] as const)(
+    "tells the %s of a task that expired %s what happens next",
+    async (role, taskExpired, lines) => {
+      const view = order();
+      Object.assign(view.workOrder, { role, taskExpired });
+      const nextAction = { action: lines.at(-1)!.replace("Next action: ", "") };
+      const { dependencies } = await fixture(
+        true,
+        fakeClient({ getOrder: vi.fn(async () => ({ ...view, nextAction }) as never) }),
+      );
+
+      const human = await invoke(["show", ID], dependencies, false);
+
+      expect(human.stdout.join("\n")).toContain(lines.join("\n"));
+      expect((await invoke(["show", ID], dependencies)).value).toMatchObject({
+        workOrder: { taskExpired },
+        nextAction,
+      });
+    },
+  );
   it("escapes pending titles, labels and fallback summaries only in human output", async () => {
     const title = "Build a page\nFake action\x1b[2J\u2028next\u202e";
     const label = "2 unanswered\rquestions\x07";

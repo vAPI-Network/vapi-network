@@ -31,6 +31,8 @@ sentence under it is the summary shown on the
 
 - `vapi logout` and `auth.unlink` report `revocationConfirmed` separately from local removal. If vAPI cannot confirm revocation, check your account and remove the link there. Experimental `vapi agent revoke` reports the same outcome in `revoked`.
 
+- `vapi task show`, SDK `showTask` and MCP `tasks.show` read a task whose next action is `cancel-offer` (a funded task past its award cutoff) or `pick_winners` (a bounty in judging). They failed with an invalid-response error before. A next action that vAPI adds later is left out and no longer fails the read.
+- `vapi task pending` and `tasks.pending` list the poster's `cancel-offer` entry for an expired funded task. `vapi task show` says when a task expired and gives the poster the refund command. Order views type `taskExpired` as `unfunded` or `funded`.
 - Confirmed Tasks V2 steps and completed recoveries keep their outcome when the status refresh fails. Results include `statusRefreshed: false`.
 - Tasks commands such as `vapi task propose`, `vapi task claim`, and `vapi task award`, and the corresponding `tasks.*` MCP tools, keep the server's code and message on a coded HTTP 403. The SDK exposes the code in `TaskOperationError.code`. An uncoded refusal can still ask for sign-in with `not_signed_in`. Follow the hosted message for `provider_owner_wallet_required`, which can ask for either the owner wallet or an agent link.
 

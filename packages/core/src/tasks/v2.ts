@@ -192,6 +192,10 @@ export const nextActionSchema = z.looseObject({
     // Award consent: the poster asks a provider to sign, then the provider signs.
     "request-consent",
     "sign-consent",
+    // A funded task past its award cutoff: the poster cancels the offer and is refunded.
+    "cancel-offer",
+    // A bounty in judging, as the hosted task view names it for the poster.
+    "pick_winners",
   ]),
   amountBaseUnits: amount.optional(),
   dueAt: instant.optional(),
@@ -226,10 +230,31 @@ export const taskLifecycleSchema = z.union([
   }),
   z.looseObject({ shape: z.literal("pool"), state: z.enum(["Draft", "Open", "Paused", "Closed"]) }),
 ]);
+const knownAction = (value: unknown) => nextActionSchema.shape.action.safeParse(value).success;
+/**
+ * vAPI adds next actions over time. A name this client does not know is left out of a task view
+ * instead of failing the whole read; a known action with a malformed field is still refused.
+ */
+const viewNextActionSchema = z.preprocess(
+  (value) =>
+    typeof value === "object" &&
+    value !== null &&
+    "action" in value &&
+    typeof value.action === "string" &&
+    !knownAction(value.action)
+      ? undefined
+      : value,
+  nextActionSchema.optional(),
+);
+/**
+ * Set once a task can no longer be funded or awarded: "funded" when its budget is in escrow, so
+ * the poster cancels the offer for a refund. A value this client does not know is left out.
+ */
+export const taskExpiredSchema = z.enum(["unfunded", "funded"]).optional().catch(undefined);
 export const taskViewFields = {
   terms: taskTermsSchema.optional(),
   lifecycle: taskLifecycleSchema.nullable().optional(),
-  nextAction: nextActionSchema.optional(),
+  nextAction: viewNextActionSchema,
 };
 const pendingActionSchema = nextActionSchema
   .extend({
@@ -251,9 +276,7 @@ const pendingActionSchema = nextActionSchema
 export const pendingActionsResponseSchema = z.looseObject({
   pendingActions: z
     .array(z.looseObject({ action: z.string() }))
-    .transform((items) =>
-      items.filter(({ action }) => nextActionSchema.shape.action.safeParse(action).success),
-    )
+    .transform((items) => items.filter(({ action }) => knownAction(action)))
     .pipe(z.array(pendingActionSchema)),
 });
 export type TaskTerms = z.infer<typeof taskTermsSchema>;

@@ -3,6 +3,7 @@ import {
   checkClaimCutoffShape,
   claimsCloseAtSchema,
   taskTermsFields,
+  taskExpiredSchema,
   taskViewFields,
 } from "./v2.js";
 import { milestoneShareFields } from "./share.js";
@@ -755,6 +756,7 @@ const milestoneResponseSchema = z
 
 const publicOrderSchema = z.looseObject({
   ...taskViewFields,
+  taskExpired: taskExpiredSchema,
   version: z.undefined().optional(),
   id: uuidSchema,
   state: z.literal("open"),
@@ -794,6 +796,7 @@ const eventResponseSchema = z.looseObject({
 
 const privateOrderSchema = z.looseObject({
   ...taskViewFields,
+  taskExpired: taskExpiredSchema,
   version: z.literal("work-order-view-v1"),
   id: uuidSchema,
   state: z.enum(["open", "awarded", "completed", "cancelled"]),
