@@ -1047,7 +1047,15 @@ describe("trustedLinkBearer", () => {
         "agent_main",
       );
       expect(await secrets.get(mainTokens)).toBe(before);
-      expect((await readdir(home)).filter((name) => name.endsWith(".lock"))).toEqual([]);
+      // The stalled refresh is never cut off by the caller; only its own limit frees the lock.
+      expect(fetchImpl.mock.calls[0]?.[1]?.signal?.aborted ?? false).toBe(false);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(fetchImpl.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+      expect(await secrets.get(mainTokens)).toBe(before);
+      vi.useRealTimers();
+      await vi.waitFor(async () =>
+        expect((await readdir(home)).filter((name) => name.endsWith(".lock"))).toEqual([]),
+      );
     },
     2_000,
   );
@@ -1296,7 +1304,7 @@ describe("agentAccessToken", () => {
   }
 
   it.each(["abort-aware fetch", "abort-ignoring fetch", "response body"] as const)(
-    "times out a stalled %s and leaves credentials available for another refresh",
+    "stops waiting for a stalled %s at the caller's deadline, ends it at the refresh limit and leaves credentials available",
     async (stall) => {
       const args = await expiredLink();
       const registry = await readFile(args.wallets.registryPath, "utf8");
@@ -1339,6 +1347,9 @@ describe("agentAccessToken", () => {
           ? "vAPI did not answer the agent token refresh within 1 second."
           : "vAPI did not answer the agent token refresh within 20 seconds.",
       });
+      // The caller has stopped waiting; the request itself runs on until its own limit.
+      expect(signal?.aborted ?? false).toBe(false);
+      await vi.advanceTimersByTimeAsync(120_000 - (customTimeout ? 1_000 : 20_000));
       expect(signal?.aborted).toBe(true);
       expect(await args.secrets.get(args.account)).toBe(args.before);
       expect(args.secrets.setCalls).toEqual([]);
@@ -1389,7 +1400,7 @@ describe("agentAccessToken", () => {
     2_000,
   );
 
-  it("keeps the deadline referenced under the credential lock and clears it before storing rotated tokens", async () => {
+  it("holds the credential lock across the request and stores the pair even when the caller's deadline passes during the store", async () => {
     const args = await expiredLink();
     const locked = deferred();
     const release = deferred();
@@ -1399,35 +1410,31 @@ describe("agentAccessToken", () => {
     });
     await locked.promise;
     const set = args.secrets.set;
-    let timersDuringStore: number | undefined;
     args.secrets.set = async (name, value) => {
-      timersDuringStore = vi.getTimerCount();
       await vi.advanceTimersByTimeAsync(1_000);
       await set(name, value);
     };
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const waiting = deferred();
     const schedule = setTimeout;
-    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    let limitTimer: ReturnType<typeof setTimeout> | undefined;
     const timerSpy = vi
       .spyOn(globalThis, "setTimeout")
       .mockImplementation((callback, delay, ...args) => {
         const timer = schedule(callback, delay, ...args);
         if (delay === 20) waiting.resolve();
-        if (delay === 1_000) deadlineTimer = timer;
+        if (delay === 120_000) limitTimer = timer;
         return timer;
       });
     let fetchSignal: AbortSignal | null | undefined;
-    let timersDuringRequest: number | undefined;
-    let deadlineReferenced: boolean | undefined;
+    let limitReferenced: boolean | undefined;
     let heldLocks: string[] = [];
     const refresh = agentAccessToken({
       ...args,
       timeoutMs: 1_000,
       fetchImpl: async (_input, init) => {
         fetchSignal = init?.signal;
-        timersDuringRequest = vi.getTimerCount();
-        deadlineReferenced = deadlineTimer?.hasRef();
+        limitReferenced = limitTimer?.hasRef();
         heldLocks = (await readdir(args.home)).filter((name) => name.endsWith(".agent-link.lock"));
         return Response.json({
           access_token: "rotated-access",
@@ -1435,23 +1442,25 @@ describe("agentAccessToken", () => {
           expires_in: 3600,
         });
       },
-    });
+    }).catch((error: unknown) => error);
     try {
       await waiting.promise;
-      const timersWhileWaiting = vi.getTimerCount();
       release.resolve();
       await holder;
       await vi.advanceTimersByTimeAsync(20);
-      await expect(refresh).resolves.toBe("rotated-access");
-      expect(timersWhileWaiting).toBe(1); // Only the lock poll is scheduled.
-      expect(timersDuringRequest).toBe(1);
-      expect(deadlineReferenced).toBe(true);
-      expect(heldLocks).toHaveLength(1);
-      expect(timersDuringStore).toBe(0);
-      expect(fetchSignal?.aborted).toBe(false);
-      expect(JSON.parse((await args.secrets.get(args.account))!)).toMatchObject({
-        refreshToken: "rotated-refresh",
+      expect(await refresh).toMatchObject({
+        code: "http",
+        message: "vAPI did not answer the agent token refresh within 1 second.",
       });
+      // The refresh limit must not keep a finished CLI process alive on its own.
+      expect(limitReferenced).toBe(false);
+      expect(heldLocks).toHaveLength(1);
+      expect(fetchSignal?.aborted).toBe(false);
+      await vi.waitFor(async () =>
+        expect(JSON.parse((await args.secrets.get(args.account))!)).toMatchObject({
+          refreshToken: "rotated-refresh",
+        }),
+      );
     } finally {
       release.resolve();
       await holder;
@@ -1999,7 +2008,13 @@ describe("agentAccessToken", () => {
         fetchImpl,
         now: () => 1_000,
       });
-      const resolved = expect(refresh).resolves.toBe("rotated-access");
+      const resolved =
+        client === "different-client"
+          ? expect(refresh).rejects.toMatchObject({
+              code: "http",
+              message: "The agent link changed during the token refresh. Retry the request.",
+            })
+          : expect(refresh).resolves.toBe("rotated-access");
       try {
         // Login holds the publish lock, so the refresh cannot act on a half-published link.
         await expect(
@@ -2016,6 +2031,16 @@ describe("agentAccessToken", () => {
         finishLogin();
         const newLink = await login;
         expect(newLink.linkedAt).not.toBe(previousLink.linkedAt);
+        if (client === "different-client") {
+          // The new client's tokens are refreshed only under the new client's lock.
+          await resolved;
+          expect(fetchImpl).not.toHaveBeenCalled();
+          expect(JSON.parse(secrets.entries[accounts.tokens]!)).toMatchObject({
+            accessToken: "login-access",
+            refreshToken: "login-refresh",
+          });
+          return;
+        }
         await requestStarted;
         respond(
           Response.json({
@@ -2731,4 +2756,289 @@ describe("agent link purchase serialization", () => {
       else expect(wallets.entry("main")?.link).toBeUndefined();
     },
   );
+});
+
+// The server rotates the refresh token when it receives the request. A client
+// that hangs up before reading the answer keeps only the old token, and the
+// next refresh with it revokes the whole link. A refresh therefore always runs
+// to completion and stores its pair, whatever happens to the caller.
+describe("token refresh that outlives its caller", () => {
+  async function expiredLink() {
+    const home = await temporaryHome();
+    const wallets = await walletStore(home);
+    await wallets.setLink("main", agentLink());
+    const account = agentSecretAccounts("main").tokens;
+    const before = JSON.stringify({ ...linkResult().tokens, expiresAt: 0 });
+    const secrets = memorySecretStore({ [account]: before });
+    return { home, account, before, wallets, secrets, wallet: "main", now: () => 1_000 };
+  }
+
+  function gatedRefresh() {
+    const started = deferred();
+    const answer = deferred();
+    const signals: Array<AbortSignal | null | undefined> = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (_input, init) => {
+      signals.push(init?.signal);
+      started.resolve();
+      await answer.promise;
+      return Response.json({
+        access_token: "rotated-access",
+        refresh_token: "rotated-refresh",
+        expires_in: 3600,
+        scope: "mcp:call router.use",
+      });
+    });
+    return { started, answer, signals, fetchImpl };
+  }
+
+  async function storedRefreshToken(args: { secrets: SecretStore; account: string }) {
+    const value = await args.secrets.get(args.account);
+    return value === undefined ? undefined : (JSON.parse(value) as AgentTokens).refreshToken;
+  }
+
+  async function lockFiles(home: string) {
+    return (await readdir(home)).filter((name) => name.endsWith(".lock"));
+  }
+
+  it("stores the rotated pair after the caller aborts mid-refresh", async () => {
+    const args = await expiredLink();
+    const refresh = gatedRefresh();
+    const caller = new AbortController();
+
+    const outcome = agentAccessToken({
+      ...args,
+      fetchImpl: refresh.fetchImpl,
+      signal: caller.signal,
+    }).catch((error: unknown) => error);
+    await refresh.started.promise;
+    caller.abort(new Error("The caller stopped"));
+
+    expect(await outcome).toMatchObject({
+      code: "http",
+      message: "The vAPI agent token refresh was cancelled.",
+    });
+    expect(refresh.signals[0]?.aborted ?? false).toBe(false);
+
+    refresh.answer.resolve();
+    await vi.waitFor(async () => expect(await storedRefreshToken(args)).toBe("rotated-refresh"));
+    await vi.waitFor(async () => expect(await lockFiles(args.home)).toEqual([]));
+    expect(refresh.fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("stores the rotated pair after the caller's deadline passes", async () => {
+    const args = await expiredLink();
+    const refresh = gatedRefresh();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    const outcome = agentAccessToken({
+      ...args,
+      fetchImpl: refresh.fetchImpl,
+      timeoutMs: 1_000,
+    }).catch((error: unknown) => error);
+    await refresh.started.promise;
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(await outcome).toMatchObject({
+      code: "http",
+      message: "vAPI did not answer the agent token refresh within 1 second.",
+    });
+    expect(refresh.signals[0]?.aborted ?? false).toBe(false);
+
+    refresh.answer.resolve();
+    vi.useRealTimers();
+    await vi.waitFor(async () => expect(await storedRefreshToken(args)).toBe("rotated-refresh"));
+    await vi.waitFor(async () => expect(await lockFiles(args.home)).toEqual([]));
+  });
+
+  it("lets a concurrent caller finish on the refresh another caller gave up on", async () => {
+    const args = await expiredLink();
+    const refresh = gatedRefresh();
+    const leaving = new AbortController();
+
+    const left = agentAccessToken({
+      ...args,
+      fetchImpl: refresh.fetchImpl,
+      signal: leaving.signal,
+    }).catch((error: unknown) => error);
+    await refresh.started.promise;
+    const staying = agentAccessToken({ ...args, fetchImpl: refresh.fetchImpl });
+    leaving.abort(new Error("The first caller stopped"));
+    expect(await left).toMatchObject({ code: "http" });
+
+    refresh.answer.resolve();
+    await expect(staying).resolves.toBe("rotated-access");
+    expect(refresh.fetchImpl).toHaveBeenCalledTimes(1);
+    expect(await storedRefreshToken(args)).toBe("rotated-refresh");
+  });
+
+  it("gives up on a refresh that has not answered within two minutes and frees the lock", async () => {
+    const args = await expiredLink();
+    const refresh = gatedRefresh();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    const outcome = agentAccessToken({
+      ...args,
+      fetchImpl: refresh.fetchImpl,
+      timeoutMs: 1_000,
+    }).catch((error: unknown) => error);
+    await refresh.started.promise;
+    await vi.advanceTimersByTimeAsync(1_000);
+    await outcome;
+    await vi.advanceTimersByTimeAsync(118_999);
+    expect(refresh.signals[0]?.aborted ?? false).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(refresh.signals[0]?.aborted).toBe(true);
+
+    vi.useRealTimers();
+    await vi.waitFor(async () => expect(await lockFiles(args.home)).toEqual([]));
+    expect(await args.secrets.get(args.account)).toBe(args.before);
+  });
+});
+
+describe("agent token refresh, review follow-ups", () => {
+  async function linked(expiresAt: number) {
+    const home = await temporaryHome();
+    const wallets = await walletStore(home);
+    await wallets.setLink("main", agentLink());
+    const account = agentSecretAccounts("main").tokens;
+    const secrets = memorySecretStore({
+      [account]: JSON.stringify({ ...linkResult().tokens, expiresAt }),
+    });
+    return { home, wallets, secrets, account, wallet: "main" };
+  }
+
+  it("lets an expiry refresh join a 401-forced refresh instead of queueing on the lock", async () => {
+    const args = await linked(10_000_000);
+    const answer = deferred();
+    const tokenRequests: string[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.endsWith("/oauth/token")) {
+        tokenRequests.push(url);
+        await answer.promise;
+        return Response.json({
+          access_token: "rotated-access",
+          refresh_token: "rotated-refresh",
+          expires_in: 3600,
+        });
+      }
+      return new Response(null, { status: 401 });
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+
+    const forced = agentFetch(
+      { ...args, fetchImpl, now: () => 1_000 },
+      `${API_BASE}/api/agents/self`,
+    ).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(tokenRequests).toHaveLength(1));
+    const expired = agentAccessToken({
+      ...args,
+      fetchImpl,
+      now: () => 20_000_000,
+      timeoutMs: 60_000,
+    }).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(35_000);
+    answer.resolve();
+
+    let settled: unknown = "pending";
+    void expired.then((value) => {
+      settled = value;
+    });
+    // vi.waitFor advances fake timers between checks, so a lock poll can run out too.
+    await vi.waitFor(() => expect(settled).not.toBe("pending"), { timeout: 2_000 });
+    expect(settled).toBe("rotated-access");
+    await forced;
+    expect(tokenRequests).toHaveLength(1);
+  });
+
+  it("remembers a revoked link, so later checks fail without asking vAPI again", async () => {
+    const args = await linked(10_000_000);
+    const fetchImpl = vi.fn<typeof fetch>(async (input) =>
+      String(input instanceof Request ? input.url : input).endsWith("/oauth/token")
+        ? Response.json({ error: "invalid_grant" }, { status: 400 })
+        : new Response(null, { status: 401 }),
+    );
+
+    // The access token still looks valid locally; the API rejects it and the refresh fails.
+    await expect(
+      agentFetch({ ...args, fetchImpl, now: () => 1_000 }, `${API_BASE}/api/agents/self`),
+    ).rejects.toMatchObject({ code: "not_linked" });
+    fetchImpl.mockClear();
+
+    for (let check = 0; check < 2; check += 1) {
+      await expect(
+        agentAccessToken({ ...args, fetchImpl, now: () => 1_000 }),
+      ).rejects.toMatchObject({ code: "not_linked", message: AGENT_LINK_REVOKED_MESSAGE });
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(JSON.parse(args.secrets.entries[args.account]!)).not.toHaveProperty("refreshToken");
+  });
+
+  it("leaves no unhandled rejection when a caller that gave up joined a refresh that fails", async () => {
+    const args = await linked(0);
+    const answer = deferred();
+    const fetchImpl = vi.fn<typeof fetch>(async () => {
+      await answer.promise;
+      return new Response(null, { status: 503 });
+    });
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const leader = agentAccessToken({ ...args, fetchImpl, now: () => 1_000 }).catch(
+        (error: unknown) => error,
+      );
+      await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledOnce());
+      // This caller cancels while it reads its tokens, before it waits for the shared refresh.
+      const cancel = new AbortController();
+      const secrets: SecretStore = Object.assign(Object.create(args.secrets) as SecretStore, {
+        get: async (account: string) => {
+          cancel.abort();
+          return await args.secrets.get(account);
+        },
+      });
+      const joiner = agentAccessToken({
+        ...args,
+        secrets,
+        fetchImpl,
+        now: () => 1_000,
+        signal: cancel.signal,
+      }).catch((error: unknown) => error);
+      await expect(joiner).resolves.toMatchObject({
+        message: expect.stringContaining("cancelled"),
+      });
+
+      answer.resolve();
+      await expect(leader).resolves.toMatchObject({ code: "http" });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unhandled).toEqual([]);
+      expect(fetchImpl).toHaveBeenCalledOnce();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("does not refresh another client's tokens under the lock it took for the old client", async () => {
+    const args = await linked(0);
+    const locked = deferred();
+    const release = deferred();
+    const holder = withAgentCredentialLock(args.wallets, agentLink().clientId, async () => {
+      locked.resolve();
+      await release.promise;
+    });
+    await locked.promise;
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      Response.json({ access_token: "wrong-lock", refresh_token: "wrong-lock", expires_in: 3600 }),
+    );
+    const refresh = agentAccessToken({ ...args, fetchImpl, now: () => 1_000 }).catch(
+      (error: unknown) => error,
+    );
+    // A relink to another client lands while the refresh waits for the old client's lock.
+    await args.wallets.setLink("main", agentLink({ clientId: "agent_relinked" }));
+    release.resolve();
+    await holder;
+
+    expect(await refresh).toMatchObject({ code: "http" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
 });

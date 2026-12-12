@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { constants, homedir } from "node:os";
 
 import { isMissingFile } from "@vapi-network/core";
+import { isAgentTokenRequest } from "@vapi-network/core/agent-link";
 import {
   RouterClientError,
   routerCredentials,
@@ -120,15 +121,18 @@ async function bounded<T>(
 }
 
 // Abort real requests too; a promise race alone leaves sockets active after fallback.
+// An agent token refresh is the exception: cutting it off ends the agent's link.
 function abortableDeps(deps: CommandRouterDeps, signal: AbortSignal): RouterClientDeps {
   const { fetchImpl } = deps;
   return {
     ...deps,
     fetchImpl: (input, init) =>
-      fetchImpl(input, {
-        ...init,
-        signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
-      }),
+      isAgentTokenRequest(input)
+        ? fetchImpl(input, init)
+        : fetchImpl(input, {
+            ...init,
+            signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
+          }),
   };
 }
 
