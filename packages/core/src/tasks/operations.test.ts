@@ -1961,6 +1961,43 @@ describe("shareTask", () => {
     expect(await refuse("route_gone", {})).toMatchObject({ status: 404, serverCode: "route_gone" });
   });
 
+  it("checks the missing-route code against the bearer that was sent", async () => {
+    const used = "c2VjcmV0LXRva2VuLXZhbHVlLTAwMDM";
+    const headers = new Headers({ Authorization: `Bearer ${used}` });
+    const refused = await publicNotFoundFetch(async () => {
+      // The caller reuses and clears its headers while the response is on its way.
+      headers.delete("Authorization");
+      return Response.json({ code: used }, { status: 404 });
+    }, "https://tasks.example")("https://tasks.example/api/tasks/readiness", { headers }).catch(
+      (error: unknown) => error,
+    );
+
+    expect(refused).toBeInstanceOf(TasksClientError);
+    expect(JSON.stringify({ ...(refused as TasksClientError) })).not.toContain(used);
+  });
+
+  it("withholds a retry delay that is a numeric bearer written with leading zeros", async () => {
+    const response = () =>
+      Response.json(
+        { code: "share_refused", message: "Try later." },
+        { status: 422, headers: { "Retry-After": "0120" } },
+      );
+
+    const atClient = await createTasksClient({
+      baseUrl: "https://tasks.example",
+      token: "120",
+      fetch: async () => response(),
+    }).setShare!(ORDER, { public: true }).catch((error: unknown) => error);
+    expect(atClient).toMatchObject({ status: 422, retryAfter: undefined });
+    const atOperation = await applyShare(response(), true, "120").catch((error: unknown) => error);
+    expect(atOperation).toMatchObject({ code: "share_refused" });
+    expect(JSON.stringify((atOperation as TaskOperationError).details ?? {})).not.toContain("120");
+    // The same delay is kept for any other bearer.
+    await expect(applyShare(response(), true, "poster-token")).rejects.toMatchObject({
+      details: { retryAfter: "120" },
+    });
+  });
+
   it("keeps a retry delay and a parent ID that only contain a short bearer", async () => {
     const parentOrderId = "22222222-2222-4222-8222-222222222222";
     const response = () =>

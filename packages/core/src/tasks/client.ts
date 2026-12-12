@@ -239,7 +239,11 @@ export function tasksHttpError(
   // The chain also accepts fractional delays. Keep the original valid header for replay.
   const hint = retryAfter?.trim();
   const validHint =
-    hint && !isToken(hint) && (safeTaskRetryAfter(hint) !== undefined || /^\d+\.\d+$/u.test(hint));
+    hint &&
+    // Also in the form the delay is shown in: "0120" is displayed as "120".
+    !isToken(hint) &&
+    !isToken(safeTaskRetryAfter(hint)) &&
+    (safeTaskRetryAfter(hint) !== undefined || /^\d+\.\d+$/u.test(hint));
   return new TasksClientError(
     "http",
     wholeCharacters(terminalSafeMessage(wholeCharacters(display, 300)), 300),

@@ -90,6 +90,13 @@ export function isMissingTaskEntity(code: unknown, message: unknown): boolean {
 export function publicNotFoundFetch(fetchImpl: typeof fetch, baseUrl: string): typeof fetch {
   const base = baseUrl.replace(/\/+$/u, "");
   return async (input, init) => {
+    // Read the bearer before the call: as in fetch, headers passed with the call replace the
+    // request's own, and a caller may reuse or clear them once the request is on its way.
+    const bearerToken = new Headers(
+      init?.headers ?? (input instanceof Request ? input.headers : undefined),
+    )
+      .get("Authorization")
+      ?.slice("Bearer ".length);
     const response = await fetchImpl(input, init);
     const url = input instanceof Request ? input.url : String(input);
     if (
@@ -106,13 +113,7 @@ export function publicNotFoundFetch(fetchImpl: typeof fetch, baseUrl: string): t
     if (isMissingTaskEntity(refusal.code, refusal.message)) return response;
     await response.body?.cancel();
     // The shared refusal handler decides whether the code may be shown.
-    // As in fetch, headers passed with the call replace the request's own.
-    const headers = new Headers(
-      init?.headers ?? (input instanceof Request ? input.headers : undefined),
-    );
-    const { serverCode } = tasksHttpError(404, refusal, undefined, undefined, {
-      bearerToken: headers.get("Authorization")?.slice("Bearer ".length),
-    });
+    const { serverCode } = tasksHttpError(404, refusal, undefined, undefined, { bearerToken });
     throw new TasksClientError("http", "The public task route is unavailable.", 404, serverCode);
   };
 }
