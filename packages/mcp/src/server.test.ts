@@ -283,6 +283,7 @@ describe("Agent Cash MCP marketplace tools", () => {
       "docs.read",
       "auth.link",
       "auth.status",
+      "auth.unlink",
       "router.models",
       "router.usage",
       "router.chat",

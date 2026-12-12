@@ -89,6 +89,7 @@ import {
   accountsCapsTool,
   authLinkTool,
   authStatusTool,
+  authUnlinkTool,
   createAccountsTools,
   createAccountsViewTools,
   createAuthTools,
@@ -115,6 +116,7 @@ import {
   type AuthAgentLinkOverrides,
   type StatusCoreOverrides,
 } from "./tools/wallet/index.js";
+import { createLinkApprovals } from "./tools/wallet/link-approvals.js";
 import { SERVER_ICONS, withPresentation, type ToolPresentation } from "./tool-presentation.js";
 import type { ToolDefinition, ToolRegistrar, ToolResult } from "./tool-registrar.js";
 import { WalletSession } from "./wallet-session.js";
@@ -478,8 +480,10 @@ export function createVapiServer(options: VapiServerOptions = {}) {
     createPublicFetch({ allowPrivateNetwork: config.allowPrivateNetwork ?? false });
   const apiBase = options.agentLink?.apiBase ?? agentApiBase(config, options.env);
   server.useViews(createViewLoader({ registryUrl: apiBase, fetchImpl: guardedFetch }));
+  const approvals = createLinkApprovals(guardedFetch);
   const auth = createAuthTools({
     session,
+    approvals,
     secrets,
     wallets: options.store,
     fetchImpl: guardedFetch,
@@ -496,6 +500,7 @@ export function createVapiServer(options: VapiServerOptions = {}) {
 
   server.registerTool("auth.link", authLinkTool, auth.link);
   server.registerTool("auth.status", authStatusTool, auth.status);
+  server.registerTool("auth.unlink", authUnlinkTool, auth.unlink);
 
   const emptyStore = options.store !== undefined && options.store.defaultName === undefined;
   const routerSession = emptyStore
@@ -630,6 +635,7 @@ export function createVapiServer(options: VapiServerOptions = {}) {
   );
   const accountsOptions: AccountsToolsOptions = {
     session,
+    approvals,
     secrets,
     wallets: options.store,
     fetchImpl: guardedFetch,

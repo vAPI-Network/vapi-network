@@ -9,6 +9,7 @@ import {
 import {
   AgentLinkError,
   DEFAULT_AGENT_SCOPES,
+  UNCONFIRMED_REVOCATION_MESSAGE,
   agentFetch,
   agentSecretAccounts,
   forgetAgentLink,
@@ -201,16 +202,24 @@ export async function logoutCommand(
     maximumPositionals: 0,
   });
   const target = await targetWallet(parsed, dependencies);
-  const fetchImpl = await loadCommandFetch(dependencies, getVapiPaths(target.store.home).config);
-  await forgetAgentLink({
-    secrets: getSecretStore(dependencies),
-    wallets: target.store,
-    wallet: target.name,
-    fetchImpl,
-    home: target.store.home,
-  });
+  const fetchImpl = await loadCommandFetch(
+    dependencies,
+    getVapiPaths(target.store.home).config,
+  ).catch(() => commandFetch(dependencies, {}));
+  const revocationConfirmed =
+    (await forgetAgentLink({
+      secrets: getSecretStore(dependencies),
+      wallets: target.store,
+      wallet: target.name,
+      fetchImpl,
+      home: target.store.home,
+    })) === true;
   io.stdout(
-    json ? JSON.stringify({ wallet: target.name, unlinked: true }) : `Unlinked ${target.name}.`,
+    json
+      ? JSON.stringify({ wallet: target.name, unlinked: true, revocationConfirmed })
+      : revocationConfirmed
+        ? `Unlinked ${target.name}.`
+        : `Removed local credentials for ${target.name}. ${UNCONFIRMED_REVOCATION_MESSAGE}`,
   );
 }
 
