@@ -27,6 +27,10 @@ sentence under it is the summary shown on the
 - `vapi task search --type`, SDK `tasks.searchTasks` and `tasks.search` can browse public service offers, tasks, or both.
 - `vapi publish revise <slug>` returns a rejected Call listing to draft.
 
+### Changed
+
+- Award consent now lasts up to 24 hours, never past the award cutoff, instead of 30 minutes. `vapi task award --action request-consent`, `vapi task --help`, MCP `tasks.award` and the Tasks guide say so.
+
 ### Fixed
 
 - `vapi router chat`, SDK `routerChat` and MCP `router.chat` switch to the Router balance whenever the Router reports the Compute allowance's budget as used up, whatever the wording or HTTP status. They read LiteLLM's `budget_exceeded` error type and keep the older wording check for plain-text answers. A rate limit still does not touch the balance.

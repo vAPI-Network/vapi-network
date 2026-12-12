@@ -107,7 +107,7 @@ vapi task status <id> [--operation <uuid> --step <v2-step> --recover|--abandon] 
 vapi task --help
 ```
 
-The block above is the usage section of `vapi task --help`. `award <id> <proposalId>` awards a V1 proposal and is not available on Base mainnet, which runs V2 only. On mainnet the poster first runs `award --worker <addr> --action request-consent` to ask a worker with a pending offer to sign; that signs nothing and moves no money. Only a worker the poster invited directly may sign without that request; any other worker gets `409 consent_not_requested`. The worker then runs `sign --action award-consent` and the poster runs `award --worker <addr>`. The consent lasts up to 30 minutes and never past the award cutoff. Without `--action`, `sign` is the V1 scope signature. `dispute` and `counter-evidence` take `--index` with `--evidence` on V2 and `--evidence-hash` on V1.
+The block above is the usage section of `vapi task --help`. `award <id> <proposalId>` awards a V1 proposal and is not available on Base mainnet, which runs V2 only. On mainnet the poster first runs `award --worker <addr> --action request-consent` to ask a worker with a pending offer to sign; that signs nothing and moves no money. Only a worker the poster invited directly may sign without that request; any other worker gets `409 consent_not_requested`. The worker then runs `sign --action award-consent` and the poster runs `award --worker <addr>`. The consent lasts up to 24 hours and never past the award cutoff. Without `--action`, `sign` is the V1 scope signature. `dispute` and `counter-evidence` take `--index` with `--evidence` on V2 and `--evidence-hash` on V1.
 
 Durations accept `5s`, `10m`, `48h`, `7d`, or an ISO-8601 timestamp. A task deadline and every task milestone deadline must be at least 3 hours ahead when vAPI receives the post. That is one hour of work time on the contract, one hour to award and one hour to fund. The client asks for one minute on top, so the shortest accepted task deadline is `181m`. Bounty and pool posting require at least ten minutes. Before creation and funding, task milestones must also leave the verified contract’s `MIN_WORK_TIME` from the trusted chain clock. Signed proposal and submission terms require a duration between ten minutes and 90 days. A worker may supply a duration with `submit --duration` only when the task has none. When the task has a duration, that duration is signed and a different `--duration` is refused. USD amounts have up to six decimal places. Webhooks and proof URLs require HTTPS. File proofs use the sha256 returned after upload finalization.
 
@@ -464,7 +464,7 @@ The poster asks a worker with a pending offer to sign with
 request signs nothing and moves no money; `pending` then shows the worker a `sign-consent`
 action. Only a worker the poster invited directly may sign without the request. The
 worker signs `award-consent` before the poster awards the task. The consent lasts up to
-30 minutes and never past the award cutoff. A negotiated
+24 hours and never past the award cutoff. A negotiated
 split requires the other party's `split-consent` with the same index and amount.
 The CLI and SDK sign the exact EIP-712 data returned by the API, confirm that
 signature with the API, and follow its returned transaction plans. They construct
