@@ -16,6 +16,7 @@ import {
 } from "@vapi-network/core";
 import { z } from "zod";
 
+import { agentLinkWarning } from "@vapi-network/core/agent-link";
 import { createCallPort } from "./actions/call.js";
 import type { ActionContext } from "./actions/context.js";
 import type { Action } from "./actions/define.js";
@@ -677,6 +678,17 @@ export function createVapiServer(options: VapiServerOptions = {}) {
         receiptsPath: options.receiptsPath ?? getVapiPaths().receipts,
         wallet: selected.wallet.name,
         ...(selected.spendCaps ? { spendCaps: selected.spendCaps } : {}),
+        ...(options.store === undefined
+          ? {}
+          : {
+              linkCheck: async () =>
+                await agentLinkWarning({
+                  secrets,
+                  wallets: options.store!,
+                  wallet: selected.wallet.name,
+                  fetchImpl: guardedFetch,
+                }),
+            }),
         ...(options.store === undefined
           ? {}
           : {

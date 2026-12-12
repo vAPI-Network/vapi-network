@@ -8,6 +8,8 @@ import { privateKeyToAccount } from "viem/accounts";
 
 import {
   AGENT_LINK_REVOKED_MESSAGE,
+  AGENT_NOT_LINKED_CALL_WARNING,
+  agentLinkWarning,
   AGENT_LINK_STATEMENT,
   DEFAULT_AGENT_SCOPES,
   AgentLinkError,
@@ -2895,6 +2897,64 @@ describe("token refresh that outlives its caller", () => {
   });
 });
 
+describe("agentLinkWarning", () => {
+  async function linkedWallet(expiresAt: number) {
+    const home = await temporaryHome();
+    const wallets = await walletStore(home);
+    await wallets.setLink("main", agentLink());
+    const account = agentSecretAccounts("main").tokens;
+    const secrets = memorySecretStore({
+      [account]: JSON.stringify({ ...linkResult().tokens, expiresAt }),
+    });
+    return { wallets, secrets, wallet: "main", now: () => 1_000 };
+  }
+
+  it("says nothing for a wallet that was never linked", async () => {
+    const home = await temporaryHome();
+    const wallets = await walletStore(home);
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(
+      agentLinkWarning({ wallets, secrets: memorySecretStore(), wallet: "main", fetchImpl }),
+    ).resolves.toBeUndefined();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("says nothing and sends nothing while the access token is valid", async () => {
+    const args = await linkedWallet(10_000_000);
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(agentLinkWarning({ ...args, fetchImpl })).resolves.toBeUndefined();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("warns when the refresh says the link was revoked", async () => {
+    const args = await linkedWallet(0);
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      Response.json({ error: "invalid_grant" }, { status: 400 }),
+    );
+    await expect(agentLinkWarning({ ...args, fetchImpl })).resolves.toBe(
+      AGENT_NOT_LINKED_CALL_WARNING,
+    );
+    expect(AGENT_NOT_LINKED_CALL_WARNING).toContain("Earn is not counting");
+    expect(AGENT_NOT_LINKED_CALL_WARNING).toContain("vapi login");
+  });
+
+  it("warns when the link metadata is kept but its tokens are gone", async () => {
+    const args = await linkedWallet(0);
+    await args.secrets.remove(agentSecretAccounts("main").tokens);
+    await expect(agentLinkWarning({ ...args, fetchImpl: vi.fn<typeof fetch>() })).resolves.toBe(
+      AGENT_NOT_LINKED_CALL_WARNING,
+    );
+  });
+
+  it("does not report being offline as an unlink", async () => {
+    const args = await linkedWallet(0);
+    const fetchImpl = vi.fn<typeof fetch>(async () => {
+      throw new TypeError("fetch failed");
+    });
+    await expect(agentLinkWarning({ ...args, fetchImpl })).resolves.toBeUndefined();
+  });
+});
+
 describe("agent token refresh, review follow-ups", () => {
   async function linked(expiresAt: number) {
     const home = await temporaryHome();
@@ -3016,6 +3076,60 @@ describe("agent token refresh, review follow-ups", () => {
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
+  });
+
+  it("reports a revoked link to a late 401 and to a paid-Call check that joins it", async () => {
+    const args = await linked(10_000_000);
+    const oldAccess = (JSON.parse(args.secrets.entries[args.account]!) as { accessToken: string })
+      .accessToken;
+    const answer = deferred();
+    const bearers: Array<string | null> = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.endsWith("/oauth/token")) return new Response(null, { status: 500 });
+      bearers.push(new Headers(init?.headers).get("authorization"));
+      await answer.promise;
+      return new Response(null, { status: 401 });
+    });
+    const request = agentFetch(
+      { ...args, fetchImpl, now: () => 1_000 },
+      `${API_BASE}/api/agents/self`,
+    ).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(bearers).toHaveLength(1));
+
+    // Meanwhile the token was rotated and then the link revoked, and another
+    // process holds the credential lock.
+    const locked = deferred();
+    const release = deferred();
+    const holder = withAgentCredentialLock(args.wallets, agentLink().clientId, async () => {
+      locked.resolve();
+      await release.promise;
+    });
+    await locked.promise;
+    await args.secrets.set(
+      args.account,
+      JSON.stringify({
+        accessToken: "rotated-then-revoked",
+        refreshable: false,
+        revoked: true,
+        expiresAt: 0,
+        scopes: linkResult().tokens.scopes,
+      }),
+    );
+    // The 401 for the old token arrives late and forces a refresh, which waits for the lock.
+    answer.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const warning = agentLinkWarning({ ...args, fetchImpl, now: () => 1_000 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    release.resolve();
+    await holder;
+
+    await expect(warning).resolves.toBe(AGENT_NOT_LINKED_CALL_WARNING);
+    await expect(request).resolves.toMatchObject({
+      code: "not_linked",
+      message: AGENT_LINK_REVOKED_MESSAGE,
+    });
+    expect(bearers).toEqual([`Bearer ${oldAccess}`]);
   });
 
   it("does not refresh another client's tokens under the lock it took for the old client", async () => {

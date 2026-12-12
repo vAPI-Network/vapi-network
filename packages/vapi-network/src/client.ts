@@ -43,9 +43,11 @@ import {
   type RouterTopupTier,
   type StakeStatus,
 } from "@vapi-network/core/router-client";
+import { agentLinkWarning } from "@vapi-network/core/agent-link";
 import {
   callService,
   createAgentRunDeps,
+  payWithLinkCheck,
   inspectService,
   readWalletStatus,
   runAgent,
@@ -189,6 +191,14 @@ export async function createVapiClient(options: VapiClientOptions = {}): Promise
     }
   };
 
+  const linkCheck = async () =>
+    await agentLinkWarning({
+      secrets,
+      wallets,
+      wallet: selected.name,
+      ...(injected === undefined ? {} : { payer: injected.address }),
+      ...(options.fetch === undefined ? {} : { fetchImpl: options.fetch }),
+    });
   const requireAccountLink = async (): Promise<void> => {
     if (injected === undefined) return;
     await wallets.reload();
@@ -268,17 +278,21 @@ export async function createVapiClient(options: VapiClientOptions = {}): Promise
         return await inspectService({ id: ref }, config, options.fetch);
       },
       async pay(input) {
-        return await callService({
-          input,
-          account: await account(),
-          config,
-          wallet: selected.name,
-          spendCaps: await currentSpendCaps(),
-          ledgerPath: paths.ledger,
-          receiptsPath: paths.receipts,
-          ...(options.fetch === undefined ? {} : { fetchImpl: options.fetch }),
-          ceilingSweep: ceilingSweep(),
-        });
+        return await payWithLinkCheck(
+          async () =>
+            await callService({
+              input,
+              account: await account(),
+              config,
+              wallet: selected.name,
+              spendCaps: await currentSpendCaps(),
+              ledgerPath: paths.ledger,
+              receiptsPath: paths.receipts,
+              ...(options.fetch === undefined ? {} : { fetchImpl: options.fetch }),
+              ceilingSweep: ceilingSweep(),
+            }),
+          linkCheck,
+        );
       },
     },
     router: {

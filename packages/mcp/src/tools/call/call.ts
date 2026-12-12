@@ -24,6 +24,7 @@ import {
   type LookupFn,
   type MarketplaceExecutionMethod,
   type MarketplaceHit,
+  type PaymentWarning,
   type Receipt,
   type RunBudget,
   type RunRef,
@@ -211,6 +212,8 @@ export type CallToolResult = {
     contentType?: string;
     schema?: unknown;
   };
+  /** Set by the call port, never by the Call itself: agent_not_linked when the payer's link is gone. */
+  warnings?: PaymentWarning[];
 };
 
 export type CallServiceArgs = {
