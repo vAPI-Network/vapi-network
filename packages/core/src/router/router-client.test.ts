@@ -28,6 +28,7 @@ import {
 import { createRunBudget, type RunBudget } from "../pay/run-budget.js";
 import {
   DEFAULT_ROUTER_BASE_URL,
+  ROUTER_BALANCE_TRIED_PREFIX,
   ROUTER_KEY_REVOKED_MESSAGE,
   ROUTER_NO_COMPUTE_MESSAGE,
   STAKE_URL,
@@ -1200,6 +1201,136 @@ describe("routerChat", () => {
       }),
     ).resolves.toMatchObject({ content: "balance answer", keyUsed: "balance" });
     expect(routerAuthorizations).toEqual([`Bearer ${ROUTER_KEY}`, `Bearer ${BALANCE_KEY}`]);
+  });
+
+  // LiteLLM tags every budget rejection with error type budget_exceeded; the
+  // message wording differs per budget kind and the status per version.
+  it.each([
+    {
+      name: "a per-model budget",
+      status: 429,
+      body: {
+        error: {
+          message: "LiteLLM User: 0x1111, exceeded budget for model=provider/model",
+          type: "budget_exceeded",
+          param: null,
+          code: "429",
+        },
+      },
+    },
+    {
+      name: "a reworded budget answer on HTTP 400",
+      status: 400,
+      body: {
+        error: {
+          message: "Spend limit reached.",
+          type: "budget_exceeded",
+          param: null,
+          code: "400",
+        },
+      },
+    },
+    { name: "a bare budget_exceeded error", status: 429, body: { error: "budget_exceeded" } },
+  ])("falls back to the balance key on $name", async ({ status, body }) => {
+    const routerAuthorizations: string[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      const headers = input instanceof Request ? input.headers : new Headers(init?.headers);
+      if (url.host === "router.example") {
+        routerAuthorizations.push(headers.get("authorization") ?? "");
+        if (routerAuthorizations.length === 1) return Response.json(body, { status });
+        return Response.json({ choices: [{ message: { content: "balance answer" } }] });
+      }
+      if (url.pathname === "/api/agents/self/router") return Response.json(usageResponse());
+      throw new Error(`Unexpected test URL ${url.origin}${url.pathname}`);
+    });
+
+    await expect(
+      routerChat(await linkedDeps(fetchImpl, { balanceKey: BALANCE_KEY }), {
+        model: "provider/model",
+        messages: [],
+      }),
+    ).resolves.toMatchObject({ content: "balance answer", keyUsed: "balance" });
+    expect(routerAuthorizations).toEqual([`Bearer ${ROUTER_KEY}`, `Bearer ${BALANCE_KEY}`]);
+  });
+
+  it.each([
+    {
+      name: "a rate limit error",
+      body: { error: { message: "Rate limit exceeded.", type: "rate_limit_error", code: "429" } },
+    },
+    {
+      name: "a deployment cooldown",
+      body: {
+        error: {
+          message: "No deployments available for selected model, Try again in 60 seconds.",
+          type: "None",
+          code: "429",
+        },
+      },
+    },
+  ])("does not try the balance key on $name", async ({ body }) => {
+    const routerAuthorizations: string[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      const headers = input instanceof Request ? input.headers : new Headers(init?.headers);
+      if (url.host === "router.example") {
+        routerAuthorizations.push(headers.get("authorization") ?? "");
+        return Response.json(body, { status: 429 });
+      }
+      throw new Error(`Unexpected test URL ${url.origin}${url.pathname}`);
+    });
+
+    await expect(
+      routerChat(await linkedDeps(fetchImpl, { balanceKey: BALANCE_KEY }), {
+        model: "provider/model",
+        messages: [],
+      }),
+    ).rejects.toMatchObject({ code: "rate_limited", status: 429 });
+    expect(routerAuthorizations).toEqual([`Bearer ${ROUTER_KEY}`]);
+  });
+
+  it.each([
+    {
+      name: "a provider failure",
+      response: () =>
+        Response.json({ error: { message: "Insufficient balance", code: "402" } }, { status: 402 }),
+      expected: {
+        code: "http",
+        status: 402,
+        message: `${ROUTER_BALANCE_TRIED_PREFIX} The vAPI Router could not get an answer for model "provider/model" (HTTP 402). Its provider may be unavailable. Try again later, or pick another model from \`vapi router models\`.`,
+      },
+    },
+    {
+      name: "a rate limit",
+      response: () => new Response("rate limited", { status: 429 }),
+      expected: {
+        code: "rate_limited",
+        status: 429,
+        message: `${ROUTER_BALANCE_TRIED_PREFIX} The vAPI Router is rate limited. Wait and retry shortly.`,
+      },
+    },
+  ])("says the balance key was tried when it fails with $name", async ({ response, expected }) => {
+    let routerCalls = 0;
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.host === "router.example") {
+        routerCalls += 1;
+        return routerCalls === 1
+          ? new Response("Budget has been exceeded", { status: 429 })
+          : response();
+      }
+      if (url.pathname === "/api/agents/self/router") return Response.json(usageResponse());
+      throw new Error(`Unexpected test URL ${url.origin}${url.pathname}`);
+    });
+
+    const error = await routerChat(await linkedDeps(fetchImpl, { balanceKey: BALANCE_KEY }), {
+      model: "provider/model",
+      messages: [],
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(RouterClientError);
+    expect(error).toMatchObject(expected);
+    expect(routerCalls).toBe(2);
   });
 
   it.each([

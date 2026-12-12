@@ -126,6 +126,10 @@ export class RouterClientError extends Error {
   }
 }
 
+/** Leads a balance-key failure that followed a used-up Compute allowance. */
+export const ROUTER_BALANCE_TRIED_PREFIX =
+  "Today's Compute is used up, so the request was retried on the Router balance.";
+
 export const ROUTER_KEY_REVOKED_MESSAGE =
   "The Router key was revoked. Run vapi login to link again, or vapi router key --rotate if the link is still active.";
 
@@ -1228,6 +1232,16 @@ export async function routerChat(
             ) {
               await removeRejectedBalanceKey(deps, balanceCredentials).catch(() => undefined);
             }
+            if (
+              balanceError instanceof RouterClientError &&
+              (balanceError.code === "http" || balanceError.code === "rate_limited")
+            ) {
+              throw new RouterClientError(
+                balanceError.code,
+                `${ROUTER_BALANCE_TRIED_PREFIX} ${balanceError.message}`,
+                balanceError.status,
+              );
+            }
             throw balanceError;
           }
         }
@@ -1295,7 +1309,7 @@ async function sendRouterChat(
 
   const body = await responseText(response);
   if (!response.ok) {
-    if (/budget (?:has been )?exceeded|exceededbudget/iu.test(body)) {
+    if (isBudgetRejection(body)) {
       throw new RouterClientError(
         "budget_exhausted",
         "The Router key has no remaining budget.",
@@ -1922,6 +1936,27 @@ async function responseJson(response: Response): Promise<unknown> {
   } catch {
     return undefined;
   }
+}
+
+const budgetRejectionSchema = z.object({
+  error: z.union([
+    z.literal("budget_exceeded"),
+    z.object({ type: z.literal("budget_exceeded") }).passthrough(),
+  ]),
+});
+
+/**
+ * LiteLLM marks every budget rejection (key, user, team, model, proxy) with the
+ * error type budget_exceeded; its message wording and HTTP status vary by budget
+ * kind and version. Plain-text bodies keep the older wording check.
+ */
+function isBudgetRejection(body: string): boolean {
+  try {
+    if (budgetRejectionSchema.safeParse(JSON.parse(body)).success) return true;
+  } catch {
+    // Not JSON: fall through to the wording check.
+  }
+  return /budget (?:has been )?exceeded|exceededbudget/iu.test(body);
 }
 
 async function responseText(response: Response): Promise<string> {
