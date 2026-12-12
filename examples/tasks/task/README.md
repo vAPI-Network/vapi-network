@@ -38,7 +38,7 @@ Step 3 is required unless the poster invited that worker directly. It moves no m
 ## Timing
 
 - The task deadline must be at least 181 minutes ahead when vAPI receives the post. The default is `DEADLINE=2d`.
-- The award consent lasts up to 30 minutes and never past the award cutoff. Run step 5 soon after step 4; once the consent has lapsed, repeat steps 3 and 4.
+- The award consent lasts up to 24 hours and never past the award cutoff. Run step 5 soon after step 4; once the consent has lapsed, repeat steps 3 and 4.
 - The worker submits before the milestone deadline. After submission the poster reviews during the review window; `finalize` releases an unreviewed delivery after it.
 
 ## What can go wrong

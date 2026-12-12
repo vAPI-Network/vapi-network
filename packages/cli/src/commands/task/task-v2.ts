@@ -176,7 +176,7 @@ export async function taskV2Command(
         ? JSON.stringify({ command: "task award", wallet: target.name, ok: true, ...result })
         : [
             `Asked ${result.providerAddress} to sign award consent for task ${id}.`,
-            `They run vapi task sign ${id} --action award-consent; then award with vapi task award ${id} --worker ${result.providerAddress} while that consent lasts (up to 30 minutes).`,
+            `They run vapi task sign ${id} --action award-consent; then award with vapi task award ${id} --worker ${result.providerAddress} while that consent lasts (up to 24 hours, never past the award cutoff).`,
             `The award window closes at ${result.validUntil}.`,
           ].join("\n"),
     );

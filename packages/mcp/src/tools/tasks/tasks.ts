@@ -387,7 +387,7 @@ export const tasksPoolInvitesTool = descriptor(
   { ...participant, count: poolInviteCountSchema.optional(), idempotencyKey: z.uuid().optional() },
 );
 export const tasksAwardTool = descriptor(
-  "Award a V1 proposal, select a V2 worker, or pay V2 bounty winners in one hosted-prepared transaction. Returns gross · fee · net. With action request-consent and worker, the poster asks that provider (who has a pending offer) to sign award consent instead; that signs nothing and moves no money, a provider who was not invited directly can sign only after it, and the consent lasts up to 30 minutes, never past the award cutoff.",
+  "Award a V1 proposal, select a V2 worker, or pay V2 bounty winners in one hosted-prepared transaction. Returns gross · fee · net. With action request-consent and worker, the poster asks that provider (who has a pending offer) to sign award consent instead; that signs nothing and moves no money, a provider who was not invited directly can sign only after it, and the consent lasts up to 24 hours, never past the award cutoff.",
   {
     ...participant,
     action: z.literal("request-consent").optional(),
