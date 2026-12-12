@@ -46,6 +46,7 @@ export const TOOL_PRESENTATION: Readonly<Record<string, ToolPresentation>> = {
     annotations: { ...write, idempotentHint: true },
   },
   "auth.status": { title: "Check the dashboard link", annotations: readOnly },
+  "auth.unlink": { title: "Remove the dashboard link", annotations: destructive },
   "router.models": { title: "List Router models", annotations: readOnly },
   "router.usage": { title: "Show Router usage", annotations: readOnly },
   "router.chat": { title: "Chat through the vAPI Router", annotations: destructive },

@@ -2,7 +2,9 @@ import type { SecretStore, WalletName, WalletStore } from "@vapi-network/core";
 import { walletNameSchema } from "@vapi-network/core";
 import {
   DEFAULT_AGENT_SCOPES,
+  UNCONFIRMED_REVOCATION_MESSAGE,
   agentSecretAccounts,
+  forgetAgentLink,
   pollDeviceLink,
   saveAgentLink,
   startDeviceLink,
@@ -11,6 +13,7 @@ import {
 import { z } from "zod";
 
 import type { WalletSession } from "../../wallet-session.js";
+import type { LinkApproval, LinkApprovals } from "./link-approvals.js";
 
 const walletArgument = {
   wallet: walletNameSchema
@@ -51,6 +54,20 @@ export const authStatusTool = {
   ]),
 };
 
+export const authUnlinkTool = {
+  strictInput: true,
+  description:
+    "Remove this wallet's local credentials, stop pending approval here and request revocation. Check revocationConfirmed before assuming the hosted link is gone.",
+  inputSchema: { ...walletArgument },
+  outputSchema: z.object({
+    wallet: z.string(),
+    address: z.string(),
+    linked: z.literal(false),
+    unlinked: z.literal(true),
+    revocationConfirmed: z.boolean(),
+  }),
+};
+
 export const authLinkTool = {
   description:
     "Start linking a local account to a person's vAPI account. The session's active account is the default. The person approves in their browser, and only the default permissions are requested.",
@@ -86,6 +103,7 @@ export type AuthAgentLinkOverrides = {
 
 export type AuthToolsOptions = AuthAgentLinkOverrides & {
   session: WalletSession;
+  approvals: LinkApprovals;
   secrets: SecretStore;
   wallets?: WalletStore | undefined;
   fetchImpl: typeof fetch;
@@ -115,6 +133,7 @@ type PendingLink = {
 export function createAuthTools(options: AuthToolsOptions): {
   link(input: { label?: string; account?: string }): Promise<ToolResult>;
   status(input: { wallet?: string }): Promise<ToolResult>;
+  unlink(input: { wallet?: string }): Promise<ToolResult>;
 } {
   const pending = new Map<WalletName, PendingLink>();
   const starting = new Map<WalletName, Promise<PendingLink>>();
@@ -141,7 +160,12 @@ export function createAuthTools(options: AuthToolsOptions): {
     };
   };
 
-  const finishLink = async (wallet: WalletName, entry: PendingLink): Promise<void> => {
+  const finishLink = async (
+    wallet: WalletName,
+    entry: PendingLink,
+    approval: LinkApproval,
+  ): Promise<void> => {
+    const { stopSignal } = approval;
     try {
       let result;
       try {
@@ -149,13 +173,19 @@ export function createAuthTools(options: AuthToolsOptions): {
           apiBase: options.apiBase,
           start: entry.start,
           fetchImpl: options.fetchImpl,
+          stopSignal,
         });
       } catch (error) {
-        lastErrors.set(wallet, publicErrorMessage(error, "The vAPI agent link did not complete."));
+        if (!stopSignal.aborted) {
+          lastErrors.set(
+            wallet,
+            publicErrorMessage(error, "The vAPI agent link did not complete."),
+          );
+        }
         return;
       }
       try {
-        await save({
+        await approval.save(save, {
           secrets: options.secrets,
           wallets: requireWalletStore(options.wallets),
           wallet,
@@ -165,7 +195,8 @@ export function createAuthTools(options: AuthToolsOptions): {
           label: entry.label,
         });
       } catch {
-        lastErrors.set(wallet, "The vAPI agent link could not be stored safely.");
+        if (!stopSignal.aborted)
+          lastErrors.set(wallet, "The vAPI agent link could not be stored safely.");
         return;
       }
       lastErrors.delete(wallet);
@@ -180,12 +211,14 @@ export function createAuthTools(options: AuthToolsOptions): {
       requireWalletStore(options.wallets);
 
       const wallet = (await options.session.resolveLatest(input.account)).name;
+      if (options.approvals.isUnlinking(wallet))
+        throw new Error("Wait for the current unlink to finish.");
       const existing = pending.get(wallet);
       if (existing !== undefined) return linkResult(wallet, existing);
 
       let startup = starting.get(wallet);
       if (startup === undefined) {
-        startup = (async () => {
+        startup = options.approvals.run(wallet, async (approval) => {
           const selected = await options.session.payment(wallet);
           const label = input.label ?? selected.wallet.name;
           let start: DeviceLinkStart;
@@ -215,17 +248,49 @@ export function createAuthTools(options: AuthToolsOptions): {
           };
           pending.set(selected.wallet.name, entry);
           lastErrors.delete(selected.wallet.name);
-          void finishLink(selected.wallet.name, entry);
-          return entry;
-        })();
+          return { value: entry, completion: finishLink(selected.wallet.name, entry, approval) };
+        });
         starting.set(wallet, startup);
       }
 
       try {
-        return linkResult(wallet, await startup);
+        const entry = await startup;
+        if (options.approvals.isUnlinking(wallet))
+          throw new Error("Wait for the current unlink to finish.");
+        return linkResult(wallet, entry);
       } finally {
         if (starting.get(wallet) === startup) starting.delete(wallet);
       }
+    },
+
+    async unlink(input) {
+      const wallets = requireWalletStore(options.wallets);
+      await wallets.reload();
+      const {
+        wallet: { name: wallet },
+        address,
+      } = await options.session.addressesFor(input.wallet);
+      const revocationConfirmed = await options.approvals.unlink(wallet, async () => {
+        lastErrors.delete(wallet);
+        return await forgetAgentLink({
+          secrets: options.secrets,
+          wallets,
+          wallet,
+          fetchImpl: options.fetchImpl,
+          home: wallets.home,
+        });
+      });
+      return {
+        structuredContent: { wallet, address, linked: false, unlinked: true, revocationConfirmed },
+        content: [
+          {
+            type: "text",
+            text: revocationConfirmed
+              ? `Unlinked ${wallet}.`
+              : `Removed local credentials for ${wallet}. ${UNCONFIRMED_REVOCATION_MESSAGE}`,
+          },
+        ],
+      };
     },
 
     async status(input) {

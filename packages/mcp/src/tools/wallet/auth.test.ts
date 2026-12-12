@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { WalletStore, getDefaultConfig, type SecretStore } from "@vapi-network/core";
 import {
   DEFAULT_AGENT_SCOPES,
+  pollDeviceLink,
+  saveAgentLink,
   agentSecretAccounts,
   type DeviceLinkStart,
   type LinkResult,
@@ -325,6 +327,370 @@ describe("auth.status", () => {
   });
 });
 
+describe("auth.unlink", () => {
+  const warning = "The link may still show in your vAPI account; remove it there.";
+
+  it.each([
+    [200, 503, false],
+    [503, 200, false],
+    [200, 200, true],
+  ] as const)(
+    "combines replacement DELETE %i and stored DELETE %i",
+    async (fresh, old, confirmed) => {
+      const replacement = linkResult();
+      const { server, store, secretStore, fetchImpl } = await authServer({
+        startDeviceLink: async () => deviceStart(),
+        pollDeviceLink: async ({ stopSignal }) => {
+          await new Promise<void>((resolve) =>
+            stopSignal!.addEventListener("abort", () => resolve(), { once: true }),
+          );
+          return replacement;
+        },
+      });
+      const previous = linkResult();
+      previous.tokens.accessToken = "previous-access-credential";
+      await saveAgentLink({
+        secrets: secretStore,
+        wallets: store,
+        wallet: "main",
+        label: "main",
+        apiBase: API_BASE,
+        start: deviceStart(),
+        result: previous,
+      });
+      const observed: string[] = [];
+      fetchImpl.mockImplementation(async (_input, init) => {
+        const bearer = new Headers(init?.headers).get("authorization")!;
+        observed.push(bearer);
+        const status = bearer === `Bearer ${ACCESS_TOKEN}` ? fresh : old;
+        return Response.json(
+          { derivedStateCleanup: "complete", routerCleanup: "complete" },
+          { status },
+        );
+      });
+      await server.callTool({ name: "auth.link" });
+      const result = await server.callTool({ name: "auth.unlink" });
+      expect(observed).toEqual([`Bearer ${ACCESS_TOKEN}`, `Bearer ${previous.tokens.accessToken}`]);
+      expect(result.structuredContent).toMatchObject({
+        unlinked: true,
+        revocationConfirmed: confirmed,
+      });
+      if (!confirmed) expect(result.content[0]?.text).toContain(warning);
+      expect(JSON.stringify(result)).not.toContain(previous.tokens.accessToken);
+      expect(await secretStore.has(agentSecretAccounts("main").tokens)).toBe(false);
+      await server.close();
+    },
+  );
+
+  it("does not treat revoking the old link as confirmation of a pending replacement", async () => {
+    const { server, store, secretStore, fetchImpl } = await authServer({
+      startDeviceLink: async () => deviceStart(),
+    });
+    await saveAgentLink({
+      secrets: secretStore,
+      wallets: store,
+      wallet: "main",
+      label: "main",
+      apiBase: API_BASE,
+      start: deviceStart(),
+      result: linkResult(),
+    });
+    fetchImpl.mockResolvedValue(
+      Response.json({ derivedStateCleanup: "complete", routerCleanup: "complete" }),
+    );
+    await server.callTool({ name: "auth.link" });
+    const result = await server.callTool({ name: "auth.unlink" });
+    expect(result.structuredContent).toMatchObject({
+      wallet: "main",
+      unlinked: true,
+      revocationConfirmed: false,
+    });
+    expect(result.content[0]?.text).toContain(warning);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(await secretStore.has(agentSecretAccounts("main").tokens)).toBe(false);
+    const status = await server.callTool({ name: "auth.status" });
+    expect(status.structuredContent).not.toHaveProperty("pending");
+    await server.close();
+  });
+
+  it("allows auth.link during a repeat accounts.add for an existing wallet", async () => {
+    const reading = deferred<undefined>();
+    const release = deferred<undefined>();
+    const { server, store } = await authServer({
+      startDeviceLink: async () => deviceStart(),
+    });
+    const read = store.readAddress.bind(store);
+    vi.spyOn(store, "readAddress").mockImplementationOnce(async (name) => {
+      reading.resolve(undefined);
+      await release.promise;
+      return await read(name);
+    });
+    const repeat = server.callTool({ name: "accounts.add", arguments: { name: "work" } });
+    await reading.promise;
+    try {
+      const link = await server.callTool({ name: "auth.link", arguments: { account: "work" } });
+      expect(link.structuredContent).toMatchObject({ wallet: "work", userCode: USER_CODE });
+    } finally {
+      release.resolve(undefined);
+      await repeat;
+      await server.callTool({ name: "auth.unlink", arguments: { wallet: "work" } });
+      await server.close();
+    }
+  });
+
+  it("rejects an unknown account selector before unlinking either wallet", async () => {
+    const { server, store, fetchImpl, secretStore } = await authServer();
+    for (const wallet of ["main", "work"]) {
+      await saveAgentLink({
+        secrets: secretStore,
+        wallets: store,
+        wallet,
+        label: wallet,
+        apiBase: API_BASE,
+        start: deviceStart(),
+        result: linkResult(),
+      });
+    }
+
+    const result = await server.callTool({ name: "auth.unlink", arguments: { account: "work" } });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("account");
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await store.reload();
+    for (const wallet of ["main", "work"]) {
+      expect(store.entry(wallet)?.link?.label).toBe(wallet);
+      expect(await secretStore.has(agentSecretAccounts(wallet).tokens)).toBe(true);
+    }
+    await server.close();
+  });
+
+  it.each([false, true])(
+    "removes only the selected link and its secrets with revoked=%s",
+    async (revoked) => {
+      const { server, store, fetchImpl, secretStore } = await authServer();
+      const scope = [...DEFAULT_AGENT_SCOPES];
+      for (const wallet of ["main", "work"]) {
+        await saveAgentLink({
+          secrets: secretStore,
+          wallets: store,
+          wallet,
+          label: wallet,
+          apiBase: API_BASE,
+          start: deviceStart(),
+          result: linkResult(),
+        });
+      }
+      fetchImpl.mockImplementation(async (input) => {
+        if (String(input) === `${API_BASE}api/agents/self`) {
+          return revoked
+            ? Response.json({ error: "unauthorized" }, { status: 401 })
+            : Response.json({
+                autoApprovedLinks: [],
+                auditRecorded: true,
+                derivedStateCleanup: "complete",
+                routerCleanup: "complete",
+              });
+        }
+        expect(String(input)).toBe(`${API_BASE}oauth/token`);
+        return Response.json({ error: "invalid_grant" }, { status: 400 });
+      });
+
+      const address = await store.readAddress("work");
+      const result = await server.callTool({ name: "auth.unlink", arguments: { wallet: "work" } });
+      expect(fetchImpl).toHaveBeenNthCalledWith(
+        1,
+        `${API_BASE}api/agents/self`,
+        expect.objectContaining({ method: "DELETE" }),
+      );
+      expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get("authorization")).toBe(
+        `Bearer ${ACCESS_TOKEN}`,
+      );
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toEqual({
+        wallet: "work",
+        address,
+        linked: false,
+        unlinked: true,
+        revocationConfirmed: !revoked,
+      });
+      expect(result.content).toEqual([
+        {
+          type: "text",
+          text: revoked ? `Removed local credentials for work. ${warning}` : "Unlinked work.",
+        },
+      ]);
+      if (!revoked) expect(fetchImpl).toHaveBeenCalledOnce();
+      await store.reload();
+      expect(store.entry("work")?.link).toBeUndefined();
+      expect(store.entry("main")?.link?.scopes).toEqual(expect.arrayContaining(scope));
+      for (const key of Object.values(agentSecretAccounts("work")))
+        expect(await secretStore.has(key)).toBe(false);
+      expect(await secretStore.has(agentSecretAccounts("main").tokens)).toBe(true);
+
+      fetchImpl.mockClear();
+      const again = await server.callTool({ name: "auth.unlink", arguments: { wallet: "work" } });
+      expect(again.structuredContent).toEqual({
+        wallet: "work",
+        address,
+        linked: false,
+        unlinked: true,
+        revocationConfirmed: false,
+      });
+      expect(again.content[0]?.text).toContain(warning);
+      expect(fetchImpl).not.toHaveBeenCalled();
+      await server.close();
+    },
+  );
+
+  it.each(["auth.link", "accounts.add"])(
+    "waits for an in-flight %s write and reports a failed DELETE",
+    async (tool) => {
+      const saving = deferred<undefined>();
+      const finishSave = deferred<undefined>();
+      const cancelled = deferred<undefined>();
+      const overrides: AgentLinkOverrides = {
+        startDeviceLink: async () => deviceStart(),
+        pollDeviceLink: async ({ stopSignal }) => {
+          stopSignal?.addEventListener("abort", () => cancelled.resolve(undefined), { once: true });
+          return linkResult();
+        },
+        saveAgentLink: async (args) => {
+          saving.resolve(undefined);
+          await finishSave.promise;
+          return await saveAgentLink(args);
+        },
+      };
+      const { server, store, secretStore, fetchImpl } = await authServer({
+        ...overrides,
+        accounts: overrides,
+      });
+      const wallet = tool === "auth.link" ? "main" : "research";
+      fetchImpl.mockResolvedValue(Response.json({ error: ACCESS_TOKEN }, { status: 503 }));
+      await server.callTool({
+        name: tool,
+        arguments: tool === "auth.link" ? {} : { name: wallet },
+      });
+      await saving.promise;
+      const removal = server.callTool({ name: "auth.unlink", arguments: { wallet } });
+      await cancelled.promise;
+      expect(fetchImpl).not.toHaveBeenCalled();
+      finishSave.resolve(undefined);
+
+      const result = await removal;
+      expect(result.structuredContent).toMatchObject({
+        wallet,
+        linked: false,
+        unlinked: true,
+        revocationConfirmed: false,
+      });
+      expect(result.content[0]?.text).toContain(warning);
+      expect(JSON.stringify(result)).not.toContain(ACCESS_TOKEN);
+      expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+        `${API_BASE}api/agents/self`,
+        expect.objectContaining({ method: "DELETE" }),
+      );
+      await store.reload();
+      expect(store.entry(wallet)?.link).toBeUndefined();
+      expect(await secretStore.has(agentSecretAccounts(wallet).tokens)).toBe(false);
+      await server.close();
+    },
+  );
+
+  it.each([
+    ["auth.link", "issued"],
+    ["accounts.add", "issued"],
+    ["accounts.add", "pending"],
+    ["auth.link", "pending"],
+    ["auth.link", "truncated"],
+    ["accounts.add", "truncated"],
+    ["accounts.add", "revocation refused"],
+    ["auth.link", "revocation refused"],
+  ] as const)("settles an in-flight %s exchange during unlink when %s", async (tool, outcome) => {
+    const exchange = deferred<Response>();
+    const requestStarted = deferred<AbortSignal>();
+    const poll = vi.fn<PollDeviceLink>(
+      async (args) => await pollDeviceLink({ ...args, immediate: true }),
+    );
+    const save = vi.fn(saveAgentLink);
+    const start = async () => deviceStart();
+    const { server, store, secretStore, fetchImpl } = await authServer({
+      startDeviceLink: start,
+      pollDeviceLink: poll,
+      saveAgentLink: save,
+      accounts: { startDeviceLink: start, pollDeviceLink: poll, saveAgentLink: save },
+    });
+    fetchImpl.mockImplementation(async (input, init) => {
+      if (String(input) === `${API_BASE}oauth/token`) {
+        requestStarted.resolve(init!.signal!);
+        return await exchange.promise;
+      }
+      expect(String(input)).toBe(`${API_BASE}api/agents/self`);
+      expect(init?.method).toBe("DELETE");
+      expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${ACCESS_TOKEN}`);
+      return outcome === "revocation refused"
+        ? Response.json({ error: "forbidden" }, { status: 403 })
+        : Response.json({ derivedStateCleanup: "complete", routerCleanup: "complete" });
+    });
+
+    const wallet = tool === "auth.link" ? "main" : "research";
+    const started = await server.callTool({
+      name: tool,
+      arguments: tool === "auth.link" ? { account: wallet } : { name: wallet },
+    });
+    expect(started.isError).not.toBe(true);
+    const requestSignal = await requestStarted.promise;
+    const polling = poll.mock.calls[0]![0];
+    const stopSignal = polling.stopSignal ?? polling.signal;
+    const removal = server.callTool({ name: "auth.unlink", arguments: { wallet } });
+    try {
+      await vi.waitFor(() => expect(stopSignal?.aborted).toBe(true));
+      expect(requestSignal.aborted).toBe(false);
+      expect(fetchImpl).toHaveBeenCalledOnce();
+    } finally {
+      exchange.resolve(
+        outcome === "truncated"
+          ? new Response('{"access_token":"')
+          : outcome === "pending"
+            ? Response.json({ error: "authorization_pending" }, { status: 400 })
+            : Response.json({
+                access_token: ACCESS_TOKEN,
+                refresh_token: REFRESH_TOKEN,
+                expires_in: 3600,
+                scope: "mcp:call",
+                owner_wallet: OWNER,
+              }),
+      );
+      await removal;
+    }
+
+    const result = await removal;
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      wallet,
+      linked: false,
+      unlinked: true,
+      revocationConfirmed: outcome === "issued",
+    });
+    if (outcome !== "issued") expect(result.content[0]?.text).toContain(warning);
+    for (const secret of [DEVICE_CODE, ACCESS_TOKEN, REFRESH_TOKEN, ROUTER_KEY]) {
+      expect(JSON.stringify(result)).not.toContain(secret);
+    }
+    const again = await server.callTool({ name: "auth.unlink", arguments: { wallet } });
+    expect(again.structuredContent).toMatchObject({ revocationConfirmed: false });
+    expect(fetchImpl.mock.calls.map(([input, init]) => [String(input), init?.method])).toEqual([
+      [`${API_BASE}oauth/token`, "POST"],
+      ...(outcome === "pending" || outcome === "truncated"
+        ? []
+        : [[`${API_BASE}api/agents/self`, "DELETE"]]),
+    ]);
+    expect(save).not.toHaveBeenCalled();
+    await store.reload();
+    expect(store.entry(wallet)?.link).toBeUndefined();
+    expect(await secretStore.has(agentSecretAccounts(wallet).tokens)).toBe(false);
+    await server.close();
+  });
+});
+
 const FORBIDDEN_RESULT_FIELDS = [
   "deviceCode",
   "device_code",
@@ -345,6 +711,8 @@ async function authServer(
     apiBase?: string;
     startDeviceLink?: NonNullable<VapiServerOptions["agentLink"]>["startDeviceLink"];
     pollDeviceLink?: NonNullable<VapiServerOptions["agentLink"]>["pollDeviceLink"];
+    saveAgentLink?: typeof saveAgentLink;
+    accounts?: VapiServerOptions["accounts"];
   } = {},
 ) {
   const home = await mkdtemp(join(tmpdir(), "vapi-mcp-auth-"));
@@ -366,10 +734,12 @@ async function authServer(
     env: {},
     secretStore,
     fetchImpl,
+    ...(overrides.accounts === undefined ? {} : { accounts: overrides.accounts }),
     agentLink: {
       ...(overrides.apiBase ? { apiBase: overrides.apiBase } : {}),
       ...(overrides.startDeviceLink ? { startDeviceLink: overrides.startDeviceLink } : {}),
       ...(overrides.pollDeviceLink ? { pollDeviceLink: overrides.pollDeviceLink } : {}),
+      ...(overrides.saveAgentLink ? { saveAgentLink: overrides.saveAgentLink } : {}),
     },
   });
   return { server, account, store, secretStore, fetchImpl };

@@ -133,6 +133,11 @@ the four functions that return a recovery phrase or a private key,
 package is forbidden by lint to import them, so a surface an agent drives cannot
 reach a secret by accident.
 
+`forgetAgentLink` from `@vapi-network/core/agent-link` returns a promise that
+resolves to `true` only when vAPI confirms revocation. A `false` result means
+the local link is gone but revocation is unconfirmed. A `null` result means
+there was no stored link to revoke. Local storage errors still reject the promise.
+
 Search and pay:
 
 ```ts

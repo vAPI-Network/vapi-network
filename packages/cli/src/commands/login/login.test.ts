@@ -8,7 +8,6 @@ import { createSiweMessage } from "viem/siwe";
 import { createPublicFetch, type SecretStore, WalletStore } from "@vapi-network/core";
 import {
   AGENT_LINK_STATEMENT,
-  AGENT_LINK_REVOKED_MESSAGE,
   AgentLinkError,
   agentSecretAccounts,
   type DeviceLinkStart,
@@ -463,7 +462,7 @@ describe("vapi login", () => {
 });
 
 describe("vapi whoami and logout", () => {
-  it("reports a revoked link when logout is rejected by the console", async () => {
+  it("reports local removal when the console rejects logout and refresh", async () => {
     await initializedHome();
     const entries: Record<string, string> = {};
     const store = secretStoreStub(entries);
@@ -490,12 +489,14 @@ describe("vapi whoami and logout", () => {
         secretStore: store,
         fetchImpl,
       }),
-    ).toBe(1);
-    expect(captured.stdout).toEqual([]);
+    ).toBe(0);
+    expect(captured.stdout).toEqual([
+      "Removed local credentials for researcher. The link may still show in your vAPI account; remove it there.",
+    ]);
     expect(captured.stderr).toEqual([
       "--wallet is now --account; --wallet keeps working for one release.",
-      AGENT_LINK_REVOKED_MESSAGE,
     ]);
+    expect(entries[agentSecretAccounts("researcher").tokens]).toBeUndefined();
     expectNoSecrets(allOutput(captured));
   });
 
@@ -843,34 +844,45 @@ describe("vapi whoami and logout", () => {
     expectNoSecrets(allOutput(captured));
   });
 
-  it("unlinks the wallet and removes its local agent credentials", async () => {
-    const home = await initializedHome();
-    const entries: Record<string, string> = {};
-    const store = secretStoreStub(entries);
-    expect(
-      await runCli(["login", "--wallet", "researcher", "--no-browser"], captureIo().io, {
-        ...linkDependencies(),
-        secretStore: store,
-      }),
-    ).toBe(0);
-    const captured = captureIo();
+  it.each([200, 204, 503])(
+    "removes local credentials and reports confirmation on HTTP %i",
+    async (status) => {
+      const home = await initializedHome();
+      const entries: Record<string, string> = {};
+      const store = secretStoreStub(entries);
+      expect(
+        await runCli(["login", "--wallet", "researcher", "--no-browser"], captureIo().io, {
+          ...linkDependencies(),
+          secretStore: store,
+        }),
+      ).toBe(0);
+      const captured = captureIo();
 
-    expect(
-      await runCli(["logout", "--wallet", "researcher", "--json"], captured.io, {
-        interactive: false,
-        env: {},
-        secretStore: store,
-        fetchImpl: vi.fn<typeof fetch>(async () => new Response(null, { status: 204 })),
-      }),
-    ).toBe(0);
+      expect(
+        await runCli(["logout", "--wallet", "researcher", "--json"], captured.io, {
+          interactive: false,
+          env: {},
+          secretStore: store,
+          fetchImpl: vi.fn<typeof fetch>(async () =>
+            status === 200
+              ? Response.json({ derivedStateCleanup: "complete", routerCleanup: "complete" })
+              : new Response(null, { status }),
+          ),
+        }),
+      ).toBe(0);
 
-    expect(JSON.parse(captured.stdout[0]!)).toEqual({ wallet: "researcher", unlinked: true });
-    expect((await WalletStore.open(home)).entry("researcher")?.link).toBeUndefined();
-    const accounts = agentSecretAccounts("researcher");
-    expect(entries[accounts.tokens]).toBeUndefined();
-    expect(entries[accounts.routerStake]).toBeUndefined();
-    expectNoSecrets(allOutput(captured));
-  });
+      expect(JSON.parse(captured.stdout[0]!)).toEqual({
+        wallet: "researcher",
+        unlinked: true,
+        revocationConfirmed: status === 200,
+      });
+      expect((await WalletStore.open(home)).entry("researcher")?.link).toBeUndefined();
+      const accounts = agentSecretAccounts("researcher");
+      expect(entries[accounts.tokens]).toBeUndefined();
+      expect(entries[accounts.routerStake]).toBeUndefined();
+      expectNoSecrets(allOutput(captured));
+    },
+  );
 });
 
 describe("vapi login and logout with allowPrivateNetwork", () => {

@@ -47,6 +47,7 @@ const readOnlyTools = [
   "swarm.runs",
 ];
 const destructiveTools = [
+  "auth.unlink",
   "call.pay",
   "call",
   "router.chat",
