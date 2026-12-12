@@ -232,8 +232,9 @@ export const taskLifecycleSchema = z.union([
 ]);
 const knownAction = (value: unknown) => nextActionSchema.shape.action.safeParse(value).success;
 /**
- * vAPI adds next actions over time. A name this client does not know is left out of a task view
- * instead of failing the whole read; a known action with a malformed field is still refused.
+ * vAPI adds next actions over time. A name this client does not know reads as `null` ("there
+ * is an action, this version cannot name it") instead of failing the whole read. An absent
+ * field stays absent, and a known action with a malformed field is still refused.
  */
 const viewNextActionSchema = z.preprocess(
   (value) =>
@@ -242,10 +243,22 @@ const viewNextActionSchema = z.preprocess(
     "action" in value &&
     typeof value.action === "string" &&
     !knownAction(value.action)
-      ? undefined
+      ? null
       : value,
-  nextActionSchema.optional(),
+  nextActionSchema.nullable().optional(),
 );
+/**
+ * The next action of a hosted view. The view's own field wins whenever vAPI sent it, also when
+ * its name is not known here (`null`); the order's field is read only when the view has none.
+ */
+export function viewNextAction(view: {
+  nextAction?: TaskNextAction | null | undefined;
+  workOrder?: { nextAction?: TaskNextAction | null | undefined };
+}): TaskNextAction | null {
+  if (view.nextAction !== undefined) return view.nextAction;
+  if (view.workOrder?.nextAction !== undefined) return view.workOrder.nextAction;
+  return { action: "none" };
+}
 /**
  * Set once a task can no longer be funded or awarded: "funded" when its budget is in escrow, so
  * the poster cancels the offer for a refund. A value this client does not know is left out.

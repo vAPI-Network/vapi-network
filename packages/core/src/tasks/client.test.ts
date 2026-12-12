@@ -1830,8 +1830,10 @@ describe("recorded Tasks v2 boundaries (hosted T7)", () => {
     const result = await client.show(ID);
 
     expect(result.workOrder.id).toBe(ID);
-    expect(result.nextAction).toBeUndefined();
-    expect(result.workOrder.nextAction).toBeUndefined();
+    // null: there is an action this version cannot name. An absent field stays absent.
+    expect(result.nextAction).toBeNull();
+    expect(result.workOrder.nextAction).toBeNull();
+    expect(result.lifecycle).toBeUndefined();
   });
   it("rejects a known next action with a malformed field", async () => {
     const client = createTasksClient({

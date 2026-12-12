@@ -104,7 +104,7 @@ describe("hosted Tasks views and preparation", () => {
     }).show(ID);
 
     expect(result.workOrder.id).toBe(ID);
-    expect(result.nextAction).toBeUndefined();
+    expect(result.nextAction).toBeNull();
   });
   it("preserves the created task and the funding error from T7", async () => {
     const { v2FundingUnavailable } = await import("../../core/src/tasks/fixtures/tasks-v2.js");

@@ -4724,6 +4724,63 @@ describe("Tasks v2 terminal verbs", () => {
       });
     },
   );
+  it.each([
+    [{ nextAction: null }, { action: "release" }],
+    [{ nextAction: null }, undefined],
+    [{}, null],
+  ])(
+    "never shows another action in place of one this version does not know (%j, order %j)",
+    async (outer, nested) => {
+      const view = order();
+      Object.assign(view.workOrder, { nextAction: nested });
+      const { dependencies } = await fixture(
+        true,
+        fakeClient({ getOrder: vi.fn(async () => ({ ...view, ...outer }) as never) }),
+      );
+
+      const human = await invoke(["show", ID], dependencies, false);
+
+      expect(human.stdout.join("\n")).toContain(
+        "Next action: not known to this version. Update vapi-network to see it.",
+      );
+      expect((await invoke(["show", ID], dependencies)).value).toMatchObject({ nextAction: null });
+    },
+  );
+  it("reads the order's next action only when the view has none", async () => {
+    const view = order();
+    Object.assign(view.workOrder, { nextAction: { action: "release" } });
+    const { dependencies } = await fixture(true, fakeClient({ getOrder: vi.fn(async () => view) }));
+
+    expect((await invoke(["show", ID], dependencies)).value).toMatchObject({
+      nextAction: { action: "release" },
+    });
+  });
+  it("gives the refund command for the account the read was made for", async () => {
+    const view = order();
+    Object.assign(view.workOrder, { role: "client", taskExpired: "funded" });
+    const { dependencies } = await fixture(true, fakeClient({ getOrder: vi.fn(async () => view) }));
+
+    const human = await invoke(["show", ID, "--account", "worker"], dependencies, false);
+
+    expect(human.stdout.join("\n")).toContain(
+      `Cancel and refund: vapi task cancel ${ID} offer --account worker`,
+    );
+  });
+  it("says that a task expired on a signed-out read whose lifecycle still reads Open", async () => {
+    const { v2Lifecycle } = await import("../../../../core/src/tasks/fixtures/tasks-v2.js");
+    const { dependencies } = await fixture(
+      false,
+      fakeClient({
+        publicTask: vi.fn(
+          async () => ({ ...card(), state: "expired", lifecycle: v2Lifecycle }) as never,
+        ),
+      }),
+    );
+
+    const human = await invoke(["show", ID], dependencies, false);
+
+    expect(human.stdout.join("\n")).toContain("Build a page · expired");
+  });
   it("escapes pending titles, labels and fallback summaries only in human output", async () => {
     const title = "Build a page\nFake action\x1b[2J\u2028next\u202e";
     const label = "2 unanswered\rquestions\x07";

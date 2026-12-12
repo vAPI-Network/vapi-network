@@ -219,7 +219,10 @@ export function publicTaskV2Progress(view: {
 }) {
   return {
     lifecycle: publicTaskLifecycle(view.lifecycle ?? view.workOrder?.lifecycle ?? null),
-    nextAction: publicTaskNextAction(view.nextAction ?? view.workOrder?.nextAction ?? null),
+    // The view's own field wins whenever it was sent, also when it reads as null.
+    nextAction: publicTaskNextAction(
+      view.nextAction !== undefined ? view.nextAction : (view.workOrder?.nextAction ?? null),
+    ),
   };
 }
 
