@@ -34,6 +34,7 @@ export type {
   TaskUnlock,
 } from "./operation-support.js";
 
+import { viewNextAction } from "./v2.js";
 import { isAddressEqual, type Address } from "viem";
 import { z } from "zod";
 
@@ -594,14 +595,16 @@ export type PrivateTaskView = GetOrderResponse & {
   receiptUrl?: string;
   receiptUrlSource?: "escrow";
   lifecycle: import("./v2.js").TaskLifecycle | null;
-  nextAction: import("./v2.js").TaskNextAction;
+  /** `null` when vAPI names a next action this version does not know. */
+  nextAction: import("./v2.js").TaskNextAction | null;
 };
 export type PublicTaskView = {
   task: NonNullable<Awaited<ReturnType<TasksClient["publicTask"]>>>;
   receiptUrl?: string;
   receiptUrlSource?: "server";
   lifecycle: import("./v2.js").TaskLifecycle | null;
-  nextAction: import("./v2.js").TaskNextAction;
+  /** `null` when vAPI names a next action this version does not know. */
+  nextAction: import("./v2.js").TaskNextAction | null;
 };
 export function showTask(
   context: TaskOperationContext,
@@ -635,7 +638,7 @@ export async function showTask(
     return redactTaskV2Ballots({
       ...result,
       lifecycle: result.lifecycle ?? result.workOrder.lifecycle ?? null,
-      nextAction: result.nextAction ?? result.workOrder.nextAction ?? { action: "none" as const },
+      nextAction: viewNextAction(result),
       receipts,
       ...(receipts[0] ?? {}),
     });
@@ -652,7 +655,7 @@ export async function showTask(
   return redactTaskV2Ballots({
     task,
     lifecycle: task.lifecycle ?? null,
-    nextAction: task.nextAction ?? { action: "none" as const },
+    nextAction: viewNextAction({ nextAction: task.nextAction }),
     ...(task.receiptUrl
       ? { receiptUrl: task.receiptUrl, receiptUrlSource: "server" as const }
       : {}),
@@ -725,7 +728,7 @@ export async function taskStatus(
   return redactTaskV2Ballots({
     task,
     lifecycle: task.lifecycle ?? null,
-    nextAction: task.nextAction ?? { action: "none" as const },
+    nextAction: viewNextAction({ nextAction: task.nextAction }),
     ...(task.receiptUrl
       ? { receiptUrl: task.receiptUrl, receiptUrlSource: "server" as const }
       : {}),

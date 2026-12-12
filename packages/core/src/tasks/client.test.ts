@@ -1780,11 +1780,140 @@ describe("recorded Tasks v2 boundaries (hosted T7)", () => {
       | "answer"
       | "request-consent"
       | "sign-consent"
+      | "cancel-offer"
+      | "pick_winners"
     >();
     expectTypeOf<TaskNextAction["action"]>().toEqualTypeOf<
       (typeof result.pendingActions)[number]["action"]
     >();
     expectTypeOf<TaskNextAction["amountBaseUnits"]>().toEqualTypeOf<string | undefined>();
+  });
+  it("keeps the cancel-and-refund action of a funded task past its award cutoff", async () => {
+    // The entry vAPI sends (pending-actions.service.ts in the vAPI app): no amount, no due date.
+    const cancelOffer = {
+      orderId: ID,
+      title: "Audit an API",
+      role: "poster",
+      action: "cancel-offer",
+      clientVerb: "cancel",
+      label: "Cancel and refund",
+      deepLink: `/orders/${ID}`,
+    };
+    const result = await createTasksClient({
+      baseUrl: "https://tasks.example",
+      fetch: recordedFetch(json({ pendingActions: [cancelOffer] })).fetch,
+    }).pending();
+
+    expect(result.pendingActions).toEqual([cancelOffer]);
+  });
+  it.each(["cancel-offer", "pick_winners"])(
+    "reads a task whose next action is %s",
+    async (action) => {
+      const value = { workOrder: privateOrder, lifecycle: null, nextAction: { action } };
+      const client = createTasksClient({
+        baseUrl: "https://tasks.example",
+        fetch: recordedFetch(json(value)).fetch,
+      });
+
+      expect(await client.show(ID)).toEqual(value);
+    },
+  );
+  it("still reads a task when vAPI names a next action this client does not know", async () => {
+    const future = { action: "future-action", newField: true };
+    const client = createTasksClient({
+      baseUrl: "https://tasks.example",
+      fetch: recordedFetch(
+        json({ workOrder: { ...privateOrder, nextAction: future }, nextAction: future }),
+      ).fetch,
+    });
+
+    const result = await client.show(ID);
+
+    expect(result.workOrder.id).toBe(ID);
+    // null: there is an action this version cannot name. An absent field stays absent.
+    expect(result.nextAction).toBeNull();
+    expect(result.workOrder.nextAction).toBeNull();
+    expect(result.lifecycle).toBeUndefined();
+  });
+  it("rejects a known next action with a malformed field", async () => {
+    const client = createTasksClient({
+      baseUrl: "https://tasks.example",
+      fetch: recordedFetch(
+        json({ workOrder: privateOrder, nextAction: { action: "release", dueAt: "tomorrow" } }),
+      ).fetch,
+    });
+
+    await expect(client.show(ID)).rejects.toMatchObject({
+      code: "invalid_response",
+      message: expect.stringContaining("nextAction.dueAt"),
+    });
+  });
+  it("refuses a next action that vAPI sends as null", async () => {
+    // null is this client's own reading of an unknown name; vAPI always names an action.
+    const client = createTasksClient({
+      baseUrl: "https://tasks.example",
+      fetch: recordedFetch(json({ workOrder: privateOrder, nextAction: null })).fetch,
+    });
+
+    await expect(client.show(ID)).rejects.toMatchObject({
+      code: "invalid_response",
+      message: expect.stringContaining("nextAction"),
+    });
+  });
+  it.each(["unfunded", "funded"] as const)(
+    "reads the expiry of a task that was %s at its award cutoff",
+    async (taskExpired) => {
+      const client = createTasksClient({
+        baseUrl: "https://tasks.example",
+        fetch: recordedFetch(json({ workOrder: { ...privateOrder, taskExpired } })).fetch,
+      });
+
+      const { workOrder } = await client.getOrder(ID);
+
+      expect(workOrder.taskExpired).toBe(taskExpired);
+      expectTypeOf(workOrder.taskExpired).toEqualTypeOf<"unfunded" | "funded" | undefined>();
+    },
+  );
+  it("still reads a task when vAPI names an expiry this client does not know", async () => {
+    const client = createTasksClient({
+      baseUrl: "https://tasks.example",
+      fetch: recordedFetch(json({ workOrder: { ...privateOrder, taskExpired: "future" } })).fetch,
+    });
+
+    const { workOrder } = await client.getOrder(ID);
+
+    expect(workOrder.id).toBe(ID);
+    expect(workOrder.taskExpired).toBeUndefined();
+  });
+  it.each([
+    [409, "task_expired", "This task expired before the poster hired a provider."],
+    [
+      503,
+      "task_window_unavailable",
+      "Could not check whether this task still accepts offers. Try again.",
+    ],
+  ])("reports an offer refused with %i %s as vAPI worded it", async (status, code, message) => {
+    const client = createTasksClient({
+      baseUrl: "https://tasks.example",
+      fetch: recordedFetch(json({ code, message, error: { code, message } }, { status })).fetch,
+    });
+
+    const offer = {
+      signedPayload: {
+        version: "work-proposal-v1",
+        workOrderId: ID,
+        providerAddress: ADDRESS,
+        pricingModel: "fixed",
+        milestones: [scopeTerms()],
+      },
+      signature: SIGNATURE,
+    } satisfies ProposeInput;
+
+    await expect(client.propose(ID, offer, { idempotencyKey: KEY })).rejects.toMatchObject({
+      status,
+      serverCode: code,
+      message,
+    });
   });
   it.each([
     "https://another.example/",

@@ -4664,6 +4664,141 @@ describe("Tasks v2 terminal verbs", () => {
       `Best logo · award · Pick winners · $30.00 USDC · due 2026-10-11T12:00:00.000Z · https://api.vapinetwork.ai/orders/${ID}`,
     );
   });
+  it("renders the cancel-and-refund action without an amount or a due date", async () => {
+    const cancelOffer = {
+      orderId: ID,
+      title: "Build a page",
+      action: "cancel-offer",
+      role: "poster",
+      clientVerb: "cancel",
+      label: "Cancel and refund",
+      deepLink: `/orders/${ID}`,
+    };
+    const client = fakeClient({
+      pending: vi.fn(async () =>
+        pendingActionsResponseSchema.parse({ pendingActions: [cancelOffer] }),
+      ),
+    });
+    const { dependencies } = await fixture(true, client);
+
+    const human = await invoke(["pending"], dependencies, false);
+
+    expect(human.stdout.at(-1)).toBe(
+      `Build a page · cancel-offer · Cancel and refund · https://api.vapinetwork.ai/orders/${ID}`,
+    );
+    expect((await invoke(["pending"], dependencies)).value?.pendingActions).toEqual([cancelOffer]);
+  });
+  it.each([
+    [
+      "client",
+      "funded",
+      [
+        "Expired: no provider was hired before the deadline.",
+        `Cancel and refund: vapi task cancel ${ID} offer`,
+        "Next action: cancel-offer",
+      ],
+    ],
+    ["client", "unfunded", ["Expired: this task can no longer be funded.", "Next action: none"]],
+    [
+      "provider",
+      "funded",
+      ["This task expired before the poster hired a provider.", "Next action: none"],
+    ],
+  ] as const)(
+    "tells the %s of a task that expired %s what happens next",
+    async (role, taskExpired, lines) => {
+      const view = order();
+      Object.assign(view.workOrder, { role, taskExpired });
+      const nextAction = { action: lines.at(-1)!.replace("Next action: ", "") };
+      const { dependencies } = await fixture(
+        true,
+        fakeClient({ getOrder: vi.fn(async () => ({ ...view, nextAction }) as never) }),
+      );
+
+      const human = await invoke(["show", ID], dependencies, false);
+
+      expect(human.stdout.join("\n")).toContain(lines.join("\n"));
+      expect((await invoke(["show", ID], dependencies)).value).toMatchObject({
+        workOrder: { taskExpired },
+        nextAction,
+      });
+    },
+  );
+  it.each([
+    [{ nextAction: null }, { action: "release" }],
+    [{ nextAction: null }, undefined],
+    [{}, null],
+  ])(
+    "never shows another action in place of one this version does not know (%j, order %j)",
+    async (outer, nested) => {
+      const view = order();
+      Object.assign(view.workOrder, { nextAction: nested });
+      const { dependencies } = await fixture(
+        true,
+        fakeClient({ getOrder: vi.fn(async () => ({ ...view, ...outer }) as never) }),
+      );
+
+      const human = await invoke(["show", ID], dependencies, false);
+
+      expect(human.stdout.join("\n")).toContain(
+        "Next action: not known to this version. Update vapi-network to see it.",
+      );
+      expect((await invoke(["show", ID], dependencies)).value).toMatchObject({ nextAction: null });
+    },
+  );
+  it("reads the order's next action only when the view has none", async () => {
+    const view = order();
+    Object.assign(view.workOrder, { nextAction: { action: "release" } });
+    const { dependencies } = await fixture(true, fakeClient({ getOrder: vi.fn(async () => view) }));
+
+    expect((await invoke(["show", ID], dependencies)).value).toMatchObject({
+      nextAction: { action: "release" },
+    });
+  });
+  it("gives the refund command for the account the read was made for", async () => {
+    const view = order();
+    Object.assign(view.workOrder, { role: "client", taskExpired: "funded" });
+    const { dependencies } = await fixture(true, fakeClient({ getOrder: vi.fn(async () => view) }));
+
+    const human = await invoke(["show", ID, "--account", "worker"], dependencies, false);
+
+    expect(human.stdout.join("\n")).toContain(
+      `Cancel and refund: vapi task cancel ${ID} offer --account worker`,
+    );
+  });
+  it.each(["show", "status"])(
+    "reads only the public card's own next action on a signed-out %s",
+    async (verb) => {
+      const { dependencies } = await fixture(
+        false,
+        fakeClient({
+          publicTask: vi.fn(
+            async () =>
+              ({ ...card(), workOrder: { nextAction: { action: "future-action" } } }) as never,
+          ),
+        }),
+      );
+
+      expect((await invoke([verb, ID], dependencies)).value).toMatchObject({
+        nextAction: { action: "none" },
+      });
+    },
+  );
+  it("says that a task expired on a signed-out read whose lifecycle is still active", async () => {
+    const { v2Lifecycle } = await import("../../../../core/src/tasks/fixtures/tasks-v2.js");
+    const { dependencies } = await fixture(
+      false,
+      fakeClient({
+        publicTask: vi.fn(
+          async () => ({ ...card(), state: "expired", lifecycle: v2Lifecycle }) as never,
+        ),
+      }),
+    );
+
+    const human = await invoke(["show", ID], dependencies, false);
+
+    expect(human.stdout.join("\n")).toContain("Build a page · expired");
+  });
   it("escapes pending titles, labels and fallback summaries only in human output", async () => {
     const title = "Build a page\nFake action\x1b[2J\u2028next\u202e";
     const label = "2 unanswered\rquestions\x07";

@@ -69,6 +69,43 @@ describe("hosted Tasks views and preparation", () => {
     });
     expect(recorder.requests[0]!.headers.get("authorization")).toBe("Bearer token");
   });
+  it.each(["cancel-offer", "pick_winners"])(
+    "reads the hosted task view when the next action is %s",
+    async (action) => {
+      const value = { workOrder: privateOrder, lifecycle: null, nextAction: { action } };
+      const recorder = recordedFetch(
+        json({ jsonrpc: "2.0", id: 1, result: { structuredContent: value } }),
+      );
+
+      const result = await createHostedTasksClient({
+        baseUrl: "https://tasks.example",
+        token: "token",
+        fetch: recorder.fetch,
+      }).show(ID);
+
+      expect(result).toEqual(value);
+    },
+  );
+  it("still reads the hosted task view when vAPI names a next action this client does not know", async () => {
+    const recorder = recordedFetch(
+      json({
+        jsonrpc: "2.0",
+        id: 1,
+        result: {
+          structuredContent: { workOrder: privateOrder, nextAction: { action: "future-action" } },
+        },
+      }),
+    );
+
+    const result = await createHostedTasksClient({
+      baseUrl: "https://tasks.example",
+      token: "token",
+      fetch: recorder.fetch,
+    }).show(ID);
+
+    expect(result.workOrder.id).toBe(ID);
+    expect(result.nextAction).toBeNull();
+  });
   it("preserves the created task and the funding error from T7", async () => {
     const { v2FundingUnavailable } = await import("../../core/src/tasks/fixtures/tasks-v2.js");
     const response = { task: { workOrder: privateOrder }, funding: v2FundingUnavailable };

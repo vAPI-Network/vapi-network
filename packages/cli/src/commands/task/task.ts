@@ -822,7 +822,9 @@ async function taskCommandInner(
                 typeof item.label === "string" && item.label.trim() ? item.label : item.summary;
               const label =
                 typeof text === "string" && text.trim() ? ` · ${terminalText(text, "label")}` : "";
-              if (item.action === "answer") return `${title} · ${item.action}${label} · ${link}`;
+              // Neither carries an amount or a due date.
+              if (item.action === "answer" || item.action === "cancel-offer")
+                return `${title} · ${item.action}${label} · ${link}`;
               if (item.action === "request-consent" || item.action === "sign-consent")
                 return `${title} · ${item.action}${label} · due ${item.dueAt ?? "unspecified"} · ${link}`;
               return `${title} · ${item.action}${label} · ${item.amountBaseUnits ? `$${formatBaseUnitsUsd(item.amountBaseUnits)} USDC` : "amount unavailable"} · due ${item.dueAt ?? "unspecified"} · ${link}`;
@@ -979,6 +981,13 @@ async function taskCommandInner(
         market && typeof market === "object" && "deadlineAt" in market ? market.deadlineAt : null;
       taskOutput(io, json, context, verb, { ...result, receipts, ...(receipts[0] ?? {}) }, [
         `${result.workOrder.title} · ${result.lifecycle?.state ?? result.workOrder.state}${result.lifecycle?.substate ? ` / ${result.lifecycle.substate}` : ""}`,
+        ...taskExpiryLines(
+          result.workOrder,
+          // The refund must run as the account this read was made for.
+          parsed.one("--account") === undefined && parsed.one("--wallet") === undefined
+            ? undefined
+            : context.target?.name,
+        ),
         ...poolDeadlineLines(terms?.claimsCloseAt, deadlineAt),
         ...taskDetailLines(result.lifecycle, result.nextAction, terms),
         ...receipts.map((receipt) => `Receipt (from escrow): ${receipt.receiptUrl}`),
@@ -1036,7 +1045,8 @@ async function taskCommandInner(
           ...(task.receiptUrl ? { receiptUrl: task.receiptUrl, receiptUrlSource: "server" } : {}),
         },
         [
-          `${task.title} · ${result.lifecycle?.state ?? task.state}`,
+          // The public card is the only place an anonymous read learns that a task expired.
+          `${task.title} · ${task.state === "expired" ? task.state : (result.lifecycle?.state ?? task.state)}`,
           ...poolDeadlineLines(task.claimsCloseAt ?? task.terms?.claimsCloseAt, task.deadlineAt),
           ...taskDetailLines(result.lifecycle, result.nextAction, task.terms),
           ...(task.receiptUrl ? [`Receipt (from server): ${task.receiptUrl}`] : []),
@@ -1734,9 +1744,24 @@ function poolDeadlineLines(claimsCloseAt: string | undefined, deadlineAt: unknow
   ];
 }
 
+/** The wording of the vAPI app (task-expiry-copy.ts), with the command that refunds a funded task. */
+function taskExpiryLines(
+  order: { id: string; taskExpired?: "unfunded" | "funded" | undefined; role?: string },
+  account: string | undefined,
+): string[] {
+  if (!order.taskExpired) return [];
+  if (order.role !== "client") return ["This task expired before the poster hired a provider."];
+  return order.taskExpired === "funded"
+    ? [
+        "Expired: no provider was hired before the deadline.",
+        `Cancel and refund: vapi task cancel ${order.id} offer${account ? ` --account ${account}` : ""}`,
+      ]
+    : ["Expired: this task can no longer be funded."];
+}
+
 function taskDetailLines(
   lifecycle: import("@vapi-network/core/tasks").TaskLifecycle | null | undefined,
-  nextAction: import("@vapi-network/core/tasks").TaskNextAction | undefined,
+  nextAction: import("@vapi-network/core/tasks").TaskNextAction | null | undefined,
   terms: import("@vapi-network/core/tasks").TaskTerms | undefined,
 ): string[] {
   const milestones = terms?.milestones;
@@ -1750,7 +1775,9 @@ function taskDetailLines(
           ),
         ]
       : []),
-    `Next action: ${nextAction?.action ?? "none"}${nextAction?.dueAt ? ` · due ${nextAction.dueAt}` : ""}`,
+    nextAction === null
+      ? "Next action: not known to this version. Update vapi-network to see it."
+      : `Next action: ${nextAction?.action ?? "none"}${nextAction?.dueAt ? ` · due ${nextAction.dueAt}` : ""}`,
   ];
 }
 
