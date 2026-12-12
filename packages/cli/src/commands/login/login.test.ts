@@ -844,7 +844,7 @@ describe("vapi whoami and logout", () => {
     expectNoSecrets(allOutput(captured));
   });
 
-  it.each([204, 503])(
+  it.each([200, 204, 503])(
     "removes local credentials and reports confirmation on HTTP %i",
     async (status) => {
       const home = await initializedHome();
@@ -863,14 +863,18 @@ describe("vapi whoami and logout", () => {
           interactive: false,
           env: {},
           secretStore: store,
-          fetchImpl: vi.fn<typeof fetch>(async () => new Response(null, { status })),
+          fetchImpl: vi.fn<typeof fetch>(async () =>
+            status === 200
+              ? Response.json({ derivedStateCleanup: "complete", routerCleanup: "complete" })
+              : new Response(null, { status }),
+          ),
         }),
       ).toBe(0);
 
       expect(JSON.parse(captured.stdout[0]!)).toEqual({
         wallet: "researcher",
         unlinked: true,
-        revocationConfirmed: status === 204,
+        revocationConfirmed: status === 200,
       });
       expect((await WalletStore.open(home)).entry("researcher")?.link).toBeUndefined();
       const accounts = agentSecretAccounts("researcher");

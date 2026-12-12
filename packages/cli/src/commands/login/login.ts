@@ -206,13 +206,14 @@ export async function logoutCommand(
     dependencies,
     getVapiPaths(target.store.home).config,
   ).catch(() => commandFetch(dependencies, {}));
-  const revocationConfirmed = await forgetAgentLink({
-    secrets: getSecretStore(dependencies),
-    wallets: target.store,
-    wallet: target.name,
-    fetchImpl,
-    home: target.store.home,
-  });
+  const revocationConfirmed =
+    (await forgetAgentLink({
+      secrets: getSecretStore(dependencies),
+      wallets: target.store,
+      wallet: target.name,
+      fetchImpl,
+      home: target.store.home,
+    })) === true;
   io.stdout(
     json
       ? JSON.stringify({ wallet: target.name, unlinked: true, revocationConfirmed })

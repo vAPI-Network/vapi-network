@@ -14,7 +14,7 @@ sentence under it is the summary shown on the
 
 ### Breaking
 
-- `forgetAgentLink` now returns `Promise<boolean>` instead of `Promise<void>`. A rejected or expired sign-in during logout now returns `false` after local cleanup.
+- `forgetAgentLink` now returns `Promise<boolean | null>` instead of `Promise<void>`. It returns `true` for confirmed revocation, `false` for unconfirmed revocation after local cleanup, and `null` when no link was stored.
 
 ### Added
 

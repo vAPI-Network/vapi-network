@@ -330,6 +330,58 @@ describe("auth.status", () => {
 describe("auth.unlink", () => {
   const warning = "The link may still show in your vAPI account; remove it there.";
 
+  it.each([
+    [200, 503, false],
+    [503, 200, false],
+    [200, 200, true],
+  ] as const)(
+    "combines replacement DELETE %i and stored DELETE %i",
+    async (fresh, old, confirmed) => {
+      const replacement = linkResult();
+      const { server, store, secretStore, fetchImpl } = await authServer({
+        startDeviceLink: async () => deviceStart(),
+        pollDeviceLink: async ({ stopSignal }) => {
+          await new Promise<void>((resolve) =>
+            stopSignal!.addEventListener("abort", () => resolve(), { once: true }),
+          );
+          return replacement;
+        },
+      });
+      const previous = linkResult();
+      previous.tokens.accessToken = "previous-access-credential";
+      await saveAgentLink({
+        secrets: secretStore,
+        wallets: store,
+        wallet: "main",
+        label: "main",
+        apiBase: API_BASE,
+        start: deviceStart(),
+        result: previous,
+      });
+      const observed: string[] = [];
+      fetchImpl.mockImplementation(async (_input, init) => {
+        const bearer = new Headers(init?.headers).get("authorization")!;
+        observed.push(bearer);
+        const status = bearer === `Bearer ${ACCESS_TOKEN}` ? fresh : old;
+        return Response.json(
+          { derivedStateCleanup: "complete", routerCleanup: "complete" },
+          { status },
+        );
+      });
+      await server.callTool({ name: "auth.link" });
+      const result = await server.callTool({ name: "auth.unlink" });
+      expect(observed).toEqual([`Bearer ${ACCESS_TOKEN}`, `Bearer ${previous.tokens.accessToken}`]);
+      expect(result.structuredContent).toMatchObject({
+        unlinked: true,
+        revocationConfirmed: confirmed,
+      });
+      if (!confirmed) expect(result.content[0]?.text).toContain(warning);
+      expect(JSON.stringify(result)).not.toContain(previous.tokens.accessToken);
+      expect(await secretStore.has(agentSecretAccounts("main").tokens)).toBe(false);
+      await server.close();
+    },
+  );
+
   it("does not treat revoking the old link as confirmation of a pending replacement", async () => {
     const { server, store, secretStore, fetchImpl } = await authServer({
       startDeviceLink: async () => deviceStart(),
@@ -343,7 +395,9 @@ describe("auth.unlink", () => {
       start: deviceStart(),
       result: linkResult(),
     });
-    fetchImpl.mockResolvedValue(new Response(null, { status: 204 }));
+    fetchImpl.mockResolvedValue(
+      Response.json({ derivedStateCleanup: "complete", routerCleanup: "complete" }),
+    );
     await server.callTool({ name: "auth.link" });
     const result = await server.callTool({ name: "auth.unlink" });
     expect(result.structuredContent).toMatchObject({

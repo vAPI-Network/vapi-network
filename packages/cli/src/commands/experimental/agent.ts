@@ -636,14 +636,15 @@ async function revokeCommand(
   const forget = dependencies.agentLink?.forgetAgentLink ?? forgetAgentLink;
   let revoked: boolean;
   try {
-    revoked = await forget({
-      secrets: getSecretStore(dependencies),
-      wallets: target.store,
-      wallet: target.name,
-      // An unreadable config keeps the address check on rather than block revocation.
-      fetchImpl: commandFetch(dependencies, config ?? {}),
-      home: paths.directory,
-    });
+    revoked =
+      (await forget({
+        secrets: getSecretStore(dependencies),
+        wallets: target.store,
+        wallet: target.name,
+        // An unreadable config keeps the address check on rather than block revocation.
+        fetchImpl: commandFetch(dependencies, config ?? {}),
+        home: paths.directory,
+      })) === true;
   } finally {
     await removeProfile(paths.directory, name);
   }

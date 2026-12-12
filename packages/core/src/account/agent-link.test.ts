@@ -2318,9 +2318,9 @@ describe("forgetAgentLink", () => {
     const account = agentSecretAccounts("main").tokens;
     const secrets = memorySecretStore({ [account]: "another-home" });
     const fetchImpl = vi.fn<typeof fetch>();
-    await expect(forgetAgentLink({ secrets, wallets, wallet: "main", fetchImpl })).resolves.toBe(
-      false,
-    );
+    await expect(
+      forgetAgentLink({ secrets, wallets, wallet: "main", fetchImpl }),
+    ).resolves.toBeNull();
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(secrets.removeCalls).toEqual([]);
     expect(secrets.entries[account]).toBe("another-home");
@@ -2622,7 +2622,7 @@ describe("forgetAgentLink", () => {
 
     await expect(
       forgetAgentLink({ secrets, wallets, wallet: "main", fetchImpl, home }),
-    ).resolves.toBe(false);
+    ).resolves.toBeNull();
   });
 });
 

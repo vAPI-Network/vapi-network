@@ -80,7 +80,7 @@ export function createLinkApprovals(fetchImpl: typeof fetch) {
       return value;
     },
 
-    async unlink(wallet: WalletName, remove: () => Promise<boolean>): Promise<boolean> {
+    async unlink(wallet: WalletName, remove: () => Promise<boolean | null>): Promise<boolean> {
       const existing = removals.get(wallet);
       if (existing !== undefined) return await existing;
 
@@ -88,9 +88,9 @@ export function createLinkApprovals(fetchImpl: typeof fetch) {
       const removal = Promise.resolve().then(async () => {
         approval?.controller.abort();
         await approval?.settled;
-        const confirmed = await remove();
-        if (!approval || approval.outcome === "stored") return confirmed;
-        return approval.outcome === "revoked";
+        const storedRevocation = await remove();
+        if (!approval || approval.outcome === "stored") return storedRevocation === true;
+        return approval.outcome === "revoked" && storedRevocation !== false;
       });
       removals.set(wallet, removal);
       try {

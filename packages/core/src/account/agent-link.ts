@@ -545,7 +545,6 @@ async function agentFetchWithin(
 }
 
 async function revocationConfirmed(response: Response, signal: AbortSignal): Promise<boolean> {
-  if (response.status === 204) return true;
   if (response.status !== 200) {
     discardBody(response);
     return false;
@@ -587,11 +586,11 @@ export async function forgetAgentLink(args: {
   fetchImpl?: typeof fetch;
   home?: string;
   revocationTimeoutMs?: number;
-}): Promise<boolean> {
+}): Promise<boolean | null> {
   return await withLinkPurchaseLock(args.wallets, args.wallet, async () => {
     await args.wallets.reload();
     const link = args.wallets.entry(args.wallet)?.link;
-    if (!link) return false;
+    if (!link) return null;
     if (!args.secrets.available)
       throw httpError(
         "The OS secret store is unavailable. Local credentials could not be removed.",
