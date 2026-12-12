@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+## 0.20.0 - 2026-12-12
+
+Agent links survive token refreshes their caller gave up on and paid Calls warn when a link is gone, the Router switches to its balance whenever the daily Compute budget is used up, and Tasks adds pool allowlists and invites, service offer search and award consent that lasts up to 24 hours.
+
 ### Breaking
 
 - `forgetAgentLink` now returns `Promise<boolean | null>` instead of `Promise<void>`. It returns `true` for confirmed revocation, `false` for unconfirmed revocation after local cleanup, and `null` when no link was stored.
@@ -19,11 +23,9 @@ sentence under it is the summary shown on the
 ### Added
 
 - MCP `auth.unlink` removes one wallet's local credentials and stops its pending approval in the current server.
-
 - `vapi task pool-allowlist` and MCP `tasks.pool-allowlist` read or replace a pool's private allowlist. SDK: `tasks.poolAllowlistTask`, `tasks.replacePoolAllowlistTask` and `tasks.editPoolAllowlistTask`.
 - `vapi task pool-invites` and MCP `tasks.pool-invites` list or create bearer invite codes. SDK: `tasks.poolInvitesTask` and `tasks.createPoolInvitesTask`. Both pool access commands require the poster's own sign-in. Agent links cannot manage allowlists or invites yet.
 - `vapi task release` and `vapi task show` display share cards for confirmed payouts with a public receipt. Posters can change visibility with `vapi task share` or `tasks.share`.
-
 - `vapi task search --type`, SDK `tasks.searchTasks` and `tasks.search` can browse public service offers, tasks, or both.
 - `vapi publish revise <slug>` returns a rejected Call listing to draft.
 
@@ -39,12 +41,9 @@ sentence under it is the summary shown on the
 - Once vAPI answers a refresh with `invalid_grant`, the client keeps that answer locally and stops sending the revoked refresh token; later requests report the revoked link until `vapi login` links it again.
 - An SDK client created with an explicit `home` now reads its secrets (agent tokens, Router keys, stored passphrases) from that home. It used to open the secret store of the process's `VAPI_HOME`, so with file-backed secrets it missed the home's credentials. The MCP server likewise reads secrets from its wallet store's home.
 - A paid `vapi pay`, MCP `call.pay` or SDK `client.call.pay()` from an account whose agent link is gone now warns that vAPI Earn is not counting these Calls and to run `vapi login`. The result carries `warnings` with code `agent_not_linked`; `vapi pay` also prints it on stderr. The check runs beside the payment and never blocks or fails it; the result waits at most two seconds for it. An SDK client with an injected signer gets the warning only when the signer pays from the linked wallet's own address.
-
 - `vapi logout` and `auth.unlink` report `revocationConfirmed` separately from local removal. If vAPI cannot confirm revocation, check your account and remove the link there. Experimental `vapi agent revoke` reports the same outcome in `revoked`.
-
 - Confirmed Tasks V2 steps and completed recoveries keep their outcome when the status refresh fails. Results include `statusRefreshed: false`.
 - Tasks commands such as `vapi task propose`, `vapi task claim`, and `vapi task award`, and the corresponding `tasks.*` MCP tools, keep the server's code and message on a coded HTTP 403. The SDK exposes the code in `TaskOperationError.code`. An uncoded refusal can still ask for sign-in with `not_signed_in`. Follow the hosted message for `provider_owner_wallet_required`, which can ask for either the owner wallet or an agent link.
-
 - `vapi stake status`, SDK `client.stake.status()` and `stake.status` explain how to link the wallet when the hosted stake endpoint requires an agent link.
 - `vapi login --label` and `auth.link` report the allowed label format before requesting a device link.
 - Tasks keeps HTTP refusals when a funding probe cannot read a 403 body. A bearer token that a hosted refusal echoes is never shown, on any HTTP status and with surrounding whitespace in the configured value.
