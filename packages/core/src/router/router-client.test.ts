@@ -883,6 +883,11 @@ describe("routerChat", () => {
       expect((error as Error).message).toContain("Payment settled");
       expect((error as Error).message).not.toMatch(/buy|top-up/i);
       expect(JSON.stringify(error)).not.toContain("private-");
+      if (failure === "chat-http") {
+        expect((error as Error).message).toBe(
+          'Payment settled, but chat on the Router balance failed. The vAPI Router could not get an answer for model "model" (HTTP 503). Its provider may be unavailable. Try again later, or pick another model from `vapi router models`. Do not repeat the purchase.',
+        );
+      }
       if (failure === "console") {
         expect((error as Error).message).toContain("key is not yet available");
         expect((error as Error).message).toContain("next request");
@@ -1258,6 +1263,16 @@ describe("routerChat", () => {
     {
       name: "a rate limit error",
       body: { error: { message: "Rate limit exceeded.", type: "rate_limit_error", code: "429" } },
+    },
+    {
+      name: "a typed rate limit that mentions a budget",
+      body: {
+        error: {
+          message: "Token budget exceeded for this minute.",
+          type: "rate_limit_error",
+          code: "429",
+        },
+      },
     },
     {
       name: "a deployment cooldown",

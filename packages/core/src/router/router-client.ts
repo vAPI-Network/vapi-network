@@ -1066,10 +1066,19 @@ function pendingPurchaseError(
     purchase.receipt.settlement?.outcome !== "succeeded"
       ? `${payment}. Keep the receipt reference and verify settlement; do not repeat the purchase.`
       : balanceKeyAvailable
-        ? `${payment}, but chat could not complete. Retry chat; do not repeat the purchase.`
+        ? isBalanceChatFailure(cause)
+          ? `${payment}, but chat on the Router balance failed. ${cause.message} Do not repeat the purchase.`
+          : `${payment}, but chat could not complete. Retry chat; do not repeat the purchase.`
         : `${payment}, but the Router balance key is not yet available. It will be fetched on the next request. Retry chat; do not repeat the purchase.`,
     cause instanceof RouterClientError ? cause.status : undefined,
     purchase,
+  );
+}
+
+/** A provider failure or rate limit on the balance key, worth naming to the user. */
+function isBalanceChatFailure(error: unknown): error is RouterClientError {
+  return (
+    error instanceof RouterClientError && (error.code === "http" || error.code === "rate_limited")
   );
 }
 
@@ -1232,10 +1241,8 @@ export async function routerChat(
             ) {
               await removeRejectedBalanceKey(deps, balanceCredentials).catch(() => undefined);
             }
-            if (
-              balanceError instanceof RouterClientError &&
-              (balanceError.code === "http" || balanceError.code === "rate_limited")
-            ) {
+            // With a refill, pendingPurchaseError names this failure next to the receipt.
+            if (purchase === undefined && isBalanceChatFailure(balanceError)) {
               throw new RouterClientError(
                 balanceError.code,
                 `${ROUTER_BALANCE_TRIED_PREFIX} ${balanceError.message}`,
@@ -1938,23 +1945,29 @@ async function responseJson(response: Response): Promise<unknown> {
   }
 }
 
-const budgetRejectionSchema = z.object({
-  error: z.union([
-    z.literal("budget_exceeded"),
-    z.object({ type: z.literal("budget_exceeded") }).passthrough(),
-  ]),
+const routerErrorTypeSchema = z.object({
+  error: z.union([z.string(), z.object({ type: z.string() }).passthrough()]),
 });
 
 /**
  * LiteLLM marks every budget rejection (key, user, team, model, proxy) with the
  * error type budget_exceeded; its message wording and HTTP status vary by budget
- * kind and version. Plain-text bodies keep the older wording check.
+ * kind and version. A stated error type decides on its own, so a rate limit that
+ * mentions a budget never spends the balance. Bodies without one keep the
+ * older wording check.
  */
 function isBudgetRejection(body: string): boolean {
+  let parsed: unknown;
   try {
-    if (budgetRejectionSchema.safeParse(JSON.parse(body)).success) return true;
+    parsed = JSON.parse(body);
   } catch {
-    // Not JSON: fall through to the wording check.
+    parsed = undefined;
+  }
+  const typed = routerErrorTypeSchema.safeParse(parsed);
+  if (typed.success) {
+    const { error } = typed.data;
+    if (error === "budget_exceeded") return true;
+    if (typeof error === "object") return error.type === "budget_exceeded";
   }
   return /budget (?:has been )?exceeded|exceededbudget/iu.test(body);
 }
