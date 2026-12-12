@@ -199,6 +199,12 @@ export function parseTasksRefusal(raw: string) {
   };
 }
 
+/** At most `limit` UTF-16 units, without leaving half of a surrogate pair at the end. */
+function wholeCharacters(text: string, limit: number): string {
+  const cut = text.slice(0, limit);
+  return /[\ud800-\udbff]$/u.test(cut) && text.length > limit ? cut.slice(0, -1) : cut;
+}
+
 export function tasksHttpError(
   status: number,
   refusal: ReturnType<typeof parseTasksRefusal>,
@@ -209,6 +215,9 @@ export function tasksHttpError(
   const bearerToken = options.bearerToken?.trim();
   const echoesToken = (text: string | undefined) =>
     Boolean(bearerToken && text?.includes(bearerToken));
+  // A delay or an ID is shown only in its validated form, so an echo is the whole value.
+  const isToken = (value: string | undefined) =>
+    Boolean(bearerToken && value?.trim().toLowerCase() === bearerToken.toLowerCase());
   const code = echoesToken(refusal.code) ? undefined : refusal.code;
   const auth = status === 401 || (status === 403 && !code);
   const fullMessage = refusal.message || refusal.plainText || "";
@@ -230,18 +239,16 @@ export function tasksHttpError(
   // The chain also accepts fractional delays. Keep the original valid header for replay.
   const hint = retryAfter?.trim();
   const validHint =
-    hint &&
-    !echoesToken(hint) &&
-    (safeTaskRetryAfter(hint) !== undefined || /^\d+\.\d+$/u.test(hint));
+    hint && !isToken(hint) && (safeTaskRetryAfter(hint) !== undefined || /^\d+\.\d+$/u.test(hint));
   return new TasksClientError(
     "http",
-    terminalSafeMessage(display.slice(0, 300)).slice(0, 300),
+    wholeCharacters(terminalSafeMessage(wholeCharacters(display, 300)), 300),
     status,
     code,
     validHint ? hint : undefined,
     undefined,
     mayEchoVote || undefined,
-    echoesToken(refusal.parentOrderId) ? undefined : z.uuid().safeParse(refusal.parentOrderId).data,
+    isToken(refusal.parentOrderId) ? undefined : z.uuid().safeParse(refusal.parentOrderId).data,
   );
 }
 

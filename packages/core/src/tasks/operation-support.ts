@@ -106,7 +106,10 @@ export function publicNotFoundFetch(fetchImpl: typeof fetch, baseUrl: string): t
     if (isMissingTaskEntity(refusal.code, refusal.message)) return response;
     await response.body?.cancel();
     // The shared refusal handler decides whether the code may be shown.
-    const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+    // As in fetch, headers passed with the call replace the request's own.
+    const headers = new Headers(
+      init?.headers ?? (input instanceof Request ? input.headers : undefined),
+    );
     const { serverCode } = tasksHttpError(404, refusal, undefined, undefined, {
       bearerToken: headers.get("Authorization")?.slice("Bearer ".length),
     });

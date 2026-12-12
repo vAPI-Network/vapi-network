@@ -1945,6 +1945,60 @@ describe("shareTask", () => {
     expect(coded).toMatchObject({ status: 404, serverCode: "route_gone" });
   });
 
+  it("uses the headers a call replaces a request's own with for the missing-route check", async () => {
+    const used = "c2VjcmV0LXRva2VuLXZhbHVlLTAwMDI";
+    const route = "https://tasks.example/api/tasks/readiness";
+    const original = new Request(route, { headers: { Authorization: "Bearer route_gone" } });
+    const refuse = (code: string, headers: HeadersInit) =>
+      publicNotFoundFetch(
+        async () => Response.json({ code }, { status: 404 }),
+        "https://tasks.example",
+      )(original.clone(), { headers }).catch((error: unknown) => error);
+
+    // The call's headers win: its bearer is withheld, and the request's unused one hides nothing.
+    const echoed = await refuse(used, { Authorization: `Bearer ${used}` });
+    expect(JSON.stringify({ ...(echoed as TasksClientError) })).not.toContain(used);
+    expect(await refuse("route_gone", {})).toMatchObject({ status: 404, serverCode: "route_gone" });
+  });
+
+  it("keeps a retry delay and a parent ID that only contain a short bearer", async () => {
+    const parentOrderId = "22222222-2222-4222-8222-222222222222";
+    const response = () =>
+      Response.json(
+        { code: "share_on_child_order", parentOrderId },
+        { status: 409, headers: { "Retry-After": "120" } },
+      );
+
+    await expect(applyShare(response(), true, "2")).rejects.toMatchObject({
+      code: "share_on_child_order",
+      message: expect.stringContaining(parentOrderId),
+      details: { parentOrderId },
+    });
+    await expect(
+      createTasksClient({
+        baseUrl: "https://tasks.example",
+        token: "2",
+        fetch: async () => response(),
+      }).setShare!(ORDER, { public: true }),
+    ).rejects.toMatchObject({ retryAfter: "120", parentOrderId });
+  });
+
+  it("cuts a long refusal without splitting a character, the same at both layers", async () => {
+    // Escaping the newline moves the emoji onto the 300-unit boundary.
+    const message = `\n${"x".repeat(297)}\u{1f600}tail`;
+    const response = () => Response.json({ code: "share_refused", message }, { status: 422 });
+    const atClient = await createTasksClient({
+      baseUrl: "https://tasks.example",
+      token: "poster-token",
+      fetch: async () => response(),
+    }).setShare!(ORDER, { public: true }).catch((error: unknown) => error);
+
+    expect(atClient).toMatchObject({ message: `\\n${"x".repeat(297)}` });
+    await expect(applyShare(response())).rejects.toMatchObject({
+      message: (atClient as Error).message,
+    });
+  });
+
   it.each([undefined, "bad\n--public"])(
     "omits an absent or unsafe parent ID",
     async (parentOrderId) => {
