@@ -51,6 +51,8 @@ const result = await vapi.call.pay({
   maxPriceUsd: 0.05,
 });
 console.log(result.body);
+// agent_not_linked: vAPI Earn is not counting this account's Calls until `vapi login`.
+for (const warning of result.warnings ?? []) console.warn(warning.message);
 
 // The Router needs a linked wallet: run `vapi login` first.
 const reply = await vapi.router.chat({

@@ -110,6 +110,7 @@ export {
   callSearchInputSchema,
   callToolResultSchema,
   createCallPort,
+  payWithLinkCheck,
   inspectToolResultSchema,
   MAX_CACHED_MARKETPLACE_REFS,
   walletArgument,

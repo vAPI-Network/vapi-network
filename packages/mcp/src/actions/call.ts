@@ -14,6 +14,7 @@ import {
   marketplaceDiscoveryPageSchema,
   marketplaceKindSchema,
   walletNameSchema,
+  PAYMENT_WARNING_CODES,
   type CeilingSweepHook,
   type MarketplaceHit,
   type RunBudget,
@@ -66,6 +67,9 @@ export const callToolResultSchema = z.object({
       contentType: z.string().optional(),
       schema: z.unknown().optional(),
     })
+    .optional(),
+  warnings: z
+    .array(z.object({ code: z.enum(PAYMENT_WARNING_CODES), message: z.string() }))
     .optional(),
 });
 
@@ -254,7 +258,15 @@ export type PaymentResolution = {
   ceilingSweep?: CeilingSweepHook | false;
   now?: Date;
   allowanceExpiresAt?: Date;
+  /**
+   * Resolves to a warning when the paying wallet's agent link is gone. It runs
+   * beside the payment and never delays or fails it.
+   */
+  linkCheck?: () => Promise<string | undefined>;
 };
+
+/** How long a finished payment waits for its link check before returning without it. */
+const LINK_CHECK_WAIT_MS = 2_000;
 
 export type CreateCallPortOptions = {
   config: VapiConfig;
@@ -284,35 +296,82 @@ export function createCallPort(options: CreateCallPortOptions): CallPort {
     async pay(input: CallToolInput & { wallet?: string }) {
       const { wallet, ...call } = input;
       const payment = await options.resolvePayment(wallet);
-      const result = await callService({
-        input: call,
-        ...(searchedMarketplaceHits
-          ? {
-              marketplaceHit: cachedMarketplaceHit(
-                searchedMarketplaceHits,
-                call.id,
-                options.cacheMarketplaceHits === "optional",
-              ),
-            }
-          : {}),
-        account: payment.account,
-        config: options.config,
-        ledgerPath: payment.ledgerPath,
-        receiptsPath: payment.receiptsPath,
-        wallet: payment.wallet,
-        ...(payment.runBudget === undefined ? {} : { runBudget: payment.runBudget }),
-        ...(payment.run === undefined ? {} : { run: payment.run }),
-        ...(payment.spendCaps === undefined ? {} : { spendCaps: payment.spendCaps }),
-        ...(payment.fetchImpl === undefined ? {} : { fetchImpl: payment.fetchImpl }),
-        ...(payment.ceilingSweep === undefined ? {} : { ceilingSweep: payment.ceilingSweep }),
-        ...(payment.now === undefined ? {} : { now: payment.now }),
-        ...(payment.allowanceExpiresAt === undefined
-          ? {}
-          : { allowanceExpiresAt: payment.allowanceExpiresAt }),
-      });
+      const result = await payWithLinkCheck(
+        async () =>
+          await callService({
+            input: call,
+            ...(searchedMarketplaceHits
+              ? {
+                  marketplaceHit: cachedMarketplaceHit(
+                    searchedMarketplaceHits,
+                    call.id,
+                    options.cacheMarketplaceHits === "optional",
+                  ),
+                }
+              : {}),
+            account: payment.account,
+            config: options.config,
+            ledgerPath: payment.ledgerPath,
+            receiptsPath: payment.receiptsPath,
+            wallet: payment.wallet,
+            ...(payment.runBudget === undefined ? {} : { runBudget: payment.runBudget }),
+            ...(payment.run === undefined ? {} : { run: payment.run }),
+            ...(payment.spendCaps === undefined ? {} : { spendCaps: payment.spendCaps }),
+            ...(payment.fetchImpl === undefined ? {} : { fetchImpl: payment.fetchImpl }),
+            ...(payment.ceilingSweep === undefined ? {} : { ceilingSweep: payment.ceilingSweep }),
+            ...(payment.now === undefined ? {} : { now: payment.now }),
+            ...(payment.allowanceExpiresAt === undefined
+              ? {}
+              : { allowanceExpiresAt: payment.allowanceExpiresAt }),
+          }),
+        payment.linkCheck,
+      );
       return { wallet: payment.wallet, ...result };
     },
   };
+}
+
+/**
+ * Runs a paid Call with its agent-link check beside it. The check never delays
+ * the payment or fails it; the result waits at most LINK_CHECK_WAIT_MS for it
+ * and carries agent_not_linked only when the Call paid.
+ */
+export async function payWithLinkCheck(
+  pay: () => Promise<CallToolResult>,
+  linkCheck?: () => Promise<string | undefined>,
+): Promise<CallToolResult> {
+  let check: Promise<string | undefined> | undefined;
+  try {
+    check = linkCheck?.().catch(() => undefined);
+  } catch {
+    // A check that throws before it returns a promise must not skip the payment.
+    check = undefined;
+  }
+  const result = await pay();
+  const notLinked =
+    result.payment === null || check === undefined
+      ? undefined
+      : await settledWithin(check, LINK_CHECK_WAIT_MS);
+  return notLinked === undefined
+    ? result
+    : {
+        ...result,
+        warnings: [...(result.warnings ?? []), { code: "agent_not_linked", message: notLinked }],
+      };
+}
+
+async function settledWithin<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function indexMarketplaceHits(items: MarketplaceHit[]): Map<string, MarketplaceHit[]> {

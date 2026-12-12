@@ -18,6 +18,8 @@ import type { AgentLink, WalletName, WalletStore } from "../wallet/wallet-store.
 export const AGENT_LINK_STATEMENT = "Link this wallet to a vAPI account as an agent.";
 export const AGENT_LINK_REVOKED_MESSAGE =
   "This agent's link was revoked or has expired. Run vapi login to link it again.";
+export const AGENT_NOT_LINKED_CALL_WARNING =
+  "This agent is no longer linked to your vAPI account; Earn is not counting these Calls. Run `vapi login` to relink.";
 export const UNCONFIRMED_REVOCATION_MESSAGE =
   "The link may still show in your vAPI account; remove it there.";
 
@@ -505,6 +507,46 @@ export async function agentAccessToken(args: {
   return await resolveAgentAccessToken(args, {});
 }
 
+/**
+ * The warning a paid Call from `wallet` should carry when the wallet was linked
+ * as an agent and that link is gone, so Earn no longer counts its Calls.
+ *
+ * Cheap enough to run beside every payment: no request while the access token
+ * is valid (an hour), otherwise the one shared token refresh, whose answer is
+ * stored even if the caller stops waiting. A wallet that was never linked, a
+ * missing secret store and being offline are not reported as an unlink.
+ *
+ * `payer` is the address that signs the payment when it is not the wallet's own
+ * key (an injected SDK signer). The link covers only Calls paid from the linked
+ * wallet's address, so another payer never gets this wallet's warning.
+ */
+export async function agentLinkWarning(args: {
+  secrets: SecretStore;
+  wallets: WalletStore;
+  wallet: WalletName;
+  payer?: string;
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+}): Promise<string | undefined> {
+  if (!args.secrets.available) return undefined;
+  try {
+    await args.wallets.reload();
+    if (args.wallets.entry(args.wallet)?.link === undefined) return undefined;
+    if (
+      args.payer !== undefined &&
+      (await args.wallets.readAddress(args.wallet))?.toLowerCase() !== args.payer.toLowerCase()
+    ) {
+      return undefined;
+    }
+    await agentAccessToken(args);
+    return undefined;
+  } catch (error) {
+    return error instanceof AgentLinkError && error.code === "not_linked"
+      ? AGENT_NOT_LINKED_CALL_WARNING
+      : undefined;
+  }
+}
+
 export async function agentFetch(
   args: {
     secrets: SecretStore;
@@ -650,6 +692,8 @@ async function resolveAgentAccessToken(
   const accounts = agentSecretAccounts(args.wallet);
   const tokens = parseTokens(await safeGetSecret(args.secrets, accounts.tokens));
   if (tokens === undefined) throw notLinkedError();
+  // Only vapi login replaces a revoked record, so it needs no lock to report.
+  if (tokens.revoked) throw new AgentLinkError("not_linked", AGENT_LINK_REVOKED_MESSAGE);
   const now = args.now ?? Date.now;
   if (options.rejectedAccessToken === undefined && tokens.expiresAt - 60_000 > now()) {
     return tokens.accessToken;
@@ -751,6 +795,9 @@ async function refreshAgentTokens(
         return { currentLink, currentAccounts, current };
       },
     );
+    // A revoked record's access token is never handed out, even when it differs
+    // from the token whose 401 forced this refresh.
+    if (current.revoked) throw new AgentLinkError("not_linked", AGENT_LINK_REVOKED_MESSAGE);
     if (
       options.rejectedAccessToken !== undefined &&
       current.accessToken !== options.rejectedAccessToken
@@ -767,11 +814,7 @@ async function refreshAgentTokens(
     }
 
     const refreshToken = current.refreshToken;
-    if (refreshToken === undefined) {
-      throw current.revoked
-        ? new AgentLinkError("not_linked", AGENT_LINK_REVOKED_MESSAGE)
-        : notLinkedError();
-    }
+    if (refreshToken === undefined) throw notLinkedError();
 
     const { response, payload } = await withAgentDeadline(
       AGENT_TOKEN_REFRESH,
