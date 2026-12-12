@@ -323,7 +323,7 @@ export class WalletSession {
   }
 
   #secretStore(): SecretStore {
-    this.#store ??= this.options.secretStore ?? secretStore();
+    this.#store ??= this.options.secretStore ?? secretStore({ home: this.options.store?.home });
     return this.#store;
   }
 }
