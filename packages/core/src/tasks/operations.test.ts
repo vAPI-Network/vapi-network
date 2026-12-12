@@ -25,6 +25,7 @@ import {
   taskStatus,
   submitTask,
 } from "./operations.js";
+import { publicNotFoundFetch } from "./operation-support.js";
 import { missingTasksChain, TasksChainUnavailableError, type TasksChain } from "./chain-port.js";
 import { createTasksClient, TasksClientError, type TasksClient } from "./client.js";
 import { safeTasksChainError } from "./chain-error.js";
@@ -1888,6 +1889,60 @@ describe("shareTask", () => {
       message: "The share setting lives on the parent order.",
       details: undefined,
     });
+  });
+
+  it("keeps the quotes and backslashes of a hosted message as received", async () => {
+    const message = 'Use "public" from C:\\repo';
+    await expect(
+      applyShare(Response.json({ code: "share_refused", message }, { status: 409 })),
+    ).rejects.toMatchObject({ code: "share_refused", message });
+  });
+
+  it("escapes terminal controls in a refusal that an adapter raises itself", async () => {
+    const refuse = async () => {
+      throw new TasksClientError("http", "Refused\n\u001b[2Jnow\u202e", 422, "share_refused");
+    };
+    await expect(
+      shareTask(
+        {
+          client: { setShare: refuse } as unknown as TasksClient,
+          chain: missingTasksChain,
+          baseUrl: "https://tasks.example",
+          randomUUID: () => KEY,
+          signInHint: "Run vapi login.",
+        },
+        { id: ORDER, public: true },
+      ),
+    ).rejects.toMatchObject({
+      code: "share_refused",
+      message: "Refused\\n\\u001b[2Jnow\\u202e",
+    });
+  });
+
+  it("keeps a bearer that a missing public route echoes as its code out of the error", async () => {
+    const token = "c2VjcmV0LXRva2VuLXZhbHVlLTAwMDE";
+    const fetch = publicNotFoundFetch(
+      async () => Response.json({ code: token }, { status: 404 }),
+      "https://tasks.example",
+    );
+    const refused = await fetch("https://tasks.example/api/tasks/readiness", {
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch((error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(TasksClientError);
+    expect(refused).toMatchObject({
+      status: 404,
+      message: "The public task route is unavailable.",
+    });
+    expect(JSON.stringify({ ...(refused as TasksClientError) })).not.toContain(token);
+    // A code that is not the bearer is still passed on.
+    const coded = await publicNotFoundFetch(
+      async () => Response.json({ code: "route_gone" }, { status: 404 }),
+      "https://tasks.example",
+    )("https://tasks.example/api/tasks/readiness", {
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch((error: unknown) => error);
+    expect(coded).toMatchObject({ status: 404, serverCode: "route_gone" });
   });
 
   it.each([undefined, "bad\n--public"])(

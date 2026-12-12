@@ -7,7 +7,7 @@ import {
   type CheckinInput,
 } from "./v2.js";
 import { safeTaskRetryAfter } from "./retry-after.js";
-import { ECHOED_VOTE, terminalText } from "./terminal-text.js";
+import { ECHOED_VOTE, terminalSafeMessage } from "./terminal-text.js";
 import { createPublicFetch } from "../pay/net-guard.js";
 import {
   answerTaskInputSchema,
@@ -235,7 +235,7 @@ export function tasksHttpError(
     (safeTaskRetryAfter(hint) !== undefined || /^\d+\.\d+$/u.test(hint));
   return new TasksClientError(
     "http",
-    terminalText(display.slice(0, 300)).slice(0, 300),
+    terminalSafeMessage(display.slice(0, 300)).slice(0, 300),
     status,
     code,
     validHint ? hint : undefined,

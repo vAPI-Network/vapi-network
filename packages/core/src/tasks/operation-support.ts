@@ -23,11 +23,13 @@ import {
   isCodedTasksRefusal,
   parseTasksRefusal,
   TasksClientError,
+  tasksHttpError,
   type TasksClient,
 } from "./client.js";
 import type { PendingTransactions } from "./pending-transactions.js";
 import { parseFeeBp, taskMoney, type TaskMoney } from "./money.js";
 import { safeTaskRetryAfter } from "./retry-after.js";
+import { terminalSafeMessage } from "./terminal-text.js";
 import { TaskInputError, TaskOperationError } from "./task-errors.js";
 import {
   boardQuerySchema,
@@ -100,10 +102,15 @@ export function publicNotFoundFetch(fetchImpl: typeof fetch, baseUrl: string): t
       .clone()
       .text()
       .catch(() => "");
-    const { code, message } = parseTasksRefusal(raw);
-    if (isMissingTaskEntity(code, message)) return response;
+    const refusal = parseTasksRefusal(raw);
+    if (isMissingTaskEntity(refusal.code, refusal.message)) return response;
     await response.body?.cancel();
-    throw new TasksClientError("http", "The public task route is unavailable.", 404, code);
+    // The shared refusal handler decides whether the code may be shown.
+    const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+    const { serverCode } = tasksHttpError(404, refusal, undefined, undefined, {
+      bearerToken: headers.get("Authorization")?.slice("Bearer ".length),
+    });
+    throw new TasksClientError("http", "The public task route is unavailable.", 404, serverCode);
   };
 }
 
@@ -223,7 +230,8 @@ export async function taskRequest<T>(
         );
       throw new TaskOperationError(
         refusal.serverCode ?? (refusal.status ? `http_${refusal.status}` : refusal.code),
-        refusal.message,
+        // A client supplied by the caller raises its own errors; the HTTP ones are already safe.
+        terminalSafeMessage(refusal.message),
         undefined,
         taskRetryDetails(refusal.retryAfter, chainOutcome),
       );
