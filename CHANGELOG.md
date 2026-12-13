@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+## 0.21.0 - 2026-12-13
+
+Award consent signing accepts a consent that lasts up to 24 hours, `vapi task show` reads funded and expired tasks again, next actions vAPI adds later no longer fail a task read, and Tasks error output no longer echoes the caller's bearer.
+
 ### Breaking
 
 - SDK `showTask` returns `nextAction: null` when vAPI names a next action this version does not know; the field's type is now `TaskNextAction | null`. Order views parsed by the Tasks client carry the same `null`.
@@ -24,7 +28,7 @@ sentence under it is the summary shown on the
 - `vapi task sign <id> --action award-consent` and MCP `tasks.sign` with `award-consent` accept an award consent that lasts up to 24 hours. The client refused any consent lasting more than an hour with `v2_plan_mismatch`, which broke award signing while vAPI issued 24-hour consent to every caller. It now accepts an expiry up to 24 hours from the chain clock (plus five minutes for clock differences), and never past the award cutoff it reads from the escrow: the earliest milestone deadline minus `MIN_WORK_TIME`. Split consent stays bounded at one hour.
 - `vapi task show`, SDK `showTask` and MCP `tasks.show` read a funded task again. vAPI builds such a task's lifecycle from its escrow on chain, so each milestone carries its escrow index `i` instead of a milestone `id`; the client required the `id` and failed with "Invalid tasks.show response at lifecycle". Lifecycle milestones now carry `id`, `i` or both, and `vapi task show` prints a released milestone's share card once.
 
-## 0.20.0 - 2026-12-12
+## 0.20.0 - 2026-12-13
 
 Agent links survive token refreshes their caller gave up on and paid Calls warn when a link is gone, the Router switches to its balance whenever the daily Compute budget is used up, and Tasks adds pool allowlists and invites, service offer search and award consent that lasts up to 24 hours.
 
