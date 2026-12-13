@@ -82,6 +82,18 @@ switch (step) {
       retryWith: "wait a few minutes",
     });
     for (const claim of claims) {
+      if (!claim.confirmedPayout && claim.closure != null) {
+        const { closure } = claim;
+        const code = typeof closure === "object" && "code" in closure ? closure.code : undefined;
+        const status =
+          code === "claimant_paid"
+            ? "wallet already paid in this pool"
+            : code === "pool_closed"
+              ? "pool closed"
+              : "claim closed";
+        console.log(`${claim.claimant} · checker ${claim.checker.status} · ${status}`);
+        continue;
+      }
       const paid = claim.confirmedPayout ? await poster.txLink(claim.confirmedPayout.txHash) : null;
       console.log(
         `${claim.claimant} · checker ${claim.checker.status} · ${paid ? `paid ${paid}` : "not paid"}`,

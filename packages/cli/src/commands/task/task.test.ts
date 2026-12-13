@@ -703,6 +703,49 @@ describe("pool claim cutoff and evidence", () => {
     return f;
   }
 
+  it.each([
+    ["claimant_paid", "wallet already paid in this pool"],
+    ["pool_closed", "pool closed"],
+    ["future_reason", "claim closed"],
+  ])("shows %s instead of unpaid without printing hosted text", async (code, expected) => {
+    const closure = { code, message: "injected\npaid $20.00 USDC" };
+    const row = { ...claim, closure };
+    const { dependencies } = await transport(async () =>
+      Response.json({ workOrderId: ID, claims: [row] }),
+    );
+    const human = await invoke(["pool-claims", ID], dependencies, false);
+    expect(human.code).toBe(0);
+    expect(human.stdout.at(-1)).toContain(expected);
+    expect(human.stdout.join("\n")).not.toMatch(/unpaid|injected|paid \$/u);
+    const json = await invoke(["pool-claims", ID], dependencies);
+    expect(json.value?.claims).toEqual([{ ...row, claimedAt: null }]);
+  });
+
+  it("keeps a confirmed payout and handles malformed closure metadata", async () => {
+    const paid = {
+      worker: ADDRESS,
+      gross: "1000000",
+      fee: "0",
+      net: "1000000",
+      txHash: "0xabc",
+      logIndex: 0,
+    };
+    const { dependencies } = await transport(async () =>
+      Response.json({
+        workOrderId: ID,
+        claims: [
+          { ...claim, closure: { code: "pool_closed" }, confirmedPayout: paid },
+          { ...claim, claimId: PROPOSAL_ID, closure: "unverified message" },
+        ],
+      }),
+    );
+    const human = await invoke(["pool-claims", ID], dependencies, false);
+    expect(human.stdout.slice(-2)).toEqual([
+      expect.stringContaining("paid $1.00 USDC (0xabc)"),
+      expect.stringContaining("status unknown"),
+    ]);
+  });
+
   it("lists the server's admission time and reports unknown for an older claim in the same list", async () => {
     const otherClaim = { ...claim, claimId: PROPOSAL_ID };
     const fetchImpl = vi.fn<typeof fetch>(async () =>

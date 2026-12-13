@@ -321,7 +321,12 @@ describe("public task questions tools", () => {
       claims: [
         {
           claimId: "33333333-3333-4333-8333-333333333333",
-          ...(claimedAt ? { claimedAt } : {}),
+          ...(claimedAt
+            ? {
+                claimedAt,
+                closure: { code: "claimant_paid", message: "This wallet was already paid." },
+              }
+            : {}),
           claimant: "0x2222222222222222222222222222222222222222",
           proof: [{ preset: "text", value: "phantom_alice" }],
           checker: { status: "queued" },

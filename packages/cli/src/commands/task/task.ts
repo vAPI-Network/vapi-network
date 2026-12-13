@@ -1832,6 +1832,19 @@ function questionLines(question: TaskQuestion): string[] {
   return lines;
 }
 
+function poolClaimPayout(claim: PoolClaimsResponse["claims"][number]): string {
+  const { confirmedPayout, closure } = claim;
+  if (confirmedPayout)
+    return `paid $${formatBaseUnitsUsd(confirmedPayout.net)} USDC (${terminalText(confirmedPayout.txHash, "label")})`;
+  if (closure == null) return "unpaid";
+  // A wallet may have been paid without a receipt attributable to this proof.
+  // Never echo a hosted closure message in terminal output.
+  if (typeof closure !== "object" || !("code" in closure)) return "status unknown";
+  if (closure.code === "claimant_paid") return "wallet already paid in this pool";
+  if (closure.code === "pool_closed") return "pool closed";
+  return "claim closed";
+}
+
 function poolClaimLines(result: PoolClaimsResponse): string[] {
   if (result.claims.length === 0) return ["No claims yet."];
   return [
@@ -1843,9 +1856,7 @@ function poolClaimLines(result: PoolClaimsResponse): string[] {
         ? ` (${terminalText(claim.checker.reason, "label")})`
         : "";
       const checker = `checker ${terminalText(claim.checker.status, "label")}${reason}`;
-      const payout = claim.confirmedPayout
-        ? `paid $${formatBaseUnitsUsd(claim.confirmedPayout.net)} USDC (${terminalText(claim.confirmedPayout.txHash, "label")})`
-        : "unpaid";
+      const payout = poolClaimPayout(claim);
       const claimed = claim.claimedAt ? new Date(claim.claimedAt).toISOString() : "unknown";
       return `${claim.claimId} · ${claim.claimant} · ${proof} · claimed: ${claimed} · ${checker} · ${payout}`;
     }),

@@ -106,7 +106,12 @@ case "$step" in
     : "${POSTER_ACCOUNT:?Set POSTER_ACCOUNT to the poster wallet name}"
     # shellcheck disable=SC2016 # $explorer is a jq variable that run() sets.
     run "$POSTER_ACCOUNT" '(.claims[] | "\(.claimant) · checker \(.checker.status) · " +
-        (if .confirmedPayout then "paid \($explorer)/tx/\(.confirmedPayout.txHash)" else "not paid" end)),
+        (if .confirmedPayout then "paid \($explorer)/tx/\(.confirmedPayout.txHash)"
+         elif .closure == null then "not paid"
+         elif (.closure | type) != "object" then "status unknown"
+         elif .closure.code == "claimant_paid" then "wallet already paid in this pool"
+         elif .closure.code == "pool_closed" then "pool closed"
+         else "claim closed" end)),
       (if (.claims | length) == 0 then "No claims yet." else empty end)' \
       pool-claims "$1"
     ;;

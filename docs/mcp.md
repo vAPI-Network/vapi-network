@@ -356,6 +356,11 @@ caps through `accounts.caps` applies to the next payment in the active run.
 
 `tasks.post` accepts optional `claimsCloseAt` for `shape: "pool"`. Pass a duration such as `48h` or a UTC ISO-8601 timestamp ending in `Z` with up to three fractional digits. The cutoff must be in the future and earlier than the payout deadline rounded down to whole seconds. It stops new claims while leaving time to review and pay claims already recorded. Pools without a cutoff keep their existing behavior. The poster can still close the pool early.
 
+`tasks.pool-claims` preserves `closure` when the server provides it. A null
+`confirmedPayout` with `closure.code` of `claimant_paid` means this wallet was
+already paid. Do not offer payment for that claim or for a closed pool
+(`pool_closed`).
+
 `tasks.pool-claims` includes `claimedAt`, the UTC time vAPI recorded the claim. The time of the referred action must come from other evidence. Older servers without an admission time yield `claimedAt: null`.
 
 As the pool poster, call `tasks.pool-allowlist` or `tasks.pool-invites` to read. Pass `addresses` to replace the whole list, including an empty array to clear it, or pass `count` from 1 to 5,000 to create private bearer codes. Both tools sign nothing and move no money. When the invite creation outcome is uncertain, call `tasks.pool-invites` with the returned `retryArgs`. The `idempotencyKey` must be a UUID and requires `count`.
