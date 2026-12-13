@@ -3,6 +3,7 @@ import { createPublicFetch } from "@vapi-network/core";
 import {
   createTasksClient,
   parseTasksRefusal,
+  readTasksHttpError,
   tasksHttpError,
   TasksClientError,
   taskReadResponseSchema,
@@ -42,16 +43,15 @@ export function createHostedTasksClient(options: TasksClientOptions): TasksClien
         signal,
         redirect: "manual",
       });
+      if (!response.ok)
+        throw await readTasksHttpError(response, {
+          signal,
+          callerSignal: call.signal,
+          idempotentWrite: call.idempotencyKey !== undefined,
+          headers,
+        });
       const raw = await response.text();
       signal.throwIfAborted();
-      if (!response.ok)
-        throw tasksHttpError(
-          response.status,
-          parseTasksRefusal(raw),
-          response.statusText || undefined,
-          response.headers.get("Retry-After") ?? undefined,
-          { bearerToken: headers.get("Authorization")?.slice("Bearer ".length) },
-        );
       let value: unknown;
       try {
         value = JSON.parse(raw);

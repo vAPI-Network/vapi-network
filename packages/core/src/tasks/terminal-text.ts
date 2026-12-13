@@ -13,3 +13,12 @@ export function terminalText(text: string, field: "body" | "label" = "body"): st
   );
   return field === "label" && /[·:()"]/u.test(text) ? escaped : escaped.slice(1, -1);
 }
+
+/**
+ * Error text made safe for a terminal. Control, line separator and bidi characters are escaped
+ * as in `terminalText`; quotes and backslashes stay as received, because the message is also a
+ * JSON field. Applying it to its own output changes nothing.
+ */
+export function terminalSafeMessage(text: string): string {
+  return terminalText(text).replace(/\\(["\\])/gu, "$1");
+}

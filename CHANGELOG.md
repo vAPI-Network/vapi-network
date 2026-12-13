@@ -20,6 +20,7 @@ sentence under it is the summary shown on the
 
 - `vapi task show`, SDK `showTask` and MCP `tasks.show` read a task whose next action is `cancel-offer` (a funded task past its award cutoff) or `pick_winners` (a bounty in judging). They failed with an invalid-response error before. A next action that vAPI adds later reads as `nextAction: null` and no longer fails the read.
 - `vapi task pending` and `tasks.pending` list the poster's `cancel-offer` entry for an expired funded task. `vapi task show` says when a task expired and gives the poster the refund command. Order views type `taskExpired` as `unfunded` or `funded`.
+- Tasks keeps the HTTP status when a hosted read cannot read an error body. Tasks error messages escape terminal controls, and Tasks omits bearer tokens echoed in retry hints and suggested parent order commands. The error for a missing public task route no longer carries the hosted error code.
 
 ## 0.20.0 - 2026-12-12
 

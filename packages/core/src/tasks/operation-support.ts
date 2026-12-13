@@ -28,7 +28,7 @@ import {
 import type { PendingTransactions } from "./pending-transactions.js";
 import { parseFeeBp, taskMoney, type TaskMoney } from "./money.js";
 import { safeTaskRetryAfter } from "./retry-after.js";
-import { terminalText } from "./terminal-text.js";
+import { terminalSafeMessage } from "./terminal-text.js";
 import { TaskInputError, TaskOperationError } from "./task-errors.js";
 import {
   boardQuerySchema,
@@ -104,7 +104,9 @@ export function publicNotFoundFetch(fetchImpl: typeof fetch, baseUrl: string): t
     const { code, message } = parseTasksRefusal(raw);
     if (isMissingTaskEntity(code, message)) return response;
     await response.body?.cancel();
-    throw new TasksClientError("http", "The public task route is unavailable.", 404, code);
+    // The hosted code is not passed on: a missing route has nothing to say beyond its status, and
+    // the code could echo the caller's bearer.
+    throw new TasksClientError("http", "The public task route is unavailable.", 404);
   };
 }
 
@@ -224,9 +226,8 @@ export async function taskRequest<T>(
         );
       throw new TaskOperationError(
         refusal.serverCode ?? (refusal.status ? `http_${refusal.status}` : refusal.code),
-        route === "setShare" && refusal.status !== 403
-          ? terminalText(refusal.message)
-          : refusal.message,
+        // A client supplied by the caller raises its own errors; the HTTP ones are already safe.
+        terminalSafeMessage(refusal.message),
         undefined,
         taskRetryDetails(refusal.retryAfter, chainOutcome),
       );

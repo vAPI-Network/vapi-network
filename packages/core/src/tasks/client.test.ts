@@ -1113,6 +1113,60 @@ describe("public task questions", () => {
 });
 
 describe("tasks client errors and transport safety", () => {
+  it.each([401, 403, 502])("withholds a bearer in the HTTP %i reason phrase", async (status) => {
+    const fetch = recordedFetch(
+      new Response(null, { status, statusText: "Echo: tasks-secret" }),
+    ).fetch;
+    const client = createTasksClient({
+      baseUrl: "https://tasks.example",
+      fetch,
+      token: "tasks-secret\n",
+    });
+    await expect(client.getOrder(ID)).rejects.toMatchObject({ status, message: `HTTP ${status}` });
+  });
+
+  it.each(["read", "coded probe", "uncoded probe"])(
+    "drops an echoed numeric token even in a valid Retry-After (%s)",
+    async (kind) => {
+      const token = "86400";
+      const status = kind === "read" ? 429 : 403;
+      const body = kind === "uncoded probe" ? {} : { code: "busy" };
+      const fetch = recordedFetch(json(body, { status, headers: { "Retry-After": token } })).fetch;
+      const client = createTasksClient({ baseUrl: "https://tasks.example", fetch, token });
+      const request = kind === "read" ? client.getOrder(ID) : client.fundingChallenge(ID);
+      await expect(request).rejects.toMatchObject({ status, retryAfter: undefined });
+    },
+  );
+
+  it.each([
+    ["0.001", "0.001"],
+    ["060", "060"],
+    ["Thu, 08 Oct 2026 12:01:00 GMT", "Thu, 08 Oct 2026 12:01:00 GMT"],
+    ["unsafe\u001b[0m", undefined],
+  ])("keeps only usable retry hints on the client error for %j", (hint, expected) => {
+    expect(tasksHttpError(409, parseTasksRefusal(""), undefined, hint).retryAfter).toBe(expected);
+  });
+
+  it.each([
+    [
+      422,
+      JSON.stringify({ message: "Denied.\n\u001b\u202e" }),
+      "",
+      String.raw`Denied.\n\u001b\u202e`,
+    ],
+    [502, "Denied.\u001b\u202e", "", String.raw`Denied.\u001b\u202e`],
+    [503, "", "Unavailable\u009b", String.raw`Unavailable\u009b`],
+    [500, JSON.stringify({ error: "Bearer other-credential" }), "", "HTTP 500"],
+    [409, JSON.stringify({ message: "x".repeat(301) }), "", "x".repeat(300)],
+  ] as const)(
+    "bounds and escapes hosted text on HTTP %i",
+    async (status, body, statusText, message) => {
+      const fetch = recordedFetch(new Response(body, { status, statusText })).fetch;
+      const client = createTasksClient({ baseUrl: "https://tasks.example", fetch });
+      await expect(client.getOrder(ID)).rejects.toMatchObject({ status, message });
+    },
+  );
+
   it.each([
     ["exact token in the message", 422, "secret-token", { message: "Echo: secret-token" }],
     ["token configured with a newline", 422, "secret-token\n", { message: "Echo: secret-token" }],

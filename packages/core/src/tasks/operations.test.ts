@@ -25,6 +25,7 @@ import {
   taskStatus,
   submitTask,
 } from "./operations.js";
+import { publicNotFoundFetch } from "./operation-support.js";
 import { missingTasksChain, TasksChainUnavailableError, type TasksChain } from "./chain-port.js";
 import { createTasksClient, TasksClientError, type TasksClient } from "./client.js";
 import { safeTasksChainError } from "./chain-error.js";
@@ -1833,12 +1834,12 @@ describe("claimPoolTask", () => {
 });
 
 describe("shareTask", () => {
-  const applyShare = (response: Response, publicShare = false) =>
+  const applyShare = (response: Response, publicShare = false, token = "poster-token") =>
     shareTask(
       {
         client: createTasksClient({
           baseUrl: "https://tasks.example",
-          token: "poster-token",
+          token,
           fetch: async () => response,
         }),
         chain: missingTasksChain,
@@ -1874,6 +1875,139 @@ describe("shareTask", () => {
       code: "share_on_child_order",
       message: `The share setting lives on the parent order ${ESCROW}. Run vapi task share ${ESCROW} ${flag}.`,
       details: { parentOrderId: ESCROW },
+    });
+  });
+
+  it.each([
+    { code: "share_on_child_order", parentOrderId: ESCROW },
+    { error: { code: "share_on_child_order", parentOrderId: ESCROW } },
+  ])("omits a UUID bearer from the suggested share command and details", async (body) => {
+    await expect(
+      applyShare(Response.json(body, { status: 409 }), true, ESCROW),
+    ).rejects.toMatchObject({
+      code: "share_on_child_order",
+      message: "The share setting lives on the parent order.",
+      details: undefined,
+    });
+  });
+
+  it("keeps the quotes and backslashes of a hosted message as received", async () => {
+    const message = 'Use "public" from C:\\repo';
+    await expect(
+      applyShare(Response.json({ code: "share_refused", message }, { status: 409 })),
+    ).rejects.toMatchObject({ code: "share_refused", message });
+  });
+
+  it("escapes terminal controls in a refusal that an adapter raises itself", async () => {
+    const refuse = async () => {
+      throw new TasksClientError("http", "Refused\n\u001b[2Jnow\u202e", 422, "share_refused");
+    };
+    await expect(
+      shareTask(
+        {
+          client: { setShare: refuse } as unknown as TasksClient,
+          chain: missingTasksChain,
+          baseUrl: "https://tasks.example",
+          randomUUID: () => KEY,
+          signInHint: "Run vapi login.",
+        },
+        { id: ORDER, public: true },
+      ),
+    ).rejects.toMatchObject({
+      code: "share_refused",
+      message: "Refused\\n\\u001b[2Jnow\\u202e",
+    });
+  });
+
+  it("never passes a missing public route's hosted code on and sends the call unchanged", async () => {
+    const token = "c2VjcmV0LXRva2VuLXZhbHVlLTAwMDE";
+    const init: RequestInit = { method: "GET", headers: { Authorization: `Bearer ${token}` } };
+    const sent: unknown[] = [];
+    const refuse = (code: string) =>
+      publicNotFoundFetch(async (input, given) => {
+        sent.push(input, given);
+        return Response.json({ code }, { status: 404 });
+      }, "https://tasks.example")("https://tasks.example/api/tasks/readiness", init).catch(
+        (error: unknown) => error,
+      );
+
+    for (const code of [token, "route_gone"]) {
+      const refused = await refuse(code);
+      expect(refused).toBeInstanceOf(TasksClientError);
+      expect(refused).toMatchObject({
+        status: 404,
+        message: "The public task route is unavailable.",
+        serverCode: undefined,
+      });
+      expect(JSON.stringify({ ...(refused as TasksClientError) })).not.toContain(code);
+    }
+    // The request and its options reach the fetch implementation as the caller passed them.
+    expect(sent).toEqual([
+      "https://tasks.example/api/tasks/readiness",
+      init,
+      "https://tasks.example/api/tasks/readiness",
+      init,
+    ]);
+    expect(sent[1]).toBe(init);
+  });
+
+  it("withholds a retry delay that is a numeric bearer written with leading zeros", async () => {
+    const response = () =>
+      Response.json(
+        { code: "share_refused", message: "Try later." },
+        { status: 422, headers: { "Retry-After": "0120" } },
+      );
+
+    const atClient = await createTasksClient({
+      baseUrl: "https://tasks.example",
+      token: "120",
+      fetch: async () => response(),
+    }).setShare!(ORDER, { public: true }).catch((error: unknown) => error);
+    expect(atClient).toMatchObject({ status: 422, retryAfter: undefined });
+    const atOperation = await applyShare(response(), true, "120").catch((error: unknown) => error);
+    expect(atOperation).toMatchObject({ code: "share_refused" });
+    expect(JSON.stringify((atOperation as TaskOperationError).details ?? {})).not.toContain("120");
+    // The same delay is kept for any other bearer.
+    await expect(applyShare(response(), true, "poster-token")).rejects.toMatchObject({
+      details: { retryAfter: "120" },
+    });
+  });
+
+  it("keeps a retry delay and a parent ID that only contain a short bearer", async () => {
+    const parentOrderId = "22222222-2222-4222-8222-222222222222";
+    const response = () =>
+      Response.json(
+        { code: "share_on_child_order", parentOrderId },
+        { status: 409, headers: { "Retry-After": "120" } },
+      );
+
+    await expect(applyShare(response(), true, "2")).rejects.toMatchObject({
+      code: "share_on_child_order",
+      message: expect.stringContaining(parentOrderId),
+      details: { parentOrderId },
+    });
+    await expect(
+      createTasksClient({
+        baseUrl: "https://tasks.example",
+        token: "2",
+        fetch: async () => response(),
+      }).setShare!(ORDER, { public: true }),
+    ).rejects.toMatchObject({ retryAfter: "120", parentOrderId });
+  });
+
+  it("cuts a long refusal without splitting a character, the same at both layers", async () => {
+    // Escaping the newline moves the emoji onto the 300-unit boundary.
+    const message = `\n${"x".repeat(297)}\u{1f600}tail`;
+    const response = () => Response.json({ code: "share_refused", message }, { status: 422 });
+    const atClient = await createTasksClient({
+      baseUrl: "https://tasks.example",
+      token: "poster-token",
+      fetch: async () => response(),
+    }).setShare!(ORDER, { public: true }).catch((error: unknown) => error);
+
+    expect(atClient).toMatchObject({ message: `\\n${"x".repeat(297)}` });
+    await expect(applyShare(response())).rejects.toMatchObject({
+      message: (atClient as Error).message,
     });
   });
 
