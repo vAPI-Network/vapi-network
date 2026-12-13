@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
+import { dirname } from "node:path";
 
 import { z } from "zod";
 
@@ -97,6 +98,7 @@ export function fileSecretStore(options: { path: string; env?: NodeJS.ProcessEnv
     available: true,
     platform: process.platform,
     description: "the encrypted vAPI secrets file",
+    lockDirectory: dirname(options.path),
     get,
     async has(name) {
       return (await get(name)) !== undefined;

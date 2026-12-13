@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, win32 } from "node:path";
 
 import { getVapiPaths } from "../config.js";
@@ -91,6 +92,8 @@ export type SecretStoreOptions = {
   env?: NodeJS.ProcessEnv | undefined;
   /** Whether a binary is on this machine; decides `available`. Defaults to an `existsSync` / PATH scan. */
   installed?: ((file: string) => boolean) | undefined;
+  /** Overrides the shared directory for OS secret-store locks. */
+  lockDirectory?: string;
 };
 
 // Core can appear in more than one self-contained package bundle.
@@ -125,6 +128,9 @@ export function secretStore(options: SecretStoreOptions = {}): SecretStore {
     get description() {
       return resolve().description;
     },
+    get lockDirectory() {
+      return resolve().lockDirectory;
+    },
     get: async (name) => await resolve().get(name),
     has: async (name) => await resolve().has(name),
     set: async (name, value) => await resolve().set(name, value),
@@ -158,9 +164,12 @@ export function osSecretStore(options: SecretStoreOptions = {}): SecretStore {
     options.run ?? (async (file, args, input) => await spawnRunner(platform, file, args, input));
   const env = options.env ?? process.env;
   const installed = options.installed ?? ((file: string) => binaryInstalled(file, env));
-  if (platform === "darwin") return keychainStore(platform, run);
-  if (platform === "win32") return windowsDataProtectionStore(platform, run, env, installed);
-  if (platform === "linux") return libsecretStore(platform, run, installed);
+  const lockDirectory = options.lockDirectory ?? join(homedir(), ".vapi", "locks");
+  if (platform === "darwin") return { ...keychainStore(platform, run), lockDirectory };
+  if (platform === "win32") {
+    return { ...windowsDataProtectionStore(platform, run, env, installed), lockDirectory };
+  }
+  if (platform === "linux") return { ...libsecretStore(platform, run, installed), lockDirectory };
   return unsupportedStore(platform);
 }
 
@@ -169,12 +178,16 @@ export function osSecretStore(options: SecretStoreOptions = {}): SecretStore {
  * its credentials rather than reading them from the OS. It never runs a
  * binary and forgets everything when the process ends.
  */
-export function memorySecretStore(initial: Record<string, string> = {}): SecretStore {
+export function memorySecretStore(
+  initial: Record<string, string> = {},
+  options: { lockDirectory?: string } = {},
+): SecretStore {
   const entries = new Map<string, string>(Object.entries(initial));
   return {
     available: true,
     platform: process.platform,
     description: "an in-memory store",
+    lockDirectory: options.lockDirectory,
     async get(name) {
       return entries.get(name);
     },

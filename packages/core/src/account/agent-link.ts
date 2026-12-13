@@ -1,16 +1,17 @@
-import { createHash } from "node:crypto";
-import { mkdir, open, stat, unlink } from "node:fs/promises";
+import { createHash, hkdfSync, randomBytes } from "node:crypto";
+import { mkdir, open, readFile, stat, unlink } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { createSiweMessage } from "viem/siwe";
 
-import { FileLockedError } from "../atomic-file.js";
+import { FileLockedError, writeJsonAtomic } from "../atomic-file.js";
 import { appendAudit } from "../audit.js";
-import { isAlreadyExists } from "../errno.js";
+import { hasErrorCode, isAlreadyExists, isMissingFile } from "../errno.js";
 import { discardBody, readBoundedBytes } from "../http-response.js";
 import { DEVICE_NAME_PATTERN } from "../wallet/device.js";
+import { decryptWithKey, encryptWithKey } from "../wallet/keystore.js";
 import { createPublicFetch, describeNetworkFailure } from "../pay/net-guard.js";
 import type { SecretStore } from "../wallet/secret-store.js";
 import type { AgentLink, WalletName, WalletStore } from "../wallet/wallet-store.js";
@@ -404,7 +405,7 @@ async function withLinkPurchaseLock<T>(
 }
 
 /**
- * Lock order: wallet → client-id → publish.
+ * Lock order: wallet → client-id → item → publish.
  * The publish lock is a leaf; acquire no other credential locks while holding it.
  * Hold it only across local reads and writes, never a network request.
  */
@@ -447,39 +448,47 @@ export async function saveAgentLink(args: {
         : { routerBaseUrl: args.result.routerBaseUrl }),
     };
 
+    const accounts = agentSecretAccounts(args.wallet);
     await withAgentCredentialLock(args.wallets, `wallet:${args.wallet}`, async () => {
-      await withCredentialPublishLock(args.wallets, args.wallet, async () => {
-        await args.wallets.reload();
-        const previousLink = args.wallets.entry(args.wallet)?.link;
-        const accounts = agentSecretAccounts(args.wallet);
-        const previousSecrets = await readSecretSnapshot(args.secrets, accounts);
+      const item = await agentTokenItem(args, accounts.tokens);
+      await withCredentialLockFile(item.lockPath, async () => {
+        await withCredentialPublishLock(args.wallets, args.wallet, async () => {
+          await args.wallets.reload();
+          const previousLink = args.wallets.entry(args.wallet)?.link;
+          const previousSecrets = await readSecretSnapshot(args.secrets, accounts);
 
-        try {
-          await safeSetSecret(args.secrets, accounts.tokens, JSON.stringify(args.result.tokens));
-          await writeOptionalSecret(args.secrets, accounts.routerStake, args.result.routerKey);
-          // Balance keys belong to the prior owner/link generation and are never returned here.
-          await writeOptionalSecret(args.secrets, accounts.routerBalance, undefined);
-          await args.wallets.setLink(args.wallet, link);
-        } catch (error) {
-          const secretsRestored = await restoreSecretSnapshot(
-            args.secrets,
-            accounts,
-            previousSecrets,
-          );
-          const metadataRestored = await restoreLinkMetadata(
-            args.wallets,
-            args.wallet,
-            previousLink,
-          );
-          if (!secretsRestored || !metadataRestored) {
-            // A missing link is safer than metadata that can select the wrong owner's credentials.
-            await args.wallets.clearLink(args.wallet).catch(() => undefined);
-            throw httpError(
-              "The agent link could not be stored consistently. Local link metadata was cleared; run vapi login again.",
+          try {
+            await safeSetSecret(
+              args.secrets,
+              accounts.tokens,
+              JSON.stringify({ ...args.result.tokens, clientId: link.clientId }),
             );
+            await writeOptionalSecret(args.secrets, accounts.routerStake, args.result.routerKey);
+            // Balance keys belong to the prior owner/link generation and are never returned here.
+            await writeOptionalSecret(args.secrets, accounts.routerBalance, undefined);
+            await args.wallets.setLink(args.wallet, link);
+          } catch (error) {
+            const secretsRestored = await restoreSecretSnapshot(
+              args.secrets,
+              accounts,
+              previousSecrets,
+            );
+            const metadataRestored = await restoreLinkMetadata(
+              args.wallets,
+              args.wallet,
+              previousLink,
+            );
+            if (!secretsRestored || !metadataRestored) {
+              // A missing link is safer than metadata that can select the wrong owner's credentials.
+              await args.wallets.clearLink(args.wallet).catch(() => undefined);
+              throw httpError(
+                "The agent link could not be stored consistently. Local link metadata was cleared; run vapi login again.",
+              );
+            }
+            throw error;
           }
-          throw error;
-        }
+          await clearPendingTokens(item, parseTokens(previousSecrets.tokens));
+        });
       });
     });
 
@@ -500,7 +509,7 @@ export async function agentAccessToken(args: {
   fetchImpl?: typeof fetch;
   now?: () => number;
   signal?: AbortSignal;
-  /** Upper bound for the token refresh request and response body. */
+  /** Upper bound for how long this caller waits for a refresh. */
   timeoutMs?: number;
 }): Promise<string> {
   throwIfTokenRefreshCancelled(args.signal);
@@ -562,16 +571,14 @@ export async function agentFetch(
 }
 
 /**
- * The revocation deadline spans remote requests and refresh response bodies.
- * Credential locks retain their own timeout. A caller's own `init.signal` still
- * reaches only its requests, so cancelling a request cannot drop a refreshed
- * token before it is stored.
+ * The revocation deadline spans remote requests and waiting for refreshes.
+ * The shared refresh continues under its own deadline.
  */
 async function agentFetchWithin(
   args: Parameters<typeof agentFetch>[0],
   url: string,
   init: RequestInit | undefined,
-  revocation: AbortController | undefined,
+  revocation: RevocationWait | undefined,
 ): Promise<Response> {
   const fetchImpl = args.fetchImpl ?? publicFetch;
   const signal = revocation?.signal;
@@ -647,6 +654,7 @@ export async function forgetAgentLink(args: {
       );
     let confirmed = false;
     const deadline = new AbortController();
+    const revocation: RevocationWait = { signal: deadline.signal };
     const timer = setTimeout(
       () => deadline.abort(),
       args.revocationTimeoutMs ?? AGENT_REVOCATION_TIMEOUT_MS,
@@ -657,7 +665,7 @@ export async function forgetAgentLink(args: {
         args,
         apiEndpoint(link.apiBase, "/api/agents/self"),
         { method: "DELETE", redirect: "error", signal: deadline.signal },
-        deadline,
+        revocation,
       );
       confirmed = await revocationConfirmed(response, deadline.signal);
     } catch {
@@ -666,11 +674,28 @@ export async function forgetAgentLink(args: {
       clearTimeout(timer);
     }
 
+    const accounts = agentSecretAccounts(args.wallet);
     await withAgentCredentialLock(args.wallets, `wallet:${args.wallet}`, async () => {
-      await withCredentialPublishLock(args.wallets, args.wallet, async () => {
-        await removeSecretAccounts(args.secrets, agentSecretAccounts(args.wallet));
-        await args.wallets.clearLink(args.wallet);
-      });
+      const item = await agentTokenItem(args, accounts.tokens);
+      const remove = async () =>
+        await withCredentialPublishLock(args.wallets, args.wallet, async () => {
+          const stored = parseTokens(await safeGetSecret(args.secrets, accounts.tokens));
+          if (stored?.clientId === undefined || stored.clientId === link.clientId) {
+            await removeSecretAccounts(args.secrets, accounts);
+            await clearPendingTokens(item, stored);
+          }
+          await args.wallets.clearLink(args.wallet);
+        });
+      const held = revocation.joinedRefresh
+        ? undefined
+        : refreshItemLocks.get(refreshItemLockKey(args.wallets, item));
+      if (held === undefined) await withCredentialLockFile(item.lockPath, remove);
+      else {
+        // A refresh in this home can share its item lock with logout. The publish
+        // lock serializes removal with its final write, which checks the link again.
+        held.removal = remove();
+        await held.removal;
+      }
     });
     await appendAudit(args.home ?? args.wallets.home, {
       event: "agent.unlinked",
@@ -682,36 +707,44 @@ export async function forgetAgentLink(args: {
   });
 }
 
+type RevocationWait = { signal: AbortSignal; joinedRefresh?: true };
+
 async function resolveAgentAccessToken(
   args: Parameters<typeof agentAccessToken>[0],
-  options: { rejectedAccessToken?: string; revocation?: AbortController | undefined },
+  options: { rejectedAccessToken?: string; revocation?: RevocationWait | undefined },
 ): Promise<string> {
   await args.wallets.reload();
   const link = args.wallets.entry(args.wallet)?.link;
   if (link === undefined || !args.secrets.available) throw notLinkedError();
-  const accounts = agentSecretAccounts(args.wallet);
-  const tokens = parseTokens(await safeGetSecret(args.secrets, accounts.tokens));
-  if (tokens === undefined) throw notLinkedError();
-  // Only vapi login replaces a revoked record, so it needs no lock to report.
-  if (tokens.revoked) throw new AgentLinkError("not_linked", AGENT_LINK_REVOKED_MESSAGE);
-  const now = args.now ?? Date.now;
-  if (options.rejectedAccessToken === undefined && tokens.expiresAt - 60_000 > now()) {
-    return tokens.accessToken;
+  const item = await agentTokenItem(args, agentSecretAccounts(args.wallet).tokens);
+  const state = await readAgentTokens(args.secrets, item);
+  if (
+    !state.recovery &&
+    state.paths.size === 0 &&
+    !belongsToAnotherLink(state.tokens, link.clientId)
+  ) {
+    const tokens = state.tokens;
+    if (tokens === undefined) throw notLinkedError();
+    if (tokens.revoked) throw new AgentLinkError("not_linked", AGENT_LINK_REVOKED_MESSAGE);
+    if (options.rejectedAccessToken === undefined && freshAccess(tokens, args.now ?? Date.now)) {
+      return tokens.accessToken;
+    }
   }
 
-  if (options.revocation !== undefined) {
-    return await refreshAgentTokens(args, link.clientId, options, {
-      timeoutMs: args.timeoutMs ?? AGENT_TOKEN_REFRESH_TIMEOUT_MS,
-      signal: args.signal,
-      controller: options.revocation,
-    });
-  }
-  const shared = sharedRefresh(args, link.clientId, options.rejectedAccessToken);
+  const signal = options.revocation?.signal ?? args.signal;
+  throwIfTokenRefreshCancelled(signal);
+  const shared = sharedRefresh(
+    args,
+    item,
+    link.clientId,
+    options.rejectedAccessToken,
+    options.revocation,
+  );
   return await withAgentDeadline(
     AGENT_TOKEN_REFRESH,
     args.timeoutMs ?? AGENT_TOKEN_REFRESH_TIMEOUT_MS,
     async () => await shared,
-    { signal: args.signal },
+    { signal },
   );
 }
 
@@ -725,15 +758,18 @@ const inFlightRefreshes = new Map<string, Promise<string>>();
  */
 function sharedRefresh(
   args: Parameters<typeof agentAccessToken>[0],
+  item: AgentTokenItem,
   clientId: string,
   rejectedAccessToken: string | undefined,
+  revocation?: RevocationWait,
 ): Promise<string> {
-  const key = [args.wallets.registryPath, clientId, args.wallet].join("\0");
+  const key = [refreshItemLockKey(args.wallets, item), clientId].join("\0");
   const running = inFlightRefreshes.get(key);
   if (running !== undefined) {
+    if (revocation !== undefined) revocation.joinedRefresh = true;
     const joined = running.then((token) =>
       rejectedAccessToken !== undefined && token === rejectedAccessToken
-        ? sharedRefresh(args, clientId, rejectedAccessToken)
+        ? sharedRefresh(args, item, clientId, rejectedAccessToken)
         : token,
     );
     // A caller that gave up before it waited never handles this promise.
@@ -742,9 +778,9 @@ function sharedRefresh(
   }
   const refresh: Promise<string> = refreshAgentTokens(
     args,
+    item,
     clientId,
-    rejectedAccessToken === undefined ? {} : { rejectedAccessToken },
-    { timeoutMs: AGENT_TOKEN_REFRESH_HARD_LIMIT_MS, unrefTimer: true },
+    rejectedAccessToken,
   ).finally(() => {
     // Removed before anyone sees the result, so a forced follow-up starts fresh.
     if (inFlightRefreshes.get(key) === refresh) inFlightRefreshes.delete(key);
@@ -769,48 +805,40 @@ export function isAgentTokenRequest(input: RequestInfo | URL): boolean {
 
 async function refreshAgentTokens(
   args: Parameters<typeof agentAccessToken>[0],
+  item: AgentTokenItem,
   clientId: string,
-  options: { rejectedAccessToken?: string; revocation?: AbortController | undefined },
-  deadline: {
-    timeoutMs: number;
-    signal?: AbortSignal | undefined;
-    controller?: AbortController | undefined;
-    unrefTimer?: boolean;
-  },
+  rejectedAccessToken: string | undefined,
 ): Promise<string> {
-  const revocationSignal = options.revocation?.signal;
   const now = args.now ?? Date.now;
-  return await withAgentCredentialLock(args.wallets, clientId, async () => {
-    revocationSignal?.throwIfAborted();
-    const { currentLink, currentAccounts, current } = await withCredentialPublishLock(
+  return await withRefreshItemLock(args.wallets, item, clientId, async () => {
+    const { link, state, current } = await withCredentialPublishLock(
       args.wallets,
       args.wallet,
       async () => {
         await args.wallets.reload();
-        const currentLink = args.wallets.entry(args.wallet)?.link;
-        if (currentLink === undefined) throw notLinkedError();
-        const currentAccounts = agentSecretAccounts(args.wallet);
-        const current = parseTokens(await safeGetSecret(args.secrets, currentAccounts.tokens));
+        const link = args.wallets.entry(args.wallet)?.link;
+        if (link === undefined) throw notLinkedError();
+        if (link.clientId !== clientId) throw linkChangedError();
+        const state = await readAgentTokens(args.secrets, item);
+        const current = state.tokens;
         if (current === undefined) throw notLinkedError();
-        return { currentLink, currentAccounts, current };
+        if (
+          belongsToAnotherLink(state.stored, clientId) ||
+          belongsToAnotherLink(current, clientId)
+        ) {
+          throw otherLinkError();
+        }
+        await adoptPendingTokens(args.secrets, item, state, current);
+        return { link, state, current };
       },
     );
-    // A revoked record's access token is never handed out, even when it differs
-    // from the token whose 401 forced this refresh.
     if (current.revoked) throw new AgentLinkError("not_linked", AGENT_LINK_REVOKED_MESSAGE);
     if (
-      options.rejectedAccessToken !== undefined &&
-      current.accessToken !== options.rejectedAccessToken
+      rejectedAccessToken === undefined
+        ? freshAccess(current, now)
+        : current.accessToken !== "" && current.accessToken !== rejectedAccessToken
     ) {
       return current.accessToken;
-    }
-    if (options.rejectedAccessToken === undefined && current.expiresAt - 60_000 > now()) {
-      return current.accessToken;
-    }
-    // A relink to another client landed while this waited for the old client's
-    // lock. Its tokens belong to the new client's lock; never refresh them here.
-    if (currentLink.clientId !== clientId) {
-      throw httpError("The agent link changed during the token refresh. Retry the request.");
     }
 
     const refreshToken = current.refreshToken;
@@ -818,97 +846,111 @@ async function refreshAgentTokens(
 
     const { response, payload } = await withAgentDeadline(
       AGENT_TOKEN_REFRESH,
-      deadline.timeoutMs,
+      AGENT_TOKEN_REFRESH_HARD_LIMIT_MS,
       async (signal) => {
         const response = await safeFetch(
           args.fetchImpl ?? publicFetch,
-          apiEndpoint(currentLink.apiBase, "/oauth/token"),
+          apiEndpoint(link.apiBase, "/oauth/token"),
           {
             method: "POST",
             headers: { "content-type": "application/x-www-form-urlencoded" },
             body: new URLSearchParams({
               grant_type: "refresh_token",
               refresh_token: refreshToken,
-              client_id: currentLink.clientId,
+              client_id: clientId,
             }),
             signal,
           },
         );
         return { response, payload: await responseRecord(response) };
       },
-      {
-        signal: deadline.signal,
-        controller: deadline.controller,
-        ...(deadline.unrefTimer === undefined ? {} : { unrefTimer: deadline.unrefTimer }),
-      },
+      { unrefTimer: true },
     );
     if (!response.ok) {
       if (response.status === 400 && stringField(payload, "error") === "invalid_grant") {
-        await rememberRevokedLink(args, currentAccounts.tokens, current);
+        await rememberRevokedLink(args, item, clientId, current, state, refreshToken);
         throw new AgentLinkError("not_linked", AGENT_LINK_REVOKED_MESSAGE);
       }
       throw httpError("The vAPI agent token refresh failed.");
     }
 
-    const refreshed: AgentTokens = {
-      accessToken: requiredString(payload, "access_token"),
-      refreshToken: rotatedRefreshToken(payload) ?? refreshToken,
-      expiresAt: now() + requiredNumber(payload, "expires_in") * 1_000,
-      scopes:
-        stringField(payload, "scope") === undefined
-          ? [...current.scopes]
-          : splitScopes(requiredString(payload, "scope")),
+    const rotated = rotatedRefreshToken(payload);
+    const accessToken = stringField(payload, "access_token");
+    const expiresIn = numberField(payload, "expires_in");
+    const expiresAt = expiresIn === undefined ? undefined : now() + expiresIn * 1_000;
+    const scope = stringField(payload, "scope");
+    const valid =
+      accessToken !== undefined &&
+      accessToken !== "" &&
+      expiresAt !== undefined &&
+      Number.isFinite(expiresAt) &&
+      (rotated === undefined
+        ? scope !== ""
+        : accessToken.trim() !== "" &&
+          expiresIn !== undefined &&
+          expiresIn >= 0 &&
+          Boolean(scope?.trim()));
+    if (rotated === undefined && !valid) throw invalidResponseError();
+    const refreshed: ParsedAgentTokens = {
+      accessToken: valid ? accessToken : "",
+      refreshToken: rotated ?? refreshToken,
+      expiresAt: valid ? expiresAt : 0,
+      scopes: scope && scope.trim() ? splitScopes(scope) : current.scopes,
+      clientId,
     };
-    return await withCredentialPublishLock(args.wallets, args.wallet, async () => {
-      await args.wallets.reload();
-      if (args.wallets.entry(args.wallet)?.link === undefined) throw notLinkedError();
-      // The publish lock makes this re-check and write exclusive with login and logout.
-      const stored = parseTokens(await safeGetSecret(args.secrets, currentAccounts.tokens));
-      if (
-        stored === undefined ||
-        stored.refreshToken !== refreshToken ||
-        stored.accessToken !== current.accessToken
-      ) {
-        throw notLinkedError();
-      }
-      revocationSignal?.throwIfAborted();
-      await safeSetSecret(args.secrets, currentAccounts.tokens, JSON.stringify(refreshed));
-      return refreshed.accessToken;
-    });
+
+    let checkedLink = false;
+    try {
+      await withCredentialPublishLock(args.wallets, args.wallet, async () => {
+        await args.wallets.reload();
+        checkedLink = true;
+        const latest = args.wallets.entry(args.wallet)?.link;
+        if (latest === undefined) throw notLinkedError();
+        if (latest.clientId !== clientId) throw linkChangedError();
+        const stored = parseTokens(
+          await safeGetSecret(args.secrets, item.account).catch(() => undefined),
+        );
+        if (belongsToAnotherLink(stored, clientId)) throw otherLinkError();
+        await storeRefreshedTokens(args.secrets, item, state, refreshToken, refreshed);
+      });
+    } catch (error) {
+      if (!checkedLink) await sealOrRetainTokens(item, state, refreshToken, refreshed);
+      throw error;
+    }
+    if (!valid) throw invalidResponseError();
+    return refreshed.accessToken;
   });
 }
 
-/**
- * Keeps a revoked link's answer locally: the stored pair becomes an expired,
- * non-refreshable access token, so later checks report not_linked without
- * sending the revoked refresh token again. vapi login replaces it.
- */
+/** Records invalid_grant while this refresh still holds the item lock. */
 async function rememberRevokedLink(
   args: Parameters<typeof agentAccessToken>[0],
-  account: string,
+  item: AgentTokenItem,
+  clientId: string,
   sent: ParsedAgentTokens,
+  state: AgentTokenState,
+  refreshToken: string,
 ): Promise<void> {
   await withCredentialPublishLock(args.wallets, args.wallet, async () => {
-    const stored = parseTokens(await safeGetSecret(args.secrets, account));
-    // A login or another refresh that wrote since then wins.
+    await args.wallets.reload();
+    if (args.wallets.entry(args.wallet)?.link?.clientId !== clientId) return;
+    const latest = await readAgentTokens(args.secrets, item);
     if (
-      stored === undefined ||
-      stored.refreshToken !== sent.refreshToken ||
-      stored.accessToken !== sent.accessToken
+      belongsToAnotherLink(latest.stored, clientId) ||
+      belongsToAnotherLink(latest.tokens, clientId) ||
+      latest.tokens?.refreshToken !== refreshToken ||
+      latest.tokens.accessToken !== sent.accessToken
     ) {
       return;
     }
-    await safeSetSecret(
-      args.secrets,
-      account,
-      JSON.stringify({
-        accessToken: stored.accessToken,
-        refreshable: false,
-        revoked: true,
-        expiresAt: 0,
-        scopes: stored.scopes,
-      }),
-    );
+    await storeRefreshedTokens(args.secrets, item, state, refreshToken, {
+      accessToken: sent.accessToken,
+      refreshable: false,
+      revoked: true,
+      expiresAt: 0,
+      scopes: sent.scopes,
+      clientId,
+    });
   }).catch(() => undefined);
 }
 
@@ -918,14 +960,12 @@ async function withAgentDeadline<T>(
   operation: (signal: AbortSignal) => Promise<T>,
   options: {
     signal?: AbortSignal | undefined;
-    controller?: AbortController | undefined;
     timeoutReason?: string;
     unrefTimer?: boolean;
   },
 ): Promise<T> {
   const timedOut = new Error(options.timeoutReason ?? `The ${request} timed out.`);
-  // Revocation shares its controller with the refresh so both deadlines abort the same signal.
-  const deadline = options.controller ?? new AbortController();
+  const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(timedOut), timeoutMs);
   // A stalled refresh needs to reject and release its credential locks before Node exits.
   if (options.unrefTimer) timer.unref();
@@ -1059,6 +1099,52 @@ export async function withAgentCredentialLock<T>(
   return await withCredentialLockFile(lockPath, operation);
 }
 
+type AgentTokenItem = { account: string; directory: string; key: string; lockPath: string };
+
+async function agentTokenItem(
+  args: Pick<Parameters<typeof agentAccessToken>[0], "secrets" | "wallets">,
+  account: string,
+): Promise<AgentTokenItem> {
+  const configured = args.secrets.lockDirectory;
+  const shared =
+    configured !== undefined &&
+    (await mkdir(configured, { recursive: true, mode: 0o700 }).then(
+      () => true,
+      () => false,
+    ));
+  const directory = resolve(shared ? configured : dirname(args.wallets.registryPath));
+  const key = `${directory}\0${account}`;
+  const digest = createHash("sha256").update(key).digest("hex");
+  return { account, directory, key, lockPath: join(directory, `${digest}.agent-item.lock`) };
+}
+
+const refreshItemLocks = new Map<string, { removal?: Promise<void> }>();
+
+function refreshItemLockKey(wallets: WalletStore, item: AgentTokenItem): string {
+  return `${wallets.registryPath}\0${item.key}`;
+}
+
+async function withRefreshItemLock<T>(
+  wallets: WalletStore,
+  item: AgentTokenItem,
+  clientId: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  return await withAgentCredentialLock(wallets, clientId, async () =>
+    withCredentialLockFile(item.lockPath, async () => {
+      const key = refreshItemLockKey(wallets, item);
+      const held: { removal?: Promise<void> } = {};
+      refreshItemLocks.set(key, held);
+      try {
+        return await operation();
+      } finally {
+        refreshItemLocks.delete(key);
+        await held.removal?.catch(() => undefined);
+      }
+    }),
+  );
+}
+
 async function withCredentialLockFile<T>(
   lockPath: string,
   operation: () => Promise<T>,
@@ -1123,6 +1209,8 @@ async function safeRemoveSecret(secrets: SecretStore, account: string): Promise<
 
 type ParsedAgentTokens = Omit<AgentTokens, "refreshToken"> & {
   refreshToken?: string;
+  refreshable?: false;
+  clientId?: string;
   /** vAPI answered a refresh with invalid_grant; see rememberRevokedLink. */
   revoked?: true;
 };
@@ -1137,12 +1225,15 @@ function parseTokens(value: string | undefined): ParsedAgentTokens | undefined {
   }
   if (!isRecord(parsed)) return undefined;
   const accessToken = stringField(parsed, "accessToken");
-  const refreshToken = stringField(parsed, "refreshToken");
+  const refreshToken = stringField(parsed, "refreshToken") || undefined;
+  const clientId = stringField(parsed, "clientId");
   const refreshable = parsed.refreshable;
   const expiresAt = numberField(parsed, "expiresAt");
   const scopes = parsed.scopes;
   if (
     accessToken === undefined ||
+    (accessToken === "" &&
+      (expiresAt !== 0 || (refreshToken === undefined && parsed.revoked !== true))) ||
     expiresAt === undefined ||
     !Array.isArray(scopes) ||
     scopes.some((scope) => typeof scope !== "string") ||
@@ -1152,11 +1243,217 @@ function parseTokens(value: string | undefined): ParsedAgentTokens | undefined {
   }
   return {
     accessToken,
-    ...(refreshToken === undefined ? {} : { refreshToken }),
+    ...(clientId === undefined ? {} : { clientId }),
+    ...(refreshToken === undefined ? { refreshable: false as const } : { refreshToken }),
     ...(refreshToken === undefined && parsed.revoked === true ? { revoked: true as const } : {}),
     expiresAt,
     scopes: scopes as string[],
   };
+}
+
+function freshAccess(tokens: ParsedAgentTokens, now: () => number): boolean {
+  return tokens.accessToken !== "" && tokens.expiresAt - 60_000 > now();
+}
+
+function belongsToAnotherLink(tokens: ParsedAgentTokens | undefined, clientId: string): boolean {
+  return tokens?.clientId !== undefined && tokens.clientId !== clientId;
+}
+
+function otherLinkError(): AgentLinkError {
+  return new AgentLinkError(
+    "not_linked",
+    "Your wallet name was linked to a different agent link by another vAPI home on this machine. Run vapi login here or use a different wallet name.",
+  );
+}
+
+function linkChangedError(): AgentLinkError {
+  return httpError("The agent link changed during the token refresh. Retry the request.");
+}
+
+type PendingTokens = { anchor: string; tokens: ParsedAgentTokens };
+type AgentTokenState = {
+  stored: ParsedAgentTokens | undefined;
+  tokens: ParsedAgentTokens | undefined;
+  paths: Set<string>;
+  invalidPath?: string;
+  recovery?: PendingTokens | undefined;
+};
+
+const pendingInMemory = new Map<string, PendingTokens>();
+
+function pendingPath(item: AgentTokenItem, refreshToken: string): string {
+  const digest = createHash("sha256").update(refreshToken).digest("hex").slice(0, 24);
+  return join(item.directory, "agent-pending", `${digest}.json`);
+}
+
+function pendingKey(refreshToken: string, salt: Buffer): Buffer {
+  return Buffer.from(
+    hkdfSync("sha256", refreshToken, salt, "vapi-network agent token recovery", 32),
+  );
+}
+
+async function openPendingTokens(
+  path: string,
+  refreshToken: string,
+): Promise<ParsedAgentTokens | null | undefined> {
+  let contents: string;
+  try {
+    contents = await readFile(path, "utf8");
+  } catch (error) {
+    if (isMissingFile(error) || hasErrorCode(error, "ENOTDIR")) return undefined;
+    if (hasErrorCode(error, "EISDIR")) return null;
+    throw httpError("The pending agent credentials could not be read.");
+  }
+  try {
+    const sealed: unknown = JSON.parse(contents);
+    if (!isRecord(sealed)) return null;
+    const { salt, nonce, tag, ciphertext } = sealed;
+    if (
+      typeof salt !== "string" ||
+      typeof nonce !== "string" ||
+      typeof tag !== "string" ||
+      typeof ciphertext !== "string"
+    ) {
+      return null;
+    }
+    return (
+      parseTokens(
+        decryptWithKey(pendingKey(refreshToken, Buffer.from(salt, "base64")), {
+          nonce: Buffer.from(nonce, "base64"),
+          tag: Buffer.from(tag, "base64"),
+          ciphertext: Buffer.from(ciphertext, "base64"),
+        }).toString("utf8"),
+      ) ?? null
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function readPendingTokens(
+  item: AgentTokenItem,
+  stored: ParsedAgentTokens | undefined,
+): Promise<AgentTokenState> {
+  const state: AgentTokenState = { stored, tokens: stored, paths: new Set() };
+  const remembered = pendingInMemory.get(item.key);
+  // Several rotations may be sealed before the store accepts a write. Follow the
+  // chain starting at the refresh token that is still in the store.
+  while (true) {
+    const refreshToken = state.tokens?.refreshToken;
+    if (
+      remembered !== undefined &&
+      (state.tokens === undefined || refreshToken === remembered.anchor)
+    ) {
+      state.paths.add(pendingPath(item, remembered.anchor));
+      state.tokens = remembered.tokens;
+      state.recovery = remembered;
+      break;
+    }
+    if (refreshToken === undefined) break;
+    const path = pendingPath(item, refreshToken);
+    if (state.paths.has(path)) break;
+    const tokens = await openPendingTokens(path, refreshToken);
+    if (tokens === undefined) break;
+    state.paths.add(path);
+    if (tokens === null) {
+      state.invalidPath = path;
+      break;
+    }
+    state.tokens = tokens;
+    state.recovery = { anchor: refreshToken, tokens };
+  }
+  return state;
+}
+
+async function readAgentTokens(
+  secrets: SecretStore,
+  item: AgentTokenItem,
+): Promise<AgentTokenState> {
+  const raw = await safeGetSecret(secrets, item.account).catch((error: unknown) => {
+    if (!pendingInMemory.has(item.key)) throw error;
+    return undefined;
+  });
+  return await readPendingTokens(item, parseTokens(raw));
+}
+
+async function discardPendingTokens(item: AgentTokenItem, paths: Set<string>): Promise<void> {
+  pendingInMemory.delete(item.key);
+  await Promise.all([...paths].map(async (path) => await unlink(path).catch(() => undefined)));
+  paths.clear();
+}
+
+async function clearPendingTokens(item: AgentTokenItem, stored: ParsedAgentTokens | undefined) {
+  const state = await readPendingTokens(item, stored).catch(() => undefined);
+  await discardPendingTokens(item, state?.paths ?? new Set());
+}
+
+async function adoptPendingTokens(
+  secrets: SecretStore,
+  item: AgentTokenItem,
+  state: AgentTokenState,
+  current: ParsedAgentTokens,
+): Promise<void> {
+  if (state.invalidPath !== undefined) {
+    await unlink(state.invalidPath).catch(() => undefined);
+    state.paths.delete(state.invalidPath);
+  }
+  if (state.recovery === undefined) return;
+  try {
+    await safeSetSecret(secrets, item.account, JSON.stringify(current));
+  } catch {
+    return;
+  }
+  await discardPendingTokens(item, state.paths);
+  state.recovery = undefined;
+}
+
+async function storeRefreshedTokens(
+  secrets: SecretStore,
+  item: AgentTokenItem,
+  state: AgentTokenState,
+  refreshToken: string,
+  tokens: ParsedAgentTokens,
+): Promise<void> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (attempt > 0) await delay(attempt * 5);
+    try {
+      await safeSetSecret(secrets, item.account, JSON.stringify(tokens));
+      await discardPendingTokens(item, state.paths);
+      return;
+    } catch {
+      // The refresh token was used. Keep trying to commit its replacement.
+    }
+  }
+  await sealOrRetainTokens(item, state, refreshToken, tokens);
+}
+
+async function sealOrRetainTokens(
+  item: AgentTokenItem,
+  state: AgentTokenState,
+  refreshToken: string,
+  tokens: ParsedAgentTokens,
+): Promise<void> {
+  // If the sent token was only in memory, seal to the last disk-reachable token
+  // so another process can recover even without the missing intermediate record.
+  const remembered = pendingInMemory.get(item.key);
+  const anchor =
+    state.recovery === remembered ? (remembered?.anchor ?? refreshToken) : refreshToken;
+  try {
+    const salt = randomBytes(32);
+    const sealed = encryptWithKey(pendingKey(anchor, salt), Buffer.from(JSON.stringify(tokens)));
+    await writeJsonAtomic(pendingPath(item, anchor), {
+      salt: salt.toString("base64"),
+      nonce: sealed.nonce.toString("base64"),
+      tag: sealed.tag.toString("base64"),
+      ciphertext: sealed.ciphertext.toString("base64"),
+    });
+    pendingInMemory.delete(item.key);
+  } catch {
+    pendingInMemory.set(item.key, { anchor, tokens });
+    throw httpError(
+      "The refreshed agent credentials could not be stored. The link may need vapi login.",
+    );
+  }
 }
 
 function withBearer(init: RequestInit | undefined, accessToken: string): RequestInit {

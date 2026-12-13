@@ -59,6 +59,19 @@ describe("the pinned secret store", () => {
     expect(store.description).toBe("the libsecret keyring");
   });
 
+  it("uses the same lock directory for shared OS entries and the file directory after a file pin", () => {
+    const lockDirectory = join(directory, "shared");
+    const options = { platform: "linux", lockDirectory } as const;
+    const store = secretStore({ ...options, home: directory });
+    expect(store.lockDirectory).toBe(lockDirectory);
+    expect(osSecretStore({ ...options, home: join(directory, "other") }).lockDirectory).toBe(
+      lockDirectory,
+    );
+    writeFileSync(join(directory, "secret-store.json"), JSON.stringify({ v: 1, backend: "file" }));
+    expect(store.lockDirectory).toBe(directory);
+    expect(memorySecretStore({}, { lockDirectory }).lockDirectory).toBe(lockDirectory);
+  });
+
   it("lets setup reach the OS store even when the vault is pinned to file", () => {
     writeFileSync(join(directory, "secret-store.json"), JSON.stringify({ v: 1, backend: "file" }));
     const store = osSecretStore({ platform: "linux", home: directory, installed: () => true });

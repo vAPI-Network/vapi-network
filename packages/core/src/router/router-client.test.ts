@@ -434,7 +434,11 @@ describe("Router credential publish exclusion", () => {
       expect(deps.secrets.entries[accounts.routerStake] === "sk-test-new-login-key").toBe(true);
       expect(
         deps.secrets.entries[accounts.tokens] ===
-          JSON.stringify({ ...tokens(), accessToken: "test-new-login-access-token" }),
+          JSON.stringify({
+            ...tokens(),
+            accessToken: "test-new-login-access-token",
+            clientId: publishedLink.clientId,
+          }),
       ).toBe(true);
       expect(deps.secrets.entries[accounts.routerBalance] === undefined).toBe(true);
       expect(rotationSetLink).not.toHaveBeenCalled();

@@ -4,6 +4,8 @@ export type SecretStore = {
   platform: NodeJS.Platform;
   /** How to name this store to a person, such as "the macOS Keychain". */
   description: string;
+  /** Where cross-process locks for this store's entries live, shared by every vAPI home that sees those entries. */
+  lockDirectory?: string;
   /** The stored passphrase of a wallet, or undefined when there is none. */
   get(name: string): Promise<string | undefined>;
   /** Whether a wallet has a stored passphrase, without reading the secret. */

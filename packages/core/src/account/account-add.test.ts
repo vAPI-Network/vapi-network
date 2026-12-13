@@ -536,9 +536,10 @@ describe("addAccount", () => {
     await expect(result.completion).resolves.toEqual({ linked: true, owner: OWNER });
     await store.reload();
     expect(store.entry("research")?.link).toMatchObject({ owner: OWNER, label: "research" });
-    expect(JSON.parse(secrets.entries[agentSecretAccounts("research").tokens]!)).toEqual(
-      linkResult().tokens,
-    );
+    expect(JSON.parse(secrets.entries[agentSecretAccounts("research").tokens]!)).toEqual({
+      ...linkResult().tokens,
+      clientId: deviceStart().clientId,
+    });
   });
 
   it("passes session cancellation to background polling", async () => {

@@ -12,6 +12,11 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Fixed
+
+- Agent token refresh keeps a rotated pair through transient secret-store failures and can recover it from an encrypted local file. MCP sessions and CLI commands reuse rotations across vAPI homes that share a secret store. If another home linked that wallet name to a different agent, run `vapi login` in the current home or use a different wallet name.
+- The `vapi logout` revocation deadline stops waiting for an agent token refresh while the request continues. Local logout still prevents its late response from restoring removed credentials.
+
 ## 0.21.0 - 2026-12-13
 
 Award consent signing accepts a consent that lasts up to 24 hours, `vapi task show` reads funded and expired tasks again, next actions vAPI adds later no longer fail a task read, and Tasks error output no longer echoes the caller's bearer.
