@@ -836,7 +836,10 @@ export async function isV2FundingAuthorizationExpiredUnused(
   );
 }
 
-/** vAPI issues award consent for up to 24 hours, never past the award cutoff. */
+/**
+ * The longest award consent vAPI issues to any caller (24 hours, to website sessions),
+ * never past the award cutoff. Bearer callers get a shorter one today.
+ */
 const AWARD_CONSENT_MAX_SECONDS = 86_400n;
 /** vAPI issues split consent for 30 minutes; one hour keeps room for clock differences. */
 const SPLIT_CONSENT_MAX_SECONDS = 3_600n;

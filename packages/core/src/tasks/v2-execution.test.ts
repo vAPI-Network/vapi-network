@@ -1194,7 +1194,7 @@ describe("hosted EIP-712 consent", () => {
       };
     }
 
-    it("signs an award consent the service issued for 24 hours", async () => {
+    it("signs an award consent that lasts 24 hours", async () => {
       const { f, run } = await withExpiry(NOW_SECONDS + 86_400n);
       await expect(run()).resolves.toMatchObject({ ok: true, kind: "consent" });
       expect(f.typedSign).toHaveBeenCalledOnce();
