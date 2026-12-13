@@ -12,9 +12,17 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Breaking
+
+- Custom implementations of `TasksClientV2` must now provide `hire`. Clients
+  returned by `createTasksClient()` include it automatically. The base
+  `TasksClient` interface keeps it optional.
+
 ### Added
 
 - On servers that support package hiring, `vapi task hire`, `tasks.hire` and SDK `hireTask` create an invited task or save a draft for the account owner. Funding remains a separate step.
+- The SDK exports `hireInputSchema` for validating package selections and
+  includes `hire` in `TASKS_CLIENT_VERBS`.
 
 ## 0.21.1 - 2026-12-14
 

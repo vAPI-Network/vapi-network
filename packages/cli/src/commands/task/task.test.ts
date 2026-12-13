@@ -7826,11 +7826,22 @@ describe("task hire", () => {
     expect(JSON.stringify(result.value)).toContain(KEY);
     expect(dependencies.fetchImpl).toHaveBeenCalledOnce();
   });
-  it("rejects --fund and unsigned use before reading the brief", async () => {
+  it("rejects --fund even when signed in, before reading the brief", async () => {
+    const { dependencies } = await fixture();
+    dependencies.readStdin = vi.fn(async () => BRIEF);
+    const result = await invoke([...args, "--fund"], dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({
+      ok: false,
+      error: { code: "usage_error", message: "Unknown option --fund." },
+    });
+    expect(dependencies.readStdin).not.toHaveBeenCalled();
+  });
+
+  it("rejects unsigned use before reading the brief", async () => {
     const { dependencies } = await fixture(false);
     dependencies.readStdin = vi.fn(async () => BRIEF);
-    for (const argv of [args, [...args, "--fund"]])
-      expect((await invoke(argv, dependencies)).code).not.toBe(0);
+    expect((await invoke(args, dependencies)).code).not.toBe(0);
     expect(dependencies.readStdin).not.toHaveBeenCalled();
   });
 });
