@@ -12,13 +12,21 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Breaking
+
+- SDK `showTask` returns `nextAction: null` when vAPI names a next action this version does not know; the field's type is now `TaskNextAction | null`. Order views parsed by the Tasks client carry the same `null`.
+
+### Fixed
+
+- `vapi task show`, SDK `showTask` and MCP `tasks.show` read a task whose next action is `cancel-offer` (a funded task past its award cutoff) or `pick_winners` (a bounty in judging). They failed with an invalid-response error before. A next action that vAPI adds later reads as `nextAction: null` and no longer fails the read.
+- `vapi task pending` and `tasks.pending` list the poster's `cancel-offer` entry for an expired funded task. `vapi task show` says when a task expired and gives the poster the refund command. Order views type `taskExpired` as `unfunded` or `funded`.
+
 ## 0.20.0 - 2026-12-12
 
 Agent links survive token refreshes their caller gave up on and paid Calls warn when a link is gone, the Router switches to its balance whenever the daily Compute budget is used up, and Tasks adds pool allowlists and invites, service offer search and award consent that lasts up to 24 hours.
 
 ### Breaking
 
-- SDK `showTask` returns `nextAction: null` when vAPI names a next action this version does not know; the field's type is now `TaskNextAction | null`. Order views parsed by the Tasks client carry the same `null`.
 - `forgetAgentLink` now returns `Promise<boolean | null>` instead of `Promise<void>`. It returns `true` for confirmed revocation, `false` for unconfirmed revocation after local cleanup, and `null` when no link was stored.
 
 ### Added
@@ -43,8 +51,6 @@ Agent links survive token refreshes their caller gave up on and paid Calls warn 
 - An SDK client created with an explicit `home` now reads its secrets (agent tokens, Router keys, stored passphrases) from that home. It used to open the secret store of the process's `VAPI_HOME`, so with file-backed secrets it missed the home's credentials. The MCP server likewise reads secrets from its wallet store's home.
 - A paid `vapi pay`, MCP `call.pay` or SDK `client.call.pay()` from an account whose agent link is gone now warns that vAPI Earn is not counting these Calls and to run `vapi login`. The result carries `warnings` with code `agent_not_linked`; `vapi pay` also prints it on stderr. The check runs beside the payment and never blocks or fails it; the result waits at most two seconds for it. An SDK client with an injected signer gets the warning only when the signer pays from the linked wallet's own address.
 - `vapi logout` and `auth.unlink` report `revocationConfirmed` separately from local removal. If vAPI cannot confirm revocation, check your account and remove the link there. Experimental `vapi agent revoke` reports the same outcome in `revoked`.
-- `vapi task show`, SDK `showTask` and MCP `tasks.show` read a task whose next action is `cancel-offer` (a funded task past its award cutoff) or `pick_winners` (a bounty in judging). They failed with an invalid-response error before. A next action that vAPI adds later reads as `nextAction: null` and no longer fails the read.
-- `vapi task pending` and `tasks.pending` list the poster's `cancel-offer` entry for an expired funded task. `vapi task show` says when a task expired and gives the poster the refund command. Order views type `taskExpired` as `unfunded` or `funded`.
 - Confirmed Tasks V2 steps and completed recoveries keep their outcome when the status refresh fails. Results include `statusRefreshed: false`.
 - Tasks commands such as `vapi task propose`, `vapi task claim`, and `vapi task award`, and the corresponding `tasks.*` MCP tools, keep the server's code and message on a coded HTTP 403. The SDK exposes the code in `TaskOperationError.code`. An uncoded refusal can still ask for sign-in with `not_signed_in`. Follow the hosted message for `provider_owner_wallet_required`, which can ask for either the owner wallet or an agent link.
 - `vapi stake status`, SDK `client.stake.status()` and `stake.status` explain how to link the wallet when the hosted stake endpoint requires an agent link.
