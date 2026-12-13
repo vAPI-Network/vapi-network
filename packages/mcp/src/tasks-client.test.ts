@@ -69,6 +69,43 @@ describe("hosted Tasks views and preparation", () => {
     });
     expect(recorder.requests[0]!.headers.get("authorization")).toBe("Bearer token");
   });
+  it("reads the lifecycle of a funded task, whose milestones vAPI keys by escrow index", async () => {
+    // vAPI projects a task with an indexed escrow from chain state: milestones carry
+    // their escrow index `i` and no milestone id.
+    const lifecycle = {
+      shape: "task",
+      state: "Active",
+      substate: "Disputed",
+      milestones: [
+        {
+          i: 0,
+          status: "disputed",
+          amountBaseUnits: "30000000",
+          dueAt: "2026-10-11T12:00:00.000Z",
+          rejected: true,
+          dispute: {
+            state: "Raised",
+            raisedBy: "worker",
+            evidenceDueAt: "2026-10-12T12:00:00.000Z",
+            awaitingCounterEvidence: true,
+          },
+        },
+        { i: 1, status: "pending", amountBaseUnits: "20000000", dueAt: "2026-10-15T12:00:00.000Z" },
+      ],
+    };
+    const value = { workOrder: privateOrder, lifecycle, nextAction: { action: "none" } };
+    const recorder = recordedFetch(
+      json({ jsonrpc: "2.0", id: 1, result: { structuredContent: value } }),
+    );
+
+    const result = await createHostedTasksClient({
+      baseUrl: "https://tasks.example",
+      token: "token",
+      fetch: recorder.fetch,
+    }).show(ID);
+
+    expect(result).toEqual(value);
+  });
   it.each(["cancel-offer", "pick_winners"])(
     "reads the hosted task view when the next action is %s",
     async (action) => {

@@ -218,6 +218,21 @@ describe("audit-3 public semantics", () => {
       );
     },
   );
+  it("keeps the escrow index of a milestone that has no id", () => {
+    expect(
+      publicTaskLifecycle({
+        shape: "task",
+        state: "Active",
+        substate: "InProgress",
+        milestones: [{ i: 1, status: "pending", amountBaseUnits: "100", debug: "dropped" }],
+      }),
+    ).toEqual({
+      shape: "task",
+      state: "Active",
+      substate: "InProgress",
+      milestones: [{ i: 1, status: "pending", amountBaseUnits: "100" }],
+    });
+  });
   it("preserves cause-6 explanation in lifecycle summaries", () => {
     expect(
       publicTaskLifecycle({

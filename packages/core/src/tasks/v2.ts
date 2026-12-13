@@ -209,7 +209,12 @@ const lifecycleOutcomeFields = {
 const lifecycleMilestone = z.looseObject({
   ...milestoneShareFields,
   ...lifecycleOutcomeFields,
-  id: z.string(),
+  /**
+   * vAPI's milestone id. A task with an indexed escrow is projected from chain state, whose
+   * milestones carry only their escrow index `i` (0-based), so either may be absent.
+   */
+  id: z.string().optional(),
+  i: z.number().int().min(0).max(4).optional(),
   status: z.enum(["pending", "submitted", "released", "refunded", "disputed", "split"]),
   amountBaseUnits: amount,
   dueAt: instant.optional(),

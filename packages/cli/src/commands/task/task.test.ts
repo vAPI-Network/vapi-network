@@ -7613,6 +7613,32 @@ describe("task share cards and visibility", () => {
     },
   );
 
+  it("prints a card once when the lifecycle keys the milestone by escrow index", async () => {
+    const settled = milestoneOrder({ milestoneState: "released", resolution: "release" });
+    const milestone = settled.workOrder.milestones[0]!;
+    Object.assign(milestone, { share, shareVariants });
+    // A funded task's lifecycle comes from chain state: escrow index `i`, no milestone id.
+    const lifecycle = {
+      shape: "task" as const,
+      state: "Settled" as const,
+      milestones: [
+        {
+          i: milestone.ordinal - 1,
+          status: "released" as const,
+          amountBaseUnits: "5000000",
+          share,
+        },
+      ],
+    };
+    const { dependencies } = await fixture(
+      true,
+      fakeClient({ show: async () => ({ ...settled, lifecycle }) }),
+    );
+    const human = await invoke(["show", ID], dependencies, false);
+    expect(human.code).toBe(0);
+    expect(human.stdout.filter((line) => line === share.receiptUrl)).toHaveLength(1);
+  });
+
   it("shows cards only for resolved milestones and keeps nested JSON", async () => {
     const settled = milestoneOrder({ milestoneState: "released", resolution: "release" });
     const milestone = settled.workOrder.milestones[0]!;

@@ -999,7 +999,10 @@ async function taskCommandInner(
         for (const milestone of milestones) {
           if (milestone.state === "released" || milestone.state === "refunded") {
             const lines = taskShareLines(milestone.share);
-            if (lines.length) shown.add(milestone.id);
+            if (lines.length) {
+              shown.add(milestone.id);
+              shown.add(`#${milestone.ordinal}`);
+            }
             for (const line of lines) io.stdout(line);
           }
         }
@@ -1786,8 +1789,11 @@ function lifecycleShareLines(
   shown?: ReadonlySet<string>,
 ): string[] {
   if (lifecycle?.shape !== "task") return [];
-  return lifecycle.milestones.flatMap(({ id, status, share }) =>
-    !shown?.has(id) && (status === "released" || status === "refunded" || status === "split")
+  // A milestone projected from chain state has its escrow index `i` (0-based) instead of an id;
+  // the order lists the same milestone by its 1-based ordinal.
+  return lifecycle.milestones.flatMap(({ id, i, status, share }, position) =>
+    !shown?.has(id ?? `#${(i ?? position) + 1}`) &&
+    (status === "released" || status === "refunded" || status === "split")
       ? taskShareLines(share)
       : [],
   );

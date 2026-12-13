@@ -141,6 +141,7 @@ const milestoneStatus = z.enum([
 const baseUnits = z.string().regex(/^[0-9]{1,78}$/u);
 const shownInstant = z.iso.datetime();
 const milestoneId = z.string().max(128);
+const milestoneIndex = z.number().int().min(0).max(4);
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -164,7 +165,7 @@ function publicOutcome(source: Record<string, unknown>) {
 
 /**
  * The documented lifecycle fields (shape, state, substate, amount, due date and each
- * milestone's id, status, amount and due date). Hosted lifecycle and next-action objects are
+ * milestone's id or escrow index, status, amount and due date). Hosted lifecycle and next-action objects are
  * loose on the wire, so a nested unknown field (for example an echoed `debug` with the
  * ballot) would otherwise reach SDK results, CLI JSON and MCP results.
  */
@@ -179,6 +180,7 @@ export function publicTaskLifecycle(value: unknown): TaskLifecycle | null {
               {
                 ...publicOutcome(m),
                 ...pick(m, "id", milestoneId),
+                ...pick(m, "i", milestoneIndex),
                 ...pick(m, "status", milestoneStatus),
                 ...pick(m, "amountBaseUnits", baseUnits),
                 ...pick(m, "dueAt", shownInstant),
