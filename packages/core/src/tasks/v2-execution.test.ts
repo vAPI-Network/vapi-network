@@ -1227,7 +1227,7 @@ describe("hosted EIP-712 consent", () => {
       const read = f.rpc.readContract.getMockImplementation()!;
       f.rpc.readContract.mockImplementation(async (call) =>
         call.functionName === "MIN_WORK_TIME"
-          ? call.address.toLowerCase() === state.escrow.toLowerCase()
+          ? call.address?.toLowerCase() === state.escrow.toLowerCase()
             ? deadline - (NOW_SECONDS + 7_200n)
             : 3_600n
           : read(call),
