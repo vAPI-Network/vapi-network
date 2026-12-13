@@ -117,6 +117,7 @@ export const TASK_HELP = `Usage:
   vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--claims-close <duration|ISO>] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
   vapi task profile [--name <text> --bio <file|-> --skill <text>...] [--language <name>...] [--location <text>] [--photo <path>|--remove-photo] [--account <name>] [--json]
   vapi task offer [<offerId>] [--title <text>] [--description <file|->] [--package <tier>:<usd>:<time>:<summary>...] [--category general-digital|software-api|research-data|design-content] [--skill <tag>...] [--pause|--resume] [--account <name>] [--json]
+  vapi task hire <offerId> --package starter|standard|advanced --brief <file|-> [--title <text>] [--category general-digital|software-api|research-data|design-content] [--idempotency-key <uuid>] [--account <name>] [--json]
   vapi task propose <id> --price <usd> --duration <duration> --note <text> [--account <name>] [--json]
   vapi task submit <id> (--proof <https-url>... [--file <path>...] [--duration <dur>] | --withdraw [--proposal-id <id>] | --action commit [--proposal-id <id>] | --action withdraw) [--account <name>] [--json]
   vapi task milestone <id> --index N submit|approve|reject|finalize|close-rejected [--proof <https-url>...] [--file <path>...] [--proof-json <file>] [--note <text>] [--reason <text>] [--json]
@@ -259,6 +260,9 @@ async function taskCommandInner(
       ...(verb === "prune-reviewers" ? ["--reviewers"] : []),
       ...(verb === "reviewer-status" ? ["--address"] : []),
       ...(verb === "profile" || verb === "offer" ? TASK_PROVIDER_OPTIONS[verb].value : []),
+      ...(verb === "hire"
+        ? ["--package", "--brief", "--title", "--category", "--idempotency-key"]
+        : []),
       ...(verb === "milestone"
         ? ["--reason", "--proof", "--file", "--files", "--note", "--proof-json"]
         : []),

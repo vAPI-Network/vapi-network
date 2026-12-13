@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 
 import {
   formatBaseUnitsUsd,
+  hireInputSchema,
+  hireTask,
   isTaskUsdcAsset,
   parseOfferPackage,
   providerOfferTask,
@@ -20,7 +22,7 @@ import { signedIn, taskContext, taskOutput } from "./task-context.js";
 type Parsed = ReturnType<typeof parseArguments>;
 
 /** Provider verbs: the profile and the services a provider offers. Nothing here moves money. */
-export const TASK_PROVIDER_VERBS = ["profile", "offer"] as const;
+export const TASK_PROVIDER_VERBS = ["profile", "offer", "hire"] as const;
 
 export const TASK_PROVIDER_OPTIONS = {
   profile: {
@@ -148,6 +150,36 @@ export async function taskProviderCommand(
 
   const id = parsed.positionals[0];
   if (id !== undefined && !UUID.test(id)) throw new UsageError("<offerId> must be a UUID.");
+  if (verb === "hire") {
+    const path = parsed.one("--brief");
+    if (!id || !path || !parsed.one("--package"))
+      throw new UsageError("task hire requires an offer ID, --package and --brief.");
+    const idempotencyKey = parsed.one("--idempotency-key");
+    if (idempotencyKey !== undefined && !UUID.test(idempotencyKey))
+      throw new UsageError("--idempotency-key must be a UUID.");
+    const context = await taskContext(parsed, io, dependencies);
+    signedIn(context);
+    const selection = hireInputSchema.safeParse({
+      offerId: id,
+      packageTier: parsed.one("--package"),
+      brief: await readText(path, dependencies, readStdin),
+      title: parsed.one("--title"),
+      policyFamily: parsed.one("--category"),
+    });
+    if (!selection.success)
+      throw new UsageError(
+        `Invalid hire input at ${selection.error.issues[0]?.path.join(".") || "<root>"}.`,
+      );
+    const result = await hireTask(context, { ...selection.data, idempotencyKey });
+    taskOutput(io, json, context, verb, result, [
+      result.action === "draft_saved"
+        ? `Draft saved for the owner. Review and fund it at ${result.url}`
+        : `Invited task created. Review the terms with vapi task show ${result.workOrder.id} before funding.`,
+      "No money moved.",
+      `Idempotency key: ${result.idempotencyKey}`,
+    ]);
+    return;
+  }
   if (parsed.has("--pause") && parsed.has("--resume"))
     throw new UsageError("--pause and --resume cannot be used together.");
   const descriptionPath = parsed.one("--description");

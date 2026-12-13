@@ -7,6 +7,7 @@ export const TASKS_CLIENT_VERBS = [
   "post",
   "profile",
   "offer",
+  "hire",
   "propose",
   "submit",
   "milestone",

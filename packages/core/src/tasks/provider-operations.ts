@@ -10,6 +10,8 @@ import {
   taskRequest,
   type TaskOperationContext,
 } from "./operation-support.js";
+import { safeTaskRetryAfter } from "./retry-after.js";
+import { hireInputSchema, type HireInput } from "./hire.js";
 import { TasksClientError } from "./client.js";
 import { isTaskUsdcAsset } from "./money.js";
 import {
@@ -371,4 +373,47 @@ export async function providerOfferTask(
     ),
   );
   return { action: "created", offer: result.listing, movesMoney: false };
+}
+
+/** Create an invited order or an owner draft. Funding always needs a separate decision. */
+export async function hireTask(
+  context: Pick<TaskOperationContext, "client" | "randomUUID" | "signInHint">,
+  input: HireInput & { idempotencyKey?: string },
+) {
+  const { idempotencyKey = context.randomUUID(), ...values } = input;
+  const selection = hireInputSchema.safeParse(values);
+  if (!selection.success)
+    throw new TaskInputError(
+      `Invalid hire input at ${selection.error.issues[0]?.path.join(".") || "<root>"}.`,
+    );
+  return taskRequest(
+    "hire",
+    "hire",
+    async () => {
+      try {
+        const result = await requireTaskMethod(context.client, "hire")(selection.data, {
+          idempotencyKey,
+        });
+        return { ...result, idempotencyKey, movesMoney: false as const };
+      } catch (error) {
+        if (
+          error instanceof TasksClientError &&
+          (error.code === "network" ||
+            error.code === "timeout" ||
+            error.code === "invalid_response" ||
+            (error.status ?? 0) >= 500)
+        ) {
+          const retryAfter = safeTaskRetryAfter(error.retryAfter);
+          throw new TaskOperationError(
+            error.serverCode ?? (error.code === "http" ? `http_${error.status}` : error.code),
+            `Could not confirm the hire. Retry with the same package, brief, options and idempotency key ${idempotencyKey}.`,
+            undefined,
+            { idempotencyKey, ...(retryAfter === undefined ? {} : { retryAfter }) },
+          );
+        }
+        throw error;
+      }
+    },
+    context,
+  );
 }

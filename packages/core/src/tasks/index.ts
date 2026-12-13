@@ -108,6 +108,7 @@ export {
 export * from "./v2-events.js";
 
 export * from "./provider.js";
+export { hireInputSchema, type HireInput, type HireResult } from "./hire.js";
 
 export * from "./provider-operations.js";
 export { terminalText } from "./terminal-text.js";

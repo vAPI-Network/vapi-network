@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Added
+
+- On servers that support package hiring, `vapi task hire`, `tasks.hire` and SDK `hireTask` create an invited task or save a draft for the account owner. Funding remains a separate step.
+
 ## 0.21.1 - 2026-12-14
 
 Agent links no longer drop after a token refresh whose answer the client failed to keep, and vAPI homes that share one OS secret store entry no longer send each other's refresh tokens.

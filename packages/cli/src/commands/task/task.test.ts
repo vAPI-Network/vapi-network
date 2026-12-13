@@ -7775,3 +7775,62 @@ describe("task share cards and visibility", () => {
     });
   });
 });
+
+describe("task hire", () => {
+  const args = ["hire", ID, "--package", "starter", "--brief", "-", "--idempotency-key", KEY];
+  it("saves an agent draft, prints the review link and never funds", async () => {
+    const { dependencies } = await fixture();
+    dependencies.readStdin = async () => BRIEF;
+    dependencies.tasks!.client = createTasksClient;
+    const url = "https://api.vapinetwork.ai/orders/" + PROPOSAL_ID;
+    dependencies.fetchImpl = vi.fn(async () =>
+      Response.json({ error: { code: "draft_saved" }, draftId: PROPOSAL_ID, url }, { status: 409 }),
+    );
+    const result = await invoke(args, dependencies);
+    expect(result.code).toBe(0);
+    expect(result.value).toMatchObject({
+      command: "task hire",
+      action: "draft_saved",
+      draftId: PROPOSAL_ID,
+      url,
+      idempotencyKey: KEY,
+      movesMoney: false,
+    });
+    expect((await invoke(args, dependencies, false)).stdout.join("\n")).toContain(url);
+    expect(dependencies.fetchImpl).toHaveBeenCalledTimes(2);
+  });
+  it("shows the invited order for review without starting a funding operation", async () => {
+    const { dependencies } = await fixture();
+    dependencies.readStdin = async () => BRIEF;
+    dependencies.tasks!.client = createTasksClient;
+    dependencies.fetchImpl = vi.fn(async () =>
+      Response.json({ workOrder: { ...order().workOrder, invitedProviderAddress: ESCROW } }),
+    );
+    const result = await invoke(args, dependencies);
+    expect(result.value).toMatchObject({
+      action: "created",
+      workOrder: { id: ID, invitedProviderAddress: ESCROW },
+      movesMoney: false,
+    });
+    expect(dependencies.fetchImpl).toHaveBeenCalledOnce();
+  });
+  it("keeps the replay key when a response is lost", async () => {
+    const { dependencies } = await fixture();
+    dependencies.readStdin = async () => BRIEF;
+    dependencies.tasks!.client = createTasksClient;
+    dependencies.fetchImpl = vi.fn(async () => {
+      throw new Error("offline");
+    });
+    const result = await invoke(args.slice(0, -2), dependencies);
+    expect(result.code).toBe(1);
+    expect(JSON.stringify(result.value)).toContain(KEY);
+    expect(dependencies.fetchImpl).toHaveBeenCalledOnce();
+  });
+  it("rejects --fund and unsigned use before reading the brief", async () => {
+    const { dependencies } = await fixture(false);
+    dependencies.readStdin = vi.fn(async () => BRIEF);
+    for (const argv of [args, [...args, "--fund"]])
+      expect((await invoke(argv, dependencies)).code).not.toBe(0);
+    expect(dependencies.readStdin).not.toHaveBeenCalled();
+  });
+});

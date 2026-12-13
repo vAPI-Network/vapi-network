@@ -63,6 +63,8 @@ import {
   parseTaskDuration,
   parseUsdToBaseUnits,
   postTask,
+  hireTask,
+  hireInputSchema,
   poolClaimsTask,
   poolClaimMediaTask,
   poolAllowlistTask,
@@ -265,6 +267,10 @@ export const tasksProfileTool = descriptor(
     photoPath: localPath.optional(),
     removePhoto: z.boolean().optional(),
   },
+);
+export const tasksHireTool = descriptor(
+  "Does not move money. Hire a service package from tasks.search. Creates an invited task or saves a draft for the owner to review and fund. Reuse the same idempotencyKey and inputs on retry.",
+  { ...walletArgument, ...hireInputSchema.shape, idempotencyKey: z.uuid().optional() },
 );
 export const tasksOfferTool = descriptor(
   "Does not move money. List the acting wallet's services, publish one with a title, a description and one to three packages, or change one by offerId; paused true hides it and false shows it again. A buyer funds escrow only when they hire.",
@@ -985,6 +991,9 @@ export function createTasksTools(options: TasksToolsOptions) {
           ...(input.paused === undefined ? {} : { paused: input.paused }),
         }),
       );
+    },
+    async hire({ wallet, ...input }: Input<typeof tasksHireTool>) {
+      return taskResult(await hireTask(await acting(wallet), input));
     },
     async propose(input: Input<typeof tasksProposeTool>) {
       const durationSeconds = proposalDurationSeconds(parseTaskDuration(input.duration, now()));

@@ -296,6 +296,7 @@ describe("Agent Cash MCP marketplace tools", () => {
       "tasks.post",
       "tasks.profile",
       "tasks.offer",
+      "tasks.hire",
       "tasks.propose",
       "tasks.submit",
       "tasks.milestone",
