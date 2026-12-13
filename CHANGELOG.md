@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Added
+
+- Pool verifiers can select a claim by ID with `vapi task claim <id> --claimant <addr> --claim <claimId>` or the optional `claim` field in MCP and SDK payouts. The executor checks the selected proof against the transaction before signing. This requires a server that accepts claim IDs.
+
 ## 0.21.1 - 2026-12-14
 
 Agent links no longer drop after a token refresh whose answer the client failed to keep, and vAPI homes that share one OS secret store entry no longer send each other's refresh tokens.

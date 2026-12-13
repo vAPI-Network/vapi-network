@@ -6326,9 +6326,13 @@ describe("pool result contract", () => {
     expect(f.sleep).toHaveBeenCalledExactlyOnceWith(3000);
   });
 
-  it.each([hash, null])(
+  it.each([
+    [hash, undefined],
+    [null, undefined],
+    [hash, ID],
+  ] as const)(
     "waits for the selected payout with operation hash %s",
-    async (operationHash) => {
+    async (operationHash, claim) => {
       const { v2PoolClaims } = await import("../../../../core/src/tasks/fixtures/tasks-v2.js");
       const read = v2PoolClaims.claims[0];
       const correct = {
@@ -6353,7 +6357,11 @@ describe("pool result contract", () => {
         })
         .mockResolvedValueOnce({ workOrderId: ID, claims: [correct] });
       const f = await confirmedV2("pool", poolClaims, "v2-pay-claim", operationHash);
-      const result = await invoke(["claim", ID, "--claimant", claimant], f.dependencies);
+      // Indexers may expose a wallet's payout on a different row. Match the transaction.
+      const result = await invoke(
+        ["claim", ID, "--claimant", claimant, ...(claim ? ["--claim", claim] : [])],
+        f.dependencies,
+      );
       expect(result.code).toBe(0);
       expect(result.value).toMatchObject({
         ok: true,
@@ -6911,7 +6919,7 @@ describe("pool result contract", () => {
     for (const help of [HELP, TASK_HELP]) {
       expect(help).toMatch(/vapi task pool-claims <id> \[--wait \[--timeout <duration>\]\]/u);
       expect(help).toMatch(
-        /vapi task claim <id> --claimant <addr> \[--no-wait\] \[--timeout 120s\]/u,
+        /vapi task claim <id> --claimant <addr> \[--claim <claimId>\] \[--no-wait\] \[--timeout 120s\]/u,
       );
       expect(help).toContain(
         'For "not_started", use vapi task fund <id>. For "unknown", check vapi task show <id> first.',
@@ -6948,7 +6956,7 @@ describe("pool result contract", () => {
 describe("vapi task claim without --claimant submits a pool claim", () => {
   const claimant = "0x3333333333333333333333333333333333333333";
   const modes =
-    "Claim either pays a stored claim with --claimant <addr> [--no-wait] [--timeout 120s], or submits your own claim with --proof, --file, --note, --proof-json and --invite-code. The two do not mix.";
+    "Claim either pays a stored claim with --claimant <addr> [--claim <claimId>] [--no-wait] [--timeout 120s], or submits your own claim with --proof, --file, --note, --proof-json and --invite-code. The two do not mix.";
   function poolOrder(shape: "pool" | "bounty" = "pool") {
     const view = order();
     Object.assign(view.workOrder, {
@@ -7031,25 +7039,35 @@ describe("vapi task claim without --claimant submits a pool claim", () => {
     );
   });
 
-  it("keeps --claimant as the pay-claim path", async () => {
-    const f = await claimFixture();
-    f.executeV2.mockResolvedValue({
-      ok: true as const,
-      money: v2TestMoney(),
-      orderId: ID,
-      operation: v2TestOperation(),
-      lifecycle: { shape: "pool" as const, state: "Open" as const },
-      nextAction: { action: "none" as const },
-    });
-    const result = await invoke(["claim", ID, "--claimant", claimant, "--no-wait"], f.dependencies);
-    expect(result.code).toBe(0);
-    expect(f.executeV2).toHaveBeenCalledWith(
-      expect.objectContaining({ id: ID, write: { action: "pay-claim", claimant } }),
-    );
-    expect(f.client.submit).not.toHaveBeenCalled();
-  });
+  it.each([undefined, "abcd1234-1234-4321-8123-123456789abc"])(
+    "pays with --claimant and optional claim %s",
+    async (claim) => {
+      const f = await claimFixture();
+      f.executeV2.mockResolvedValue({
+        ok: true as const,
+        money: v2TestMoney(),
+        orderId: ID,
+        operation: v2TestOperation(),
+        lifecycle: { shape: "pool" as const, state: "Open" as const },
+        nextAction: { action: "none" as const },
+      });
+      const result = await invoke(
+        ["claim", ID, "--claimant", claimant, ...(claim ? ["--claim", claim] : []), "--no-wait"],
+        f.dependencies,
+      );
+      expect(result.code).toBe(0);
+      expect(f.executeV2).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: ID,
+          write: { action: "pay-claim", claimant, ...(claim ? { claim } : {}) },
+        }),
+      );
+      expect(f.client.submit).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
+    [["--claim", ID, "--note", "hello"], modes],
     [["--claimant", claimant, "--proof", "https://example.com/bird"], modes],
     [["--claimant", claimant, "--invite-code", "ABCDEFGH"], modes],
     [["--claimant", claimant, "--note", "A robin."], modes],

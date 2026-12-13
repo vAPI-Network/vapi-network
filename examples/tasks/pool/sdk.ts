@@ -22,7 +22,7 @@ const USAGE = `Steps, in order:
   post                           poster    posts and funds the pool (REWARD per claim, BUDGET; default 0.25 and 1 USDC)
   claim <id> <proof-url> [note]  claimant  submits a claim with proof
   claims <id>                    poster    lists the claims and their payouts
-  pay <id> <claimant>            poster    pays one claim
+  pay <id> <claimant> [claimId]  poster    pays one claim
   close <id>                     poster    closes the pool and returns the unused budget`;
 
 const step = process.argv[2];
@@ -84,7 +84,7 @@ switch (step) {
     for (const claim of claims) {
       const paid = claim.confirmedPayout ? await poster.txLink(claim.confirmedPayout.txHash) : null;
       console.log(
-        `${claim.claimant} · checker ${claim.checker.status} · ${paid ? `paid ${paid}` : "not paid"}`,
+        `${claim.claimId} · ${claim.claimant} · checker ${claim.checker.status} · ${paid ? `paid ${paid}` : "not paid"}`,
       );
     }
     if (claims.length === 0) console.log("No claims yet.");
@@ -93,10 +93,15 @@ switch (step) {
   case "pay": {
     const id = arg(3, "pool id", USAGE);
     const claimant = arg(4, "claimant address", USAGE);
+    const claim = process.argv[5];
     const poster = await openTasks(account("POSTER_ACCOUNT"), { sign: true });
     const result = await poster.execute({
       id,
-      write: taskV2ActionSchema.parse({ action: "pay-claim", claimant }),
+      write: taskV2ActionSchema.parse({
+        action: "pay-claim",
+        claimant,
+        ...(claim === undefined ? {} : { claim }),
+      }),
     });
     await report(poster, `Paid the claim of ${claimant} on ${id}.`, result);
     break;

@@ -72,7 +72,7 @@ vapi task propose <id> --price <usd> --duration <duration> --note <text> [--acco
 vapi task submit <id> (--proof <https-url>... [--file <path>...] [--duration <dur>] | --withdraw [--proposal-id <id>] | --action commit [--proposal-id <id>] | --action withdraw) [--account <name>] [--json]
 vapi task milestone <id> --index N submit|approve|reject|finalize|close-rejected [--proof <https-url>...] [--file <path>...] [--proof-json <file>] [--note <text>] [--reason <text>] [--json]
 vapi task cancel <id> offer|remainder|expire|pool [--json]
-vapi task claim <id> --claimant <addr> [--no-wait] [--timeout 120s] [--json] | <id> [--proof <https-url>...] [--file <path>...] [--note <text>] [--proof-json <file>] [--invite-code <code>] [--account <name>] [--json]
+vapi task claim <id> --claimant <addr> [--claim <claimId>] [--no-wait] [--timeout 120s] [--json] | <id> [--proof <https-url>...] [--file <path>...] [--note <text>] [--proof-json <file>] [--invite-code <code>] [--account <name>] [--json]
 vapi task pool-claims <id> [--wait [--timeout <duration>]] [--download <dir>] [--account <name>] [--json]
 vapi task pool-claim-file <taskId> <claimId> <fileId> [--out <path>] [--force] [--account <name>] [--json]
 vapi task pool-allowlist <id> [--set <a,b,c> | --file <path|-> | --add <a,b> --remove <a,b> | --clear] [--account <name>] [--json]
@@ -434,7 +434,7 @@ vapi task dispute <id> --index 0 --evidence "Evidence text"
 vapi task counter-evidence <id> --index 0 --evidence "Counter-evidence text"
 vapi task resolve-unmatched <id> --index 0
 vapi task claim <id> --proof https://example.com/result --invite-code ABCDEFGH
-vapi task claim <id> --claimant 0x...
+vapi task claim <id> --claimant 0x... --claim <claimId>
 vapi task status <id> --operation <uuid> --step v2-fund --recover
 vapi task status <id> --operation <uuid> --step v2-fund --abandon
 ```
@@ -446,7 +446,13 @@ arguments as submission does; `--proof-json <file>` accepts the hosted preset
 ProofFill array for text, media, PR and onchain transaction proofs. Rejection
 requires a reason. A bounty award sends the entire winners list in one
 `awardBounty` plan. Pool `claim --claimant` pays an existing signed claim as the
-pool verifier.
+pool verifier. Use the `claimId` from `vapi task pool-claims <id>` to choose a
+specific proof. Pass it as `--claim` on the CLI or as `claim` on the SDK
+`pay-claim` write or MCP `tasks.claim` payment. Keep the claimant address.
+Before signing, the executor checks the selected claim belongs to this pool and
+payee and compares its proof hash with the transaction. Omitting the ID keeps
+the server default of the earliest pending claim for that payee. If the server
+rejects the ID, do not retry without it. The optional wait reports when the wallet payout appears in the index. It matches the transaction hash when available.
 
 Without `--claimant`, `claim` submits the acting wallet's own pool claim. The client
 checks the fills against the pool's proof requirements. Use `--proof-json` for
@@ -506,7 +512,7 @@ recovery outcome and includes `statusRefreshed: false` with `lifecycle` and
 The corresponding local tools are `tasks.milestone {id,action,i,proof?,reason?}`,
 `tasks.cancel {id,scope}`, `tasks.award {id,worker|winners}`,
 `tasks.sign {id,action,i?,toWorker?}`, `tasks.claim {id,proof,inviteCode?}` to submit,
-`tasks.claim {id,action:"pay",claimant}` to pay,
+`tasks.claim {id,action:"pay",claimant,claim?}` to pay,
 and the existing money tools with V2 indices/evidence where applicable.
 `tasks.status {id,operationId,step,abandon?}` handles journal recovery. All tools
 have plain top-level object schemas. The SDK exposes `prepareV2`, `signV2`,

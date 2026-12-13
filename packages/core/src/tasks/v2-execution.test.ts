@@ -85,6 +85,7 @@ const USDC = `0x${"44".repeat(20)}` as const;
 const FACTORY = `0x${"55".repeat(20)}` as const;
 const POOL_FACTORY = `0x${"66".repeat(20)}` as const;
 const IMPLEMENTATION = `0x${"67".repeat(20)}` as const;
+const selectedClaim = "abcd1234-1234-4321-8123-123456789abc";
 const WORKER = `0x${"88".repeat(20)}` as const;
 const RESOLVER = `0x${"99".repeat(20)}` as const;
 const NOW_SECONDS = BigInt(Date.parse("2026-10-26T12:00:00Z") / 1000);
@@ -564,6 +565,25 @@ describe("recorded T11 operation boundaries", () => {
     expect(
       await client.operationV2(V2_WRITE_OPERATION, "recover", { step: "v2-approve" }, call),
     ).toMatchObject({ scanComplete: false, operation: { state: "prepared", plan: null } });
+  });
+  it("retains the selected claim on the wire and never retries without it", async () => {
+    const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json({ code: "claim_unavailable" }, { status: 409 }),
+    );
+    const client = createTasksClient({ baseUrl: "https://tasks.example", fetch });
+    const write = { action: "pay-claim" as const, claimant: WORKER, claim: selectedClaim };
+    expect(taskV2ActionSchema.safeParse({ ...write, claim: "invalid" }).success).toBe(false);
+    await expect(
+      client.prepareV2(
+        V2_WRITE_ORDER,
+        { ...write, claim: selectedClaim.toUpperCase() },
+        { idempotencyKey: V2_WRITE_OPERATION },
+      ),
+    ).rejects.toMatchObject({ serverCode: "claim_unavailable" });
+    expect(fetch).toHaveBeenCalledOnce();
+    const request = new Request(...fetch.mock.calls[0]!);
+    expect(request.headers.get("idempotency-key")).toBe(V2_WRITE_OPERATION);
+    expect(await request.json()).toEqual({ mode: "prepare", write });
   });
   it("sends the expired authorization proof to the hosted abandon route", async () => {
     const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
@@ -2164,6 +2184,111 @@ function frozenPoolHash(
   );
 }
 
+async function poolPayoutFixture(verifier: "poster" | "vapi", claimsCloseAt?: string) {
+  const f = await fixture("v2-pay-claim");
+  if (verifier === "vapi") f.view.workOrder.clientAddress = WORKER;
+  const terms = {
+    shape: "pool",
+    ...(claimsCloseAt ? { claimsCloseAt } : {}),
+    pool: {
+      rewardPerClaimBaseUnits: "20000000",
+      budgetBaseUnits: "100000000",
+      gate: "proven",
+      verifier,
+    },
+  };
+  const termsHash = frozenPoolHash(f.view.workOrder, terms);
+  Object.assign(f.view.workOrder, {
+    terms,
+    market: { ...f.view.workOrder.market, deadlineAt: DEADLINE },
+  });
+  const original = f.rpc.readContract.getMockImplementation()!;
+  f.rpc.readContract.mockImplementation(async (call) => {
+    if (call.functionName === "termsHash") return termsHash;
+    if (call.functionName === "poster") return f.view.workOrder.clientAddress;
+    if (call.functionName === "verifier") return account.address;
+    if (call.functionName === "rewardPerClaim") return 20000000n;
+    if (call.functionName === "deadline") return BigInt(Date.parse(DEADLINE) / 1000);
+    if (call.functionName === "gate") return 0;
+    return original(call);
+  });
+  f.prepared.operation.plan.data = encodeFunctionData({
+    abi: bountyPoolV1Abi,
+    functionName: "payClaim",
+    args: [WORKER, `0x${"12".repeat(32)}`],
+  });
+  return f;
+}
+
+it("does not fall back to a wallet-only payout if the selected claim is refused", async () => {
+  const f = await poolPayoutFixture("poster");
+  f.client.prepareV2.mockRejectedValue(
+    new TasksClientError("http", "Unavailable", 409, "claim_unavailable"),
+  );
+  const write = { action: "pay-claim" as const, claimant: WORKER, claim: selectedClaim };
+  await expect(f.execute({ ...f.input, write })).rejects.toMatchObject({
+    serverCode: "claim_unavailable",
+  });
+  expect(f.client.prepareV2).toHaveBeenCalledOnce();
+  expect(f.client.prepareV2).toHaveBeenCalledWith(V2_WRITE_ORDER, write, expect.anything());
+  expect(f.sign).not.toHaveBeenCalled();
+});
+it.each([
+  "selected",
+  "different proof",
+  "wrong pool",
+  "wrong payee",
+  "missing",
+  "duplicate",
+  "empty proof",
+  "missing reader",
+] as const)("checks a selected pool claim before signing with %s", async (variant) => {
+  const f = await poolPayoutFixture("poster");
+  const first = [{ value: "first", preset: "text" }];
+  const second = [{ value: "second", preset: "text" }];
+  const row = {
+    claimant: variant === "wrong payee" ? account.address : WORKER,
+    claimId: selectedClaim,
+    proof: variant === "empty proof" ? [] : second,
+  };
+  if (variant !== "missing reader")
+    Object.assign(f.client, {
+      poolClaims: vi.fn(async () => ({
+        workOrderId: variant === "wrong pool" ? V2_WRITE_OPERATION : V2_WRITE_ORDER,
+        claims: [
+          { claimId: V2_WRITE_OPERATION, claimant: WORKER, proof: first },
+          ...(variant === "missing" ? [] : [row]),
+          ...(variant === "duplicate" ? [row] : []),
+        ],
+      })),
+    });
+  f.prepared.operation.plan.data = encodeFunctionData({
+    abi: bountyPoolV1Abi,
+    functionName: "payClaim",
+    args: [
+      WORKER,
+      keccak256(toHex(canonicalJson(variant === "different proof" ? first : row.proof))),
+    ],
+  });
+  const result = f.execute({
+    ...f.input,
+    write: { action: "pay-claim", claimant: WORKER, claim: selectedClaim },
+  });
+  if (variant === "selected") {
+    await expect(result).resolves.toMatchObject({ ok: true });
+    expect(f.sign).toHaveBeenCalledOnce();
+    expect(f.client.prepareV2).toHaveBeenCalledWith(
+      V2_WRITE_ORDER,
+      { action: "pay-claim", claimant: WORKER, claim: selectedClaim },
+      expect.anything(),
+    );
+  } else {
+    await expect(result).rejects.toMatchObject({ code: "v2_plan_mismatch" });
+    expect(f.sign).not.toHaveBeenCalled();
+  }
+  await noLedger(f);
+});
+
 it.each([
   ["poster", undefined],
   ["vapi", undefined],
@@ -2172,38 +2297,7 @@ it.each([
 ] as const)(
   "preserves a registered pool payout by its %s verifier with accepted terms",
   async (verifier, claimsCloseAt) => {
-    const f = await fixture("v2-pay-claim");
-    if (verifier === "vapi") f.view.workOrder.clientAddress = WORKER;
-    const terms = {
-      shape: "pool",
-      ...(claimsCloseAt ? { claimsCloseAt } : {}),
-      pool: {
-        rewardPerClaimBaseUnits: "20000000",
-        budgetBaseUnits: "100000000",
-        gate: "proven",
-        verifier,
-      },
-    };
-    const termsHash = frozenPoolHash(f.view.workOrder, terms);
-    Object.assign(f.view.workOrder, {
-      terms,
-      market: { ...f.view.workOrder.market, deadlineAt: DEADLINE },
-    });
-    const original = f.rpc.readContract.getMockImplementation()!;
-    f.rpc.readContract.mockImplementation(async (call) => {
-      if (call.functionName === "termsHash") return termsHash;
-      if (call.functionName === "poster") return f.view.workOrder.clientAddress;
-      if (call.functionName === "verifier") return account.address;
-      if (call.functionName === "rewardPerClaim") return 20000000n;
-      if (call.functionName === "deadline") return BigInt(Date.parse(DEADLINE) / 1000);
-      if (call.functionName === "gate") return 0;
-      return original(call);
-    });
-    f.prepared.operation.plan.data = encodeFunctionData({
-      abi: bountyPoolV1Abi,
-      functionName: "payClaim",
-      args: [WORKER, `0x${"12".repeat(32)}`],
-    });
+    const f = await poolPayoutFixture(verifier, claimsCloseAt);
     expect(
       await f.execute({ ...f.input, write: { action: "pay-claim", claimant: WORKER } }),
     ).toMatchObject({ ok: true, money: { gross: { usd: "20.00" }, escrow: state.escrow } });

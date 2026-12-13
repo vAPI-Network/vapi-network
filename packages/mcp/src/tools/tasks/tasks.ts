@@ -344,10 +344,11 @@ export const tasksCancelTool = descriptor(
   { ...participant, scope: z.enum(["offer", "remainder", "expire", "pool"]) },
 );
 export const tasksClaimTool = descriptor(
-  "Without action, submit your own reward pool claim with 1 to 20 ProofFill items and the poster's inviteCode for an invite-only pool. Checks the pool's proof requirements and signs locally. Submitting a claim moves no money. vAPI admits one claim per owner account. A linked agent claims for its owner, and the reward goes to the owner's wallet. With action pay and claimant, pay a stored claim as its verifier through the hosted-prepared V2 payout plan. Returns gross · fee · net. An optional wait checks for the confirmed payout.",
+  "Without action, submit your own reward pool claim with 1 to 20 ProofFill items and the poster's inviteCode for an invite-only pool. Checks the pool's proof requirements and signs locally. Submitting a claim moves no money. vAPI admits one claim per owner account. A linked agent claims for its owner, and the reward goes to the owner's wallet. With action pay and claimant, pay a stored claim as its verifier through the hosted-prepared V2 payout plan. To select a proof, pass its claimId from tasks.pool-claims as claim. Returns gross · fee · net. An optional wait checks for the confirmed payout.",
   {
     ...participant,
     action: z.literal("pay").optional(),
+    claim: id.optional(),
     claimant: z
       .string()
       .regex(/^0x[0-9a-fA-F]{40}$/u)
@@ -358,7 +359,7 @@ export const tasksClaimTool = descriptor(
   },
 );
 const CLAIM_MODES =
-  "tasks.claim pays a stored claim with action pay and claimant, or submits your own claim with proof and an optional inviteCode. The two do not mix.";
+  "tasks.claim pays a stored claim with action pay, claimant and an optional claim ID, or submits your own claim with proof and an optional inviteCode. The two do not mix.";
 export const tasksPoolClaimsTool = descriptor(
   "Does not move money. Read a pool's claims as its poster or verifier, including when vAPI recorded each claim, proof, checker status and confirmed payout. An optional wait checks for the pool to be indexed.",
   { ...participant, waitSeconds: poolWaitSeconds },
@@ -773,7 +774,10 @@ export function createTasksTools(options: TasksToolsOptions) {
     ) {
       const { wait } = await waitForPoolClaims(ctx, {
         orderId: input.id,
-        payout: { claimant: write.claimant, transactionHash: result.operation.transactionHash },
+        payout: {
+          claimant: write.claimant,
+          transactionHash: result.operation.transactionHash,
+        },
         timeoutMs: input.waitSeconds * 1000,
         sleep: options.sleep,
         now,
@@ -1090,10 +1094,15 @@ export function createTasksTools(options: TasksToolsOptions) {
           throw new TaskInputError("tasks.claim with action pay needs claimant.");
         return v2(
           input,
-          taskV2ActionSchema.parse({ action: "pay-claim", claimant: input.claimant }),
+          taskV2ActionSchema.parse({
+            action: "pay-claim",
+            claimant: input.claimant,
+            ...(input.claim ? { claim: input.claim } : {}),
+          }),
         );
       }
-      if (input.claimant !== undefined || input.waitSeconds) throw new TaskInputError(CLAIM_MODES);
+      if (input.claimant !== undefined || input.claim !== undefined || input.waitSeconds)
+        throw new TaskInputError(CLAIM_MODES);
       if (input.proof === undefined)
         throw new TaskInputError(`tasks.claim needs proof to submit a claim. ${CLAIM_MODES}`);
       const ctx = await acting(input.wallet);

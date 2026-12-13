@@ -144,7 +144,11 @@ export const taskV2ActionSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("cancel-remainder") }),
   z.strictObject({ action: z.literal("expire") }),
   z.strictObject({ action: z.literal("refund") }),
-  z.strictObject({ action: z.literal("pay-claim"), claimant: address }),
+  z.strictObject({
+    action: z.literal("pay-claim"),
+    claimant: address,
+    claim: z.uuid().toLowerCase().optional(),
+  }),
   // Closes a pool and refunds its whole balance to the poster (poster any time, anyone after the deadline).
   z.strictObject({ action: z.literal("close") }),
   z.strictObject({ action: z.literal("raise-dispute"), i, evidence: z.string().min(1).max(8000) }),

@@ -4046,27 +4046,34 @@ describe("tasks.claim without action submits a pool claim", () => {
     expect(f.submit).not.toHaveBeenCalled();
   });
 
-  it("keeps action pay with claimant as the payout path", async () => {
-    const f = await claimServer();
-    f.executeV2.mockResolvedValue({
-      ok: true,
-      orderId: ID,
-      operation: { id: ESCROW, state: "confirmed" },
-      lifecycle: { shape: "pool", state: "Open" },
-      nextAction: { action: "none" },
-    });
-    const result = await f.server.callTool({
-      name: "tasks.claim",
-      arguments: { id: ID, action: "pay", claimant },
-    });
-    expect(result.isError, JSON.stringify(result)).not.toBe(true);
-    expect(f.executeV2).toHaveBeenCalledWith(
-      expect.objectContaining({ id: ID, write: { action: "pay-claim", claimant } }),
-    );
-    expect(f.submit).not.toHaveBeenCalled();
-  });
+  it.each([undefined, "abcd1234-1234-4321-8123-123456789abc"])(
+    "pays with claimant and optional claim %s",
+    async (claim) => {
+      const f = await claimServer();
+      f.executeV2.mockResolvedValue({
+        ok: true,
+        orderId: ID,
+        operation: { id: ESCROW, state: "confirmed" },
+        lifecycle: { shape: "pool", state: "Open" },
+        nextAction: { action: "none" },
+      });
+      const result = await f.server.callTool({
+        name: "tasks.claim",
+        arguments: { id: ID, action: "pay", claimant, ...(claim ? { claim } : {}) },
+      });
+      expect(result.isError, JSON.stringify(result)).not.toBe(true);
+      expect(f.executeV2).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: ID,
+          write: { action: "pay-claim", claimant, ...(claim ? { claim } : {}) },
+        }),
+      );
+      expect(f.submit).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
+    [{ proof, claim: ID }],
     [{ action: "pay", claimant, proof }],
     [{ action: "pay", claimant, inviteCode: "ABCDEFGH" }],
     [{ action: "pay" }],

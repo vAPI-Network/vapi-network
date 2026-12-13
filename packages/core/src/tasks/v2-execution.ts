@@ -1068,8 +1068,21 @@ export function createTaskV2Executor(options: TasksChainOptions) {
             // from a fresh view right before signing.
             const entryView =
               action.action === "commit-submission" ? await client.getOrder(input.id) : view;
+            // Bind the recovered plan to the selected claim as well as the payee.
+            const claims =
+              action.action === "pay-claim" && action.claim
+                ? await client.poolClaims?.(input.id)
+                : undefined;
             try {
-              await verifyV2Plan(refreshed, step, action, pays, fundingAuthorization, entryView);
+              await verifyV2Plan(
+                refreshed,
+                step,
+                action,
+                pays,
+                fundingAuthorization,
+                entryView,
+                claims,
+              );
             } catch (error) {
               if (error instanceof TaskOperationError) throw error;
               v2GuardFailure("Unknown V2 selector or malformed ABI arguments.");
