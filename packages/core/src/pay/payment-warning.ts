@@ -13,6 +13,7 @@ export const PAYMENT_WARNING_CODES = [
   "purchase_response_unavailable",
   "receipt_unavailable",
   "payment_followup_unavailable",
+  "agent_not_linked",
 ] as const;
 
 /** Payment evidence and recovery guidance, including authorizations not yet confirmed settled. */

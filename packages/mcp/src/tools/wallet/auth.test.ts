@@ -1,8 +1,17 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { WalletStore, getDefaultConfig, type SecretStore } from "@vapi-network/core";
+import {
+  FILE_SECRET_STORE_PASSWORD_ENV,
+  WalletStore,
+  createFileSecretStore,
+  fileSecretStore,
+  getDefaultConfig,
+  secretBackendPath,
+  secretsFilePath,
+  type SecretStore,
+} from "@vapi-network/core";
 import {
   DEFAULT_AGENT_SCOPES,
   pollDeviceLink,
@@ -262,6 +271,49 @@ describe("auth.status", () => {
     expect(secrets.get).not.toHaveBeenCalled();
     expect(secrets.has).not.toHaveBeenCalled();
     await server.close();
+  });
+
+  it("reads secrets from its wallet store's home, not the process home", async () => {
+    const home = await mkdtemp(join(tmpdir(), "vapi-mcp-auth-"));
+    const processHome = await mkdtemp(join(tmpdir(), "vapi-mcp-auth-process-"));
+    temporaryDirectories.push(home, processHome);
+    const store = await WalletStore.open(home, { secrets: secretsFor(home) });
+    const { account } = await store.create("main");
+    await store.setLink("main", {
+      apiBase: API_BASE,
+      clientId: deviceStart().clientId,
+      owner: OWNER,
+      label: "cli-login",
+      scopes: [...DEFAULT_AGENT_SCOPES],
+      linkedAt: "2026-09-23T10:00:00.000Z",
+    });
+    const env = { [FILE_SECRET_STORE_PASSWORD_ENV]: "file store password for tests" };
+    // Both homes keep their secrets in the encrypted file; only the store's home holds the key.
+    for (const directory of [home, processHome]) {
+      await writeFile(secretBackendPath(directory), JSON.stringify({ v: 1, backend: "file" }));
+      await createFileSecretStore({ path: secretsFilePath(directory), env });
+    }
+    await fileSecretStore({ path: secretsFilePath(home), env }).set(
+      agentSecretAccounts("main").routerStake,
+      "router-key-test-value",
+    );
+    vi.stubEnv("VAPI_HOME", processHome);
+    vi.stubEnv(FILE_SECRET_STORE_PASSWORD_ENV, env[FILE_SECRET_STORE_PASSWORD_ENV]);
+    try {
+      const server = createVapiServer({
+        account,
+        config: getDefaultConfig({}),
+        store,
+        wallet: "main",
+        env: {},
+        fetchImpl: vi.fn<typeof fetch>(),
+      });
+      const status = await server.callTool({ name: "auth.status", arguments: { wallet: "main" } });
+      expect(status.structuredContent).toMatchObject({ linked: true, router: true });
+      await server.close();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("reports a non-secret background failure after clearing the pending code", async () => {

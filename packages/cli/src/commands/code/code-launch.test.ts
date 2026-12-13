@@ -745,6 +745,33 @@ describe("launcher error and process lifecycle", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("never cuts off an agent token refresh when the launch check times out", async () => {
+    const f = await fixture();
+    vi.useFakeTimers();
+    f.deps.code!.usageTimeoutMs = 10;
+    const signals: Array<AbortSignal | undefined> = [];
+    let reached!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    f.deps.fetchImpl = async (_url, init) => {
+      signals.push(init?.signal ?? undefined);
+      if (signals.length === 2) reached();
+      return await new Promise<never>(() => undefined);
+    };
+    f.deps.router!.routerUsage = async (deps) => {
+      void deps.fetchImpl!("https://fixture.example/oauth/token", { method: "POST" });
+      await deps.fetchImpl!("https://fixture.example/usage");
+      return usage;
+    };
+    const result = f.run("claude");
+    await ready;
+    await vi.advanceTimersByTimeAsync(10);
+    expect(await result).toBe(0);
+    expect(signals[0]?.aborted ?? false).toBe(false);
+    expect(signals[1]?.aborted).toBe(true);
+  });
+
   it("keeps a Router error named used up distinct from a low Compute balance", async () => {
     const f = await fixture();
     f.readUsage.mockRejectedValue(new Error("used up"));

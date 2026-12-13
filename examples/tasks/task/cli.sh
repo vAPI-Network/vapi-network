@@ -16,7 +16,7 @@ Steps, in order (side, where it runs):
   pending <poster|worker>               either  CLI  lists what that side has to do next
   ask-to-sign <id> <worker>             poster  CLI  asks the worker to sign award consent; moves no money
   sign <id>                             worker  CLI  signs award consent
-  award <id> <worker>                   poster  CLI  awards the task while the consent lasts (30 minutes)
+  award <id> <worker>                   poster  CLI  awards the task while the consent lasts (up to 24 hours)
   submit <id> <proof-url>               worker  CLI  submits milestone 0
   approve <id>                          poster  CLI  approves milestone 0 and pays the worker
   show <id>                             poster  CLI  shows the task state and the next action

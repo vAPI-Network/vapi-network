@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+## 0.20.0 - 2026-12-12
+
+Agent links survive token refreshes their caller gave up on and paid Calls warn when a link is gone, the Router switches to its balance whenever the daily Compute budget is used up, and Tasks adds pool allowlists and invites, service offer search and award consent that lasts up to 24 hours.
+
 ### Breaking
 
 - SDK `showTask` returns `nextAction: null` when vAPI names a next action this version does not know; the field's type is now `TaskNextAction | null`. Order views parsed by the Tasks client carry the same `null`.
@@ -20,23 +24,29 @@ sentence under it is the summary shown on the
 ### Added
 
 - MCP `auth.unlink` removes one wallet's local credentials and stops its pending approval in the current server.
-
 - `vapi task pool-allowlist` and MCP `tasks.pool-allowlist` read or replace a pool's private allowlist. SDK: `tasks.poolAllowlistTask`, `tasks.replacePoolAllowlistTask` and `tasks.editPoolAllowlistTask`.
 - `vapi task pool-invites` and MCP `tasks.pool-invites` list or create bearer invite codes. SDK: `tasks.poolInvitesTask` and `tasks.createPoolInvitesTask`. Both pool access commands require the poster's own sign-in. Agent links cannot manage allowlists or invites yet.
 - `vapi task release` and `vapi task show` display share cards for confirmed payouts with a public receipt. Posters can change visibility with `vapi task share` or `tasks.share`.
-
 - `vapi task search --type`, SDK `tasks.searchTasks` and `tasks.search` can browse public service offers, tasks, or both.
 - `vapi publish revise <slug>` returns a rejected Call listing to draft.
 
+### Changed
+
+- Award consent now lasts up to 24 hours, never past the award cutoff, instead of 30 minutes. `vapi task award --action request-consent`, `vapi task --help`, MCP `tasks.award` and the Tasks guide say so.
+
 ### Fixed
 
+- `vapi router chat`, SDK `routerChat` and MCP `router.chat` switch to the Router balance whenever the Router reports the Compute allowance's budget as used up, whatever the wording or HTTP status. They read LiteLLM's `budget_exceeded` error type and keep the older wording check for plain-text answers. A rate limit still does not touch the balance.
+- When that retry on the Router balance also fails, for example because the model's provider is unavailable, the error now says the balance was tried.
+- An agent token refresh is no longer cut off when its caller gives up. vAPI rotates the refresh token as soon as it receives the request, so a refresh that was aborted by a caller's deadline or cancellation, including the `vapi code` launch check and MCP `tasks.watch`, could leave the agent with a used token and end its link on the next refresh. The request now runs to completion and stores the new pair; the caller still stops waiting at its own deadline. Concurrent callers in one process share one refresh, a refresh never runs under the lock of a client that was relinked meanwhile, and a refresh that has not answered within two minutes is ended.
+- Once vAPI answers a refresh with `invalid_grant`, the client keeps that answer locally and stops sending the revoked refresh token; later requests report the revoked link until `vapi login` links it again.
+- An SDK client created with an explicit `home` now reads its secrets (agent tokens, Router keys, stored passphrases) from that home. It used to open the secret store of the process's `VAPI_HOME`, so with file-backed secrets it missed the home's credentials. The MCP server likewise reads secrets from its wallet store's home.
+- A paid `vapi pay`, MCP `call.pay` or SDK `client.call.pay()` from an account whose agent link is gone now warns that vAPI Earn is not counting these Calls and to run `vapi login`. The result carries `warnings` with code `agent_not_linked`; `vapi pay` also prints it on stderr. The check runs beside the payment and never blocks or fails it; the result waits at most two seconds for it. An SDK client with an injected signer gets the warning only when the signer pays from the linked wallet's own address.
 - `vapi logout` and `auth.unlink` report `revocationConfirmed` separately from local removal. If vAPI cannot confirm revocation, check your account and remove the link there. Experimental `vapi agent revoke` reports the same outcome in `revoked`.
-
 - `vapi task show`, SDK `showTask` and MCP `tasks.show` read a task whose next action is `cancel-offer` (a funded task past its award cutoff) or `pick_winners` (a bounty in judging). They failed with an invalid-response error before. A next action that vAPI adds later reads as `nextAction: null` and no longer fails the read.
 - `vapi task pending` and `tasks.pending` list the poster's `cancel-offer` entry for an expired funded task. `vapi task show` says when a task expired and gives the poster the refund command. Order views type `taskExpired` as `unfunded` or `funded`.
 - Confirmed Tasks V2 steps and completed recoveries keep their outcome when the status refresh fails. Results include `statusRefreshed: false`.
 - Tasks commands such as `vapi task propose`, `vapi task claim`, and `vapi task award`, and the corresponding `tasks.*` MCP tools, keep the server's code and message on a coded HTTP 403. The SDK exposes the code in `TaskOperationError.code`. An uncoded refusal can still ask for sign-in with `not_signed_in`. Follow the hosted message for `provider_owner_wallet_required`, which can ask for either the owner wallet or an agent link.
-
 - `vapi stake status`, SDK `client.stake.status()` and `stake.status` explain how to link the wallet when the hosted stake endpoint requires an agent link.
 - `vapi login --label` and `auth.link` report the allowed label format before requesting a device link.
 - Tasks keeps HTTP refusals when a funding probe cannot read a 403 body. A bearer token that a hosted refusal echoes is never shown, on any HTTP status and with surrounding whitespace in the configured value.

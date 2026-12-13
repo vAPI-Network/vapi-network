@@ -6,19 +6,25 @@ import {
   BASE_MAINNET_CAIP2,
   VAULT_LOCKED_MESSAGE,
   VAULT_SESSION_ACCOUNT,
+  FILE_SECRET_STORE_PASSWORD_ENV,
   WalletStore,
+  createFileSecretStore,
   createKeystoreFromPrivateKey,
   drainCeilingSweeps,
+  fileSecretStore,
   getDefaultConfig,
   getVapiPaths,
   lockVault,
   protectVault,
+  secretBackendPath,
+  secretsFilePath,
   unlockProtectedVault,
   writeAgentProfile,
   type AgentLink,
   type MarketplaceHit,
   type SecretStore,
   type SpendCaps,
+  type VapiPaymentAccount,
 } from "@vapi-network/core";
 import { agentSecretAccounts } from "@vapi-network/core/agent-link";
 import { STAKE_URL, type StakeStatus } from "@vapi-network/core/router-client";
@@ -161,6 +167,81 @@ describe("createVapiClient", () => {
     await expect(client.stake.status()).rejects.toThrow(message);
   });
 
+  it("warns on a paid Call when the account's agent link is gone, without blocking it", async () => {
+    const home = await temporaryHome();
+    const secretStore = secretsFor(home);
+    const store = await WalletStore.open(home, { secrets: secretStore, env: {} });
+    await store.create("main");
+    await store.setLink("main", agentLink());
+    // What a refresh answered with invalid_grant leaves behind.
+    await secretStore.set(
+      agentSecretAccounts("main").tokens,
+      JSON.stringify({ accessToken: ACCESS_TOKEN, expiresAt: 0, refreshable: false, scopes: [] }),
+    );
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) =>
+      (input instanceof Request ? input.headers : new Headers(init?.headers)).has(
+        "payment-signature",
+      )
+        ? Response.json({ paid: true })
+        : paymentRequired(),
+    );
+    const client = await createVapiClient({ home, secretStore, env: {}, fetch: fetchImpl });
+
+    const result = await client.call.pay({ url: "https://93.184.216.34/weather", method: "GET" });
+    await drainCeilingSweeps();
+
+    expect(result).toMatchObject({
+      body: { paid: true },
+      warnings: [
+        { code: "agent_not_linked", message: expect.stringContaining("Earn is not counting") },
+      ],
+    });
+    expect(fetchImpl.mock.calls.map(([input]) => String(input))).not.toContain(
+      "https://api.vapinetwork.ai/oauth/token",
+    );
+  });
+
+  it("warns an injected signer only about the link of the wallet it pays from", async () => {
+    const home = await temporaryHome();
+    const secretStore = secretsFor(home);
+    const store = await WalletStore.open(home, { secrets: secretStore, env: {} });
+    const { account: sameKey } = await store.create("main");
+    await store.setLink("main", agentLink());
+    await secretStore.set(
+      agentSecretAccounts("main").tokens,
+      JSON.stringify({ accessToken: ACCESS_TOKEN, expiresAt: 0, refreshable: false, scopes: [] }),
+    );
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) =>
+      (input instanceof Request ? input.headers : new Headers(init?.headers)).has(
+        "payment-signature",
+      )
+        ? Response.json({ paid: true })
+        : paymentRequired(),
+    );
+    const pay = async (account: VapiPaymentAccount) => {
+      const client = await createVapiClient({
+        account,
+        home,
+        secretStore,
+        env: {},
+        fetch: fetchImpl,
+      });
+      const result = await client.call.pay({ url: "https://93.184.216.34/weather", method: "GET" });
+      await drainCeilingSweeps();
+      return result;
+    };
+
+    const other = await externalAccount(home);
+    expect(other.address.toLowerCase()).not.toBe(sameKey.address.toLowerCase());
+    const unrelated = await pay(other);
+    expect(unrelated).toMatchObject({ body: { paid: true } });
+    expect(unrelated).not.toHaveProperty("warnings");
+
+    await expect(pay(sameKey)).resolves.toMatchObject({
+      warnings: [{ code: "agent_not_linked" }],
+    });
+  });
+
   it("uses the live link probe without reading balances or returning the bearer", async () => {
     const home = await temporaryHome();
     const secretStore = secretsFor(home);
@@ -227,6 +308,33 @@ describe("createVapiClient", () => {
       apiKey: ROUTER_KEY,
     });
     expect(client.wallet).toMatchObject({ name: "main", address: account.address, owner: OWNER });
+  });
+
+  it("reads its secrets from the home it was given, not the process home", async () => {
+    const home = await registryHome({ link: agentLink() });
+    const account = await externalAccount(home);
+    const processHome = await temporaryHome();
+    const env = { [FILE_SECRET_STORE_PASSWORD_ENV]: "file store password for tests" };
+    // Both homes keep their secrets in the encrypted file; only the given one holds the key.
+    for (const directory of [home, processHome]) {
+      await writeFile(secretBackendPath(directory), JSON.stringify({ v: 1, backend: "file" }));
+      await createFileSecretStore({ path: secretsFilePath(directory), env });
+    }
+    await fileSecretStore({ path: secretsFilePath(home), env }).set(
+      agentSecretAccounts("main").routerStake,
+      ROUTER_KEY,
+    );
+    vi.stubEnv("VAPI_HOME", processHome);
+    vi.stubEnv(FILE_SECRET_STORE_PASSWORD_ENV, env[FILE_SECRET_STORE_PASSWORD_ENV]);
+    try {
+      const client = await createVapiClient({ account, home, env });
+      await expect(client.router.openai()).resolves.toEqual({
+        baseURL: "https://router.example/gateway/v1",
+        apiKey: ROUTER_KEY,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("returns typed stake status for the selected linked wallet", async () => {

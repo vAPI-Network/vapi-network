@@ -18,6 +18,7 @@ import {
   type MarketplaceDiscoveryPage,
   type VapiConfig,
 } from "@vapi-network/core";
+import { agentLinkWarning } from "@vapi-network/core/agent-link";
 import {
   callInspect,
   callPay,
@@ -187,6 +188,13 @@ export async function payCommand(
       account,
       wallet: wallet.name,
       spendCaps,
+      linkCheck: async () =>
+        await agentLinkWarning({
+          secrets: getSecretStore(dependencies),
+          wallets: wallet.store,
+          wallet: wallet.name,
+          ...(dependencies.fetchImpl === undefined ? {} : { fetchImpl: dependencies.fetchImpl }),
+        }),
       ledgerPath: paths.ledger,
       receiptsPath: paths.receipts,
       fetchImpl:
@@ -235,6 +243,8 @@ export async function payCommand(
   void _resolvedWallet;
   const { hints: _hints, ...humanResult } = result;
   void _hints;
+  // stderr keeps --json stdout clean; the warning is also in the JSON result.
+  for (const warning of result.warnings ?? []) io.stderr(warning.message);
   outputForWallet(
     io,
     json,
