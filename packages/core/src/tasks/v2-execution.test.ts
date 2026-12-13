@@ -1215,11 +1215,41 @@ describe("hosted EIP-712 consent", () => {
       expect(f.typedSign).not.toHaveBeenCalled();
     });
 
-    it("keeps split consent within one hour", async () => {
-      const { f, run } = await withExpiry(NOW_SECONDS + 86_400n, true);
-      await expect(run()).rejects.toMatchObject({ code: "v2_plan_mismatch" });
+    it("accepts an award consent at exactly 24 hours plus the clock allowance", async () => {
+      const { run } = await withExpiry(NOW_SECONDS + 86_400n + 300n);
+      await expect(run()).resolves.toMatchObject({ ok: true, kind: "consent" });
+    });
+
+    it("reads MIN_WORK_TIME for the award cutoff from the escrow clone", async () => {
+      const deadline = BigInt(Date.parse(DEADLINE) / 1000);
+      // The clone's MIN_WORK_TIME puts the cutoff at NOW + 2h; any other contract's would not.
+      const { f, run } = await withExpiry(NOW_SECONDS + 7_201n);
+      const read = f.rpc.readContract.getMockImplementation()!;
+      f.rpc.readContract.mockImplementation(async (call) =>
+        call.functionName === "MIN_WORK_TIME"
+          ? call.address.toLowerCase() === state.escrow.toLowerCase()
+            ? deadline - (NOW_SECONDS + 7_200n)
+            : 3_600n
+          : read(call),
+      );
+      await expect(run()).rejects.toMatchObject({
+        code: "v2_plan_mismatch",
+        message: "Consent signer, escrow, terms, nonce or expiry mismatch.",
+      });
       expect(f.typedSign).not.toHaveBeenCalled();
     });
+
+    it.each([NOW_SECONDS + 3_601n, NOW_SECONDS + 7_200n, NOW_SECONDS + 86_400n])(
+      "keeps split consent within one hour (expiry %s)",
+      async (expiry) => {
+        const { f, run } = await withExpiry(expiry, true);
+        await expect(run()).rejects.toMatchObject({
+          code: "v2_plan_mismatch",
+          message: "Consent signer, escrow, terms, nonce or expiry mismatch.",
+        });
+        expect(f.typedSign).not.toHaveBeenCalled();
+      },
+    );
   });
 
   it("does not say nothing was signed when a consent may have been signed and uploaded", async () => {
