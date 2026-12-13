@@ -1525,7 +1525,6 @@ describe("agentAccessToken", () => {
         });
       }
       expect(init?.method).toBe("DELETE");
-      expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${ACCESS_TOKEN}`);
       return new Response(null, { status: 200 });
     });
     const refresh = agentAccessToken({
@@ -1536,23 +1535,20 @@ describe("agentAccessToken", () => {
       now: () => expiresAt + 1,
     });
     await writing;
-    let waiting!: () => void;
-    const lockWait = new Promise<void>((resolve) => {
-      waiting = resolve;
-    });
+    const waitingForRefresh = deferred();
     const schedule = setTimeout;
     const timerSpy = vi
       .spyOn(globalThis, "setTimeout")
       .mockImplementation((callback, delay, ...args) => {
-        if (delay === 20) waiting();
+        if (delay === 20_000) waitingForRefresh.resolve();
         return schedule(callback, delay, ...args);
       });
     const logout = forgetAgentLink({ secrets, wallets, wallet: "main", fetchImpl });
     try {
-      await Promise.race([lockWait, logout]);
+      await Promise.race([waitingForRefresh.promise, logout]);
       expect(secrets.removeCalls).toEqual([]);
       expect(wallets.entry("main")?.link).toBeDefined();
-      expect(timerSpy.mock.calls.some(([, delay]) => delay === 20)).toBe(true);
+      expect(fetchImpl).toHaveBeenCalledOnce();
       finish();
       await expect(refresh).resolves.toBe("rotated-access");
       await logout;
@@ -1560,6 +1556,9 @@ describe("agentAccessToken", () => {
       expect(secrets.entries).toEqual({});
       expect((await WalletStore.open(home)).entry("main")?.link).toBeUndefined();
       expect(fetchImpl).toHaveBeenCalledTimes(2);
+      expect(new Headers(fetchImpl.mock.calls[1]?.[1]?.headers).get("authorization")).toBe(
+        "Bearer rotated-access",
+      );
     } finally {
       finish();
       await Promise.allSettled([refresh, logout]);
@@ -1710,6 +1709,7 @@ describe("agentAccessToken", () => {
       await rejected;
       expect(secrets.setCalls).toHaveLength(writesBeforeResponse);
       expect(secrets.entries).toEqual({});
+      expect(await readdir(join(home, "agent-pending"))).toEqual([]);
       expect(fetchImpl).toHaveBeenCalledTimes(2);
     } finally {
       respond(Response.json({ access_token: "rotated-access", expires_in: 3600 }));
@@ -2381,6 +2381,48 @@ describe("agentFetch", () => {
 });
 
 describe("forgetAgentLink", () => {
+  it("removes local credentials while a foreign process holds the item lock", async () => {
+    const wallets = await walletStore(await temporaryHome());
+    await wallets.setLink("main", agentLink());
+    const directory = await temporaryHome();
+    const accounts = agentSecretAccounts("main");
+    const secrets = memorySecretStore({
+      [accounts.tokens]: JSON.stringify({
+        ...linkResult().tokens,
+        expiresAt: Number.MAX_SAFE_INTEGER,
+      }),
+      [accounts.routerStake]: ROUTER_KEY,
+      [accounts.routerBalance]: "balance-router-key",
+    });
+    secrets.lockDirectory = directory;
+    const digest = createHash("sha256").update(`${directory}\0${accounts.tokens}`).digest("hex");
+    const lockFile = join(directory, `${digest}.agent-item.lock`);
+    await writeFile(lockFile, "", { flag: "wx", mode: 0o600 });
+
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const retry = deferred();
+    const schedule = setTimeout;
+    const timerSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation((fn, ms, ...args) => {
+      if (ms === 20) retry.resolve();
+      return schedule(fn, ms, ...args);
+    });
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      Response.json({ derivedStateCleanup: "complete", routerCleanup: "complete" }),
+    );
+    const logout = forgetAgentLink({ secrets, wallets, wallet: "main", fetchImpl });
+    try {
+      await Promise.race([logout.catch(() => undefined), retry.promise]);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await expect(logout).resolves.toBe(true);
+      expect(secrets.entries).toEqual({});
+      expect((await WalletStore.open(wallets.home)).entry("main")?.link).toBeUndefined();
+      expect(await readFile(lockFile, "utf8")).toBe("");
+    } finally {
+      timerSpy.mockRestore();
+      await rm(lockFile, { force: true });
+    }
+  });
+
   it("leaves name-based secrets alone when this home has no link for the wallet", async () => {
     const wallets = await walletStore(await temporaryHome());
     const account = agentSecretAccounts("main").tokens;
@@ -2432,7 +2474,7 @@ describe("forgetAgentLink", () => {
     },
   );
 
-  it("waits for another refresh past the revocation deadline before removing all credentials", async () => {
+  it("removes credentials at the revocation deadline while a joined refresh continues", async () => {
     const home = await temporaryHome();
     const wallets = await walletStore(home);
     await wallets.setLink("main", agentLink());
@@ -2442,6 +2484,7 @@ describe("forgetAgentLink", () => {
       [accounts.routerStake]: ROUTER_KEY,
       [accounts.routerBalance]: "balance-router-key",
     });
+    secrets.lockDirectory = home;
     let started!: () => void;
     const refreshing = new Promise<void>((resolve) => {
       started = resolve;
@@ -2461,59 +2504,31 @@ describe("forgetAgentLink", () => {
       wallet: "main",
       fetchImpl,
       now: () => 1_000,
-    });
+    }).catch((error: unknown) => error);
     await refreshing;
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    let waiting!: () => void;
-    const lockWait = new Promise<void>((resolve) => {
-      waiting = resolve;
-    });
-    let retrying!: () => void;
-    const lockRetry = new Promise<"retry">((resolve) => {
-      retrying = () => resolve("retry");
-    });
-    let removing!: () => void;
-    const cleanup = new Promise<"cleanup">((resolve) => {
-      removing = () => resolve("cleanup");
-    });
-    const remove = secrets.remove.bind(secrets);
-    secrets.remove = async (name) => {
-      removing();
-      return await remove(name);
-    };
-    let waits = 0;
     const waitingForRefresh = deferred();
     const schedule = setTimeout;
     const timerSpy = vi
       .spyOn(globalThis, "setTimeout")
       .mockImplementation((callback, delay, ...args) => {
         if (delay === 20_000) waitingForRefresh.resolve();
-        if (delay === 20) {
-          waits += 1;
-          if (waits === 1) waiting();
-          if (waits === 2) retrying();
-        }
         return schedule(callback, delay, ...args);
       });
-    let completed = false;
     const logout = forgetAgentLink({
       secrets,
       wallets,
       wallet: "main",
       fetchImpl,
       revocationTimeoutMs: 10,
-    }).then(() => {
-      completed = true;
     });
     try {
       await waitingForRefresh.promise;
       await vi.advanceTimersByTimeAsync(10);
-      await lockWait;
-      expect(completed).toBe(false);
-      expect(secrets.removeCalls).toEqual([]);
-      expect(wallets.entry("main")?.link).toBeDefined();
-      await vi.advanceTimersByTimeAsync(20);
-      await expect(Promise.race([lockRetry, cleanup])).resolves.toBe("retry");
+      await expect(logout).resolves.toBe(false);
+      expect(secrets.entries).toEqual({});
+      expect((await WalletStore.open(home)).entry("main")?.link).toBeUndefined();
+      expect(fetchImpl.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
       finish(
         Response.json({
           access_token: "rotated-access",
@@ -2522,21 +2537,17 @@ describe("forgetAgentLink", () => {
           scope: "mcp:call router.use",
         }),
       );
-      await expect(refresh).resolves.toBe("rotated-access");
-      await vi.waitFor(() => expect(completed).toBe(true), { interval: 1 });
-      await logout;
-      expect(secrets.setCalls).toHaveLength(1);
-      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      await expect(refresh).resolves.toMatchObject({ code: "not_linked" });
+      expect(secrets.setCalls).toEqual([]);
+      expect(fetchImpl).toHaveBeenCalledOnce();
       expect(secrets.entries).toEqual({});
-      expect((await WalletStore.open(home)).entry("main")?.link).toBeUndefined();
+      expect(await readdir(join(home, "agent-pending"))).toEqual([]);
       expect(await readAuditLog(home)).toEqual([
         expect.objectContaining({ event: "agent.unlinked" }),
       ]);
     } finally {
       finish(Response.json({ access_token: "rotated-access", expires_in: 3600 }));
-      await refresh.catch(() => undefined);
-      await vi.waitFor(() => expect(completed).toBe(true), { interval: 1 });
-      await logout;
+      await Promise.allSettled([refresh, logout]);
       timerSpy.mockRestore();
     }
   });
@@ -2568,6 +2579,12 @@ describe("forgetAgentLink", () => {
       await set(name, value);
     };
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const waitingForPublish = deferred();
+    const schedule = setTimeout;
+    const timerSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation((fn, ms, ...args) => {
+      if (ms === 20) waitingForPublish.resolve();
+      return schedule(fn, ms, ...args);
+    });
     const fetchImpl: typeof fetch = async (input) => {
       if (new URL(String(input)).pathname === "/api/agents/self")
         return new Response(null, { status: 401 });
@@ -2583,10 +2600,17 @@ describe("forgetAgentLink", () => {
     }).then(() => {
       completed = true;
     });
-    await writing;
-    await vi.advanceTimersByTimeAsync(10);
-    expect(completed).toBe(false);
-    finish();
+    try {
+      await writing;
+      await vi.advanceTimersByTimeAsync(10);
+      await Promise.race([waitingForPublish.promise, logout]);
+      expect(completed).toBe(false);
+      expect(secrets.removeCalls).toEqual([]);
+    } finally {
+      finish();
+      timerSpy.mockRestore();
+    }
+    await vi.waitFor(() => expect(completed).toBe(true), { interval: 20 });
     await logout;
     expect(secrets.entries).toEqual({});
     expect((await WalletStore.open(home)).entry("main")?.link).toBeUndefined();
@@ -3082,6 +3106,7 @@ describe("agent token refresh, review follow-ups", () => {
       message: expect.stringContaining("another vAPI home"),
     });
     expect(args.secrets.entries[args.account]).toBe(replacement);
+    expect(await readdir(join(args.home, "agent-pending"))).toEqual([]);
   });
 
   it("stores the received pair on the third attempt after two store failures", async () => {
@@ -3100,6 +3125,88 @@ describe("agent token refresh, review follow-ups", () => {
     expect(JSON.parse(args.secrets.entries[args.account]!)).toMatchObject({
       refreshToken: rotated.refresh_token,
     });
+  });
+
+  it("seals the received pair before the first secret-store write", async () => {
+    const args = await linked(0);
+    const directory = await temporaryHome();
+    args.secrets.lockDirectory = directory;
+    const pending = join(directory, "agent-pending");
+    const hash = createHash("sha256").update(REFRESH_TOKEN).digest("hex").slice(0, 24);
+    const set = args.secrets.set;
+    const write = vi.spyOn(args.secrets, "set").mockImplementation(async (account, value) => {
+      expect(account).toBe(args.account);
+      expect(await readdir(pending).catch(() => [])).toEqual([`${hash}.json`]);
+      await set(account, value);
+    });
+
+    await expect(
+      agentAccessToken({ ...args, fetchImpl: async () => Response.json(rotated) }),
+    ).resolves.toBe(rotated.access_token);
+    await expect(write.mock.results[0]?.value).resolves.toBeUndefined();
+    expect(write).toHaveBeenCalledOnce();
+    expect(await readdir(pending)).toEqual([]);
+    expect(JSON.parse(args.secrets.entries[args.account]!)).toMatchObject({
+      accessToken: rotated.access_token,
+      refreshToken: rotated.refresh_token,
+    });
+  });
+
+  it("adopts a home-local sealed pair after the shared directory becomes available", async () => {
+    const args = await linked(0);
+    const directory = join(await temporaryHome(), "shared-locks");
+    args.secrets.lockDirectory = directory;
+    await writeFile(directory, "");
+    const set = args.secrets.set;
+    const write = vi.spyOn(args.secrets, "set").mockRejectedValue(new Error("store unavailable"));
+    const fetchImpl = vi.fn<typeof fetch>(async () => Response.json(rotated));
+
+    await expect(agentAccessToken({ ...args, fetchImpl })).resolves.toBe(rotated.access_token);
+    const pending = join(args.home, "agent-pending");
+    expect(await readdir(pending)).toHaveLength(1);
+    expect(JSON.parse(args.secrets.entries[args.account]!).refreshToken).toBe(REFRESH_TOKEN);
+
+    await rm(directory);
+    await mkdir(directory);
+    write.mockImplementation(set);
+    fetchImpl.mockClear();
+    await expect(agentAccessToken({ ...args, fetchImpl })).resolves.toBe(rotated.access_token);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(await readdir(pending)).toEqual([]);
+    expect(JSON.parse(args.secrets.entries[args.account]!).refreshToken).toBe(
+      rotated.refresh_token,
+    );
+  });
+
+  it("adopts the sealed pair later when the post-response ownership read fails", async () => {
+    const args = await linked(0);
+    const directory = await temporaryHome();
+    args.secrets.lockDirectory = directory;
+    const get = args.secrets.get;
+    let failRead = false;
+    vi.spyOn(args.secrets, "get").mockImplementation(async (account) => {
+      if (failRead && account === args.account) throw new Error("store unavailable");
+      return await get(account);
+    });
+    const write = vi.spyOn(args.secrets, "set");
+    const fetchImpl = vi.fn<typeof fetch>(async () => {
+      failRead = true;
+      return Response.json(rotated);
+    });
+
+    await expect(agentAccessToken({ ...args, fetchImpl })).resolves.toBe(rotated.access_token);
+    expect(write).not.toHaveBeenCalled();
+    const pending = join(directory, "agent-pending");
+    expect(await readdir(pending)).toHaveLength(1);
+
+    failRead = false;
+    await expect(agentAccessToken({ ...args, fetchImpl })).resolves.toBe(rotated.access_token);
+    expect(write).toHaveBeenCalledOnce();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(await readdir(pending)).toEqual([]);
+    expect(JSON.parse(args.secrets.entries[args.account]!).refreshToken).toBe(
+      rotated.refresh_token,
+    );
   });
 
   it("recovers a sealed pair in a new WalletStore and removes it after a successful write", async () => {
