@@ -7616,7 +7616,8 @@ describe("task share cards and visibility", () => {
   it("prints a card once when the lifecycle keys the milestone by escrow index", async () => {
     const settled = milestoneOrder({ milestoneState: "released", resolution: "release" });
     const milestone = settled.workOrder.milestones[0]!;
-    Object.assign(milestone, { share, shareVariants });
+    // The order's second milestone, listed first: matching must use `i`, not the position.
+    Object.assign(milestone, { share, shareVariants, ordinal: 2 });
     // A funded task's lifecycle comes from chain state: escrow index `i`, no milestone id.
     const lifecycle = {
       shape: "task" as const,
