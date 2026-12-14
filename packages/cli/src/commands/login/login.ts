@@ -12,6 +12,7 @@ import {
   UNCONFIRMED_REVOCATION_MESSAGE,
   agentFetch,
   agentSecretAccounts,
+  ensureAgentCredentialDirectory,
   forgetAgentLink,
   pollDeviceLink,
   saveAgentLink,
@@ -72,6 +73,11 @@ export async function runLoginFlow(
   const apiBase = options.apiBase ?? registryBaseUrl(config);
   const fetchImpl = commandFetch(dependencies, config);
   const secrets = getSecretStore(dependencies, target.store.home);
+  await ensureAgentCredentialDirectory({
+    secrets,
+    wallets: target.store,
+    wallet: target.name,
+  });
   const device = await ensureDeviceName({
     env: getEnvironment(dependencies),
     configPath: paths.config,

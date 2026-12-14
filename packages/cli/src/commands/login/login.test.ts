@@ -118,6 +118,26 @@ describe("vapi login", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("sends no request when the agent credential lock directory cannot be created", async () => {
+    const home = await initializedHome();
+    const blocker = join(home, "not-a-directory");
+    await writeFile(blocker, "");
+    const start = vi.fn<typeof startDeviceLink>(async () => START);
+    const fetchImpl = vi.fn<typeof fetch>();
+
+    await expect(
+      runLoginFlow(["--wallet", "researcher"], false, captureIo().io, {
+        interactive: false,
+        env: {},
+        secretStore: { ...secretStoreStub(), lockDirectory: join(blocker, "locks") },
+        agentLink: { startDeviceLink: start, pollDeviceLink: async () => RESULT },
+        fetchImpl,
+      }),
+    ).rejects.toThrow("The agent credential lock directory could not be created.");
+    expect(start).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("links a wallet, opens the approval page for a person, and requests default scopes", async () => {
     await initializedHome();
     const entries: Record<string, string> = {};

@@ -1120,6 +1120,19 @@ type AgentTokenItem = {
   lockPath: string;
 };
 
+/**
+ * Creates the directory that will hold this wallet's agent credential locks
+ * and recovery files. Login runs it before any request, so an owner never
+ * approves a link this machine cannot store.
+ */
+export async function ensureAgentCredentialDirectory(args: {
+  secrets: SecretStore;
+  wallets: WalletStore;
+  wallet: WalletName;
+}): Promise<void> {
+  await agentTokenItem(args, agentSecretAccounts(args.wallet).tokens);
+}
+
 async function agentTokenItem(
   args: Pick<Parameters<typeof agentAccessToken>[0], "secrets" | "wallets">,
   account: string,

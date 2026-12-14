@@ -14,8 +14,9 @@ sentence under it is the summary shown on the
 
 ### Fixed
 
-- Agent token refresh keeps a rotated pair through transient secret-store failures and can recover it from an encrypted local file. MCP sessions and CLI commands reuse rotations across vAPI homes that share a secret store. If another home linked that wallet name to a different agent, run `vapi login` in the current home or use a different wallet name.
-- The `vapi logout` revocation deadline stops waiting for hosted cleanup while an agent token refresh can continue. Local logout waits for the credential lock before removing the link and its credentials.
+- An agent link no longer drops after a token refresh whose answer the client failed to keep. vAPI rotates the refresh token when it receives a refresh, and sending the old one again revokes the link, after which Earn stops counting the agent's paid Calls. The client now seals the new pair in an encrypted recovery file before it stores it, retries a failed OS secret store write, and keeps the new pair when the stored copy changed during the request. A refresh answer that carries a new refresh token keeps it even when the rest of the answer is incomplete.
+- Every vAPI home on a machine shares one OS secret store entry per wallet name. Token refreshes, `vapi login` and `vapi logout` now serialize on that entry through `~/.vapi/locks/`, so two homes no longer send the same refresh token. A home whose wallet name another home linked to a different agent reports that the agent is not linked and asks for `vapi login`, instead of sending the other link's token. `vapi login`, `vapi accounts add` and the MCP `accounts.add` tool check that `~/.vapi/locks/` can be created before they contact vAPI.
+- The `vapi logout` revocation deadline stops waiting for an agent token refresh without cutting the request off. Local logout waits for that refresh to finish before it removes the link and its credentials.
 
 ## 0.21.0 - 2026-12-13
 

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   DEFAULT_AGENT_SCOPES,
   AgentLinkError,
+  ensureAgentCredentialDirectory,
   pollDeviceLink as completeDeviceLink,
   saveAgentLink as storeAgentLink,
   startDeviceLink as beginDeviceLink,
@@ -255,6 +256,11 @@ export async function startAccountLink(args: StartAccountLinkArgs): Promise<Acco
   let bearer: string | undefined;
   try {
     validateAgentLinkLabel(label);
+    await ensureAgentCredentialDirectory({
+      secrets: args.secrets,
+      wallets: args.store,
+      wallet: args.account,
+    });
     const device = await ensureDeviceName({
       ...(args.env === undefined ? {} : { env: args.env }),
       ...(args.hostname === undefined ? {} : { hostname: args.hostname }),
