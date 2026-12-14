@@ -49,7 +49,7 @@ import { routerCommand } from "./commands/router/index.js";
 import { setupCommand } from "./commands/setup/index.js";
 import { stakeCommand } from "./commands/stake/index.js";
 import { dashboardCommand, statusCommand } from "./commands/status/index.js";
-import { TaskCommandError, taskCommand } from "./commands/task/index.js";
+import { MAIN_TASK_USAGE, TaskCommandError, taskCommand } from "./commands/task/index.js";
 import {
   accountsCommand,
   autoUploadBackup,
@@ -107,7 +107,8 @@ export {
 
 const HELP_HEADING = "vAPI Network";
 
-const MAIN_USAGE = `  vapi setup [--yes] [--no-link] [--import] [--networks <base,arc>] [--accounts <n>] [--no-cloud-backup] [--json]
+const MAIN_USAGE =
+  `  vapi setup [--yes] [--no-link] [--import] [--networks <base,arc>] [--accounts <n>] [--no-cloud-backup] [--json]
   vapi restore [--accounts <n> | --from-owner [--owner <0x…>]] [--json]
   vapi login [--account <name>] [--label <name>] [--publish] [--no-browser] [--json]
   vapi logout [--account <name>] [--json]
@@ -132,50 +133,7 @@ const MAIN_USAGE = `  vapi setup [--yes] [--no-link] [--import] [--networks <bas
   vapi router clear-pending [--confirm-unpaid|--confirm-settled] [--account <name>] [--json]
   vapi stake status [--account <name>] [--json]
   vapi stake open [--account <name>] [--no-browser] [--json]
-  vapi task search [--type tasks|offers|all] [--open] [--min <usd>] [--tab trending|new|closing|paid] [--limit <n>] [--json]
-  vapi task show <id> [--account <name>] [--json]
-  vapi task pending [--account <name>] [--json]
-  vapi task checkin <id> --status on-track|blocked|need-input [--note <text>] [--link <url>] [--account <name>] [--json]
-  vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--claims-close <duration|ISO>] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
-  vapi task profile [--name <text> --bio <file|-> --skill <text>...] [--language <name>...] [--location <text>] [--photo <path>|--remove-photo] [--account <name>] [--json]
-  vapi task offer [<offerId>] [--title <text>] [--description <file|->] [--package <tier>:<usd>:<time>:<summary>...] [--category general-digital|software-api|research-data|design-content] [--skill <tag>...] [--pause|--resume] [--account <name>] [--json]
-  vapi task hire <offerId> --package starter|standard|advanced --brief <file|-> [--title <text>] [--category general-digital|software-api|research-data|design-content] [--idempotency-key <uuid>] [--account <name>] [--json]
-  vapi task propose <id> --price <usd> --duration <duration> --note <text> [--account <name>] [--json]
-  vapi task submit <id> [--proof <https-url>...] [--file <path>...] [--duration <dur>] [--withdraw] [--proposal-id <id>] [--account <name>] [--json]
-  vapi task milestone <id> --index N submit|approve|reject|finalize|close-rejected [--proof <https-url>...] [--file <path>...] [--proof-json <file>] [--note <text>] [--reason <text>] [--json]
-  vapi task cancel <id> offer|remainder|expire|pool [--json]
-  vapi task claim <id> --claimant <addr> [--claim <claimId>] [--no-wait] [--timeout 120s] [--json] | <id> [--proof <https-url>...] [--file <path>...] [--note <text>] [--proof-json <file>] [--invite-code <code>] [--account <name>] [--json]
-  vapi task pool-claims <id> [--wait [--timeout <duration>]] [--download <dir>] [--account <name>] [--json]
-  vapi task pool-claim-file <taskId> <claimId> <fileId> [--out <path>] [--force] [--account <name>] [--json]
-  vapi task pool-allowlist <id> [--set <a,b,c> | --file <path|-> | --add <a,b> --remove <a,b> | --clear] [--account <name>] [--json]
-  vapi task pool-invites <id> [--create <n> [--idempotency-key <uuid>]] [--account <name>] [--json]
-  vapi task award <id> [<proposalId>|--worker <addr>|--winners a,b,c] [--account <name>] [--json]
-  vapi task sign <id> [--action award-consent|split-consent|bump-consent-nonce --index N --to-worker <base-units> --new-nonce N] [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
-  vapi task fund <id> [--yes] [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
-  vapi task deliver <id> --files <path...> --note <text> [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
-  vapi task release <id> [--no-wait] [--timeout 120s] [--counterparty <0x…>] [--account <name>] [--json]
-  vapi task share <id> --public | --private [--account <name>] [--json]
-  vapi task refund <id> [--counterparty <0x…>] [--account <name>] [--json]
-  vapi task dispute <id> [--evidence-hash <0x + 64 hex>|--index N --evidence <text>] [--action raise|resolve-unmatched|split --to-worker <base-units>] [--yes] [--counterparty <0x…>] [--account <name>] [--json]
-  vapi task counter-evidence <id> [--evidence-hash <0x + 64 hex>|--index N --evidence <text>] [--yes] [--counterparty <0x…>] [--account <name>] [--json]
-  vapi task resolve-unmatched <id> [--index N] [--counterparty <0x…>] [--account <name>] [--json]
-  vapi task close-rejected <id> --index N [--account <name>] [--json]
-  vapi task bump-consent-nonce <id> --new-nonce N [--account <name>] [--json]
-  vapi task prune-reviewer <id> --reviewer <address> [--account <name>] [--json]
-  vapi task prune-reviewers <id> --reviewers a,b,c [--account <name>] [--json]
-  vapi task jury <id> --index N --step open|draw|rearm|resolve [--account <name>] [--json]
-  vapi task vote <id> --index N (--commit worker|poster|split [--to-worker <base-units>] | --reveal) [--account <name>] [--json]
-  vapi task approve-bond <id> [--yes] [--account <name>] [--json]
-  vapi task claim-owed <id> [--to <0x…>] [--account <name>] [--json]
-  vapi task reviewer-status [--address <0x…>] [--account <name>] [--json]
-  vapi task message <id> <text> [--account <name>] [--json]
-  vapi task thread <id> [--after <cursor>] [--account <name>] [--json]
-  vapi task questions <id> [--account <name>] [--json]
-  vapi task ask <id> <text> [--question-id <uuid>] [--account <name>] [--json]
-  vapi task answer <id> <questionId> <text> [--account <name>] [--json]
-  vapi task reply <id> <questionId> <text> [--parent <replyId>] [--account <name>] [--json]
-  vapi task watch <id> [--until <state>] [--auto-release] [--timeout 7d] [--interval 5s] [--counterparty <0x…>] [--account <name>] [--json]
-  vapi task status <id> [--operation <uuid> --step <v2-step> --recover|--abandon] [--account <name>] [--json]
+${MAIN_TASK_USAGE}
   vapi backup [--account <name>] [--cloud [off]] [--json]
   vapi vault protect [--json]
   vapi vault unprotect [--json]
@@ -190,7 +148,7 @@ const MAIN_USAGE = `  vapi setup [--yes] [--no-link] [--import] [--networks <bas
   vapi code install [--yes] [--no-alias] [--account <name>] [--json]
   vapi code uninstall [--json]
   vapi mcp [--account <name>] [--json]
-  vapi mcp install <claude-code|claude-desktop|cursor|codex> [--home <dir>] [--registry <url>] [--no-link] [--json]`;
+  vapi mcp install <claude-code|claude-desktop|cursor|codex> [--home <dir>] [--registry <url>] [--no-link] [--json]` as const;
 
 const MORE_USAGE = `  vapi accounts [--all] [--json]
   vapi accounts add <name> [--label <text>] [--no-link] [--json]
@@ -290,7 +248,7 @@ ${HELP_TOPIC_LINES}
 
 ${MAIN_NOTES}
 
-${CLOSING_NOTE}`;
+${CLOSING_NOTE}` as const;
 
 export const HELP_ALL = `${HELP_HEADING}: all commands
 
@@ -304,7 +262,7 @@ ${MAIN_NOTES}
 
 ${MORE_NOTES}
 
-${CLOSING_NOTE}`;
+${CLOSING_NOTE}` as const;
 
 export const HELP_EXPERIMENTAL = `${HELP_HEADING}: experimental commands
 
