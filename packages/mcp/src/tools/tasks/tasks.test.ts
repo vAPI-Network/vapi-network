@@ -994,6 +994,21 @@ describe("task wallet and route boundaries", () => {
     },
   );
 
+  it("keeps the unlinked status fallback separate from show without writing to stdout", async () => {
+    const publicTask = vi.fn().mockResolvedValue({ id: ID, receiptUrl: null });
+    const factory = vi.fn(() => ({ publicTask }) as unknown as TasksClient);
+    const { server, store } = await watchServer({ client: factory, now: () => new Date(NOW) });
+    await store.clearLink("main");
+    const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    for (const name of ["tasks.show", "tasks.status"]) {
+      const result = await server.callTool({ name, arguments: { id: ID } });
+      expect(result.structuredContent).toMatchObject({ task: { id: ID } });
+      expect(factory).toHaveBeenCalledTimes(name === "tasks.show" ? 1 : 2);
+      factory.mockClear();
+    }
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it("uses the public status card when the selected wallet is not linked", async () => {
     const payment = vi.spyOn(WalletSession.prototype, "payment");
     const client = {

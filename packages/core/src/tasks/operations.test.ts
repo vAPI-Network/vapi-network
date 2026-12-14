@@ -19,6 +19,7 @@ import {
   shareTask,
   proposeTask,
   searchTasks,
+  showTask,
   signTaskScope,
   taskPolicyForWallet,
   taskRequest,
@@ -630,6 +631,43 @@ describe("a readiness document that reports Tasks as unavailable", () => {
       expect(unlock).not.toHaveBeenCalled();
     },
   );
+});
+
+describe.each(["show", "status"] as const)("public task %s", (verb) => {
+  const read = verb === "show" ? showTask : taskStatus;
+  const input = { id: ORDER, signedIn: false } as const;
+
+  it("keeps the server receipt and removes ballot details", async () => {
+    const receiptUrl = "https://tasks.example/receipt";
+    const publicTask = vi
+      .fn()
+      .mockResolvedValue({ id: ORDER, receiptUrl, extra: { salt: "hidden" } });
+    const ctx = operationFixture();
+    await expect(read({ ...ctx, client: { ...ctx.client, publicTask } }, input)).resolves.toEqual({
+      task: { id: ORDER, receiptUrl, extra: {} },
+      receiptUrl,
+      receiptUrlSource: "server",
+      lifecycle: null,
+      nextAction: { action: "none" },
+    });
+    expect(publicTask).toHaveBeenCalledExactlyOnceWith(ORDER);
+  });
+
+  it("rejects missing and mismatched cards and names the verb on an unavailable route", async () => {
+    const publicTask = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: ESCROW })
+      .mockRejectedValueOnce(new TasksClientError("http", "route missing", 404));
+    const ctx = operationFixture();
+    const context = { ...ctx, client: { ...ctx.client, publicTask } };
+    await expect(read(context, input)).rejects.toMatchObject({ code: "not_found" });
+    await expect(read(context, input)).rejects.toMatchObject({ code: "invalid_response" });
+    await expect(read(context, input)).rejects.toMatchObject({
+      code: "not_available",
+      message: `${verb} is not available on this server yet.`,
+    });
+  });
 });
 
 describe("taskStatus", () => {

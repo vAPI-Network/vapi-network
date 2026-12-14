@@ -676,6 +676,18 @@ export function createTasksTools(options: TasksToolsOptions) {
     };
   }
 
+  async function readContext(verb: "show" | "status", wallet?: string) {
+    await options.wallets?.reload();
+    const publicOnly =
+      wallet === undefined &&
+      options.session.activeName === undefined &&
+      options.wallets !== undefined &&
+      options.wallets.names().length === 0;
+    const candidate = await context(wallet, publicOnly);
+    if (verb === "status" && !candidate.token && !publicOnly) return context(undefined, true);
+    return candidate;
+  }
+
   async function acting(wallet?: string, signal?: AbortSignal) {
     const result = await context(wallet, false, signal);
     if (!result.token || !result.selected)
@@ -815,13 +827,7 @@ export function createTasksTools(options: TasksToolsOptions) {
       return taskResult(tasks, false, offers === undefined ? undefined : { offers });
     },
     async show(input: Input<typeof tasksShowTool>) {
-      await options.wallets?.reload();
-      const publicOnly =
-        input.wallet === undefined &&
-        options.session.activeName === undefined &&
-        options.wallets !== undefined &&
-        options.wallets.names().length === 0;
-      const ctx = await context(input.wallet, publicOnly);
+      const ctx = await readContext("show", input.wallet);
       return taskResult(await showTask(ctx, { id: input.id, signedIn: Boolean(ctx.token) }));
     },
     async pending(input: Input<typeof tasksPendingTool>) {
@@ -1594,14 +1600,7 @@ export function createTasksTools(options: TasksToolsOptions) {
           ),
         );
       }
-      await options.wallets?.reload();
-      const publicOnly =
-        input.wallet === undefined &&
-        options.session.activeName === undefined &&
-        options.wallets !== undefined &&
-        options.wallets.names().length === 0;
-      const candidate = await context(input.wallet, publicOnly);
-      const ctx = candidate.token || publicOnly ? candidate : await context(undefined, true);
+      const ctx = await readContext("status", input.wallet);
       return taskResult(await taskStatus(ctx, { id: input.id, signedIn: Boolean(ctx.token) }));
     },
   };

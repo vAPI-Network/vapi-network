@@ -643,24 +643,9 @@ export async function showTask(
       ...(receipts[0] ?? {}),
     });
   }
-  const task = await taskRequest(
-    "show",
-    "publicTask",
-    () => taskReadWithoutBallots("show", () => context.client.publicTask(input.id)),
-    context,
-  );
-  if (!task) throw new TaskOperationError("not_found", `Task ${input.id} was not found.`);
-  if (task.id !== input.id)
-    throw new TaskOperationError("invalid_response", "The response belongs to a different task.");
-  return redactTaskV2Ballots({
-    task,
-    lifecycle: task.lifecycle ?? null,
-    nextAction: viewNextAction({ nextAction: task.nextAction }),
-    ...(task.receiptUrl
-      ? { receiptUrl: task.receiptUrl, receiptUrlSource: "server" as const }
-      : {}),
-  });
+  return publicTaskView(context, input, "show");
 }
+
 export async function taskStatus(
   context: TaskOperationContext,
   input: { id: string; signedIn: boolean },
@@ -716,10 +701,18 @@ export async function taskStatus(
       nextAfter: page?.nextAfter ?? null,
     });
   }
+  return publicTaskView(context, input, "status");
+}
+
+async function publicTaskView(
+  context: TaskOperationContext,
+  input: { id: string },
+  verb: "show" | "status",
+) {
   const task = await taskRequest(
-    "status",
+    verb,
     "publicTask",
-    () => taskReadWithoutBallots("status", () => context.client.publicTask(input.id)),
+    () => taskReadWithoutBallots(verb, () => context.client.publicTask(input.id)),
     context,
   );
   if (!task) throw new TaskOperationError("not_found", `Task ${input.id} was not found.`);
@@ -734,6 +727,7 @@ export async function taskStatus(
       : {}),
   });
 }
+
 export async function awardTask(
   context: TaskOperationContext,
   input: { id: string; proposalId: string },
