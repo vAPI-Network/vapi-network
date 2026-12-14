@@ -171,15 +171,36 @@ export async function taskV2Command(
     )
       throw new UsageError("Award --action takes only request-consent, with --worker <address>.");
     const result = await requestAwardConsentTask(context, { id, provider: worker });
-    io.stdout(
-      json
-        ? JSON.stringify({ command: "task award", wallet: target.name, ok: true, ...result })
-        : [
-            `Asked ${result.providerAddress} to sign award consent for task ${id}.`,
-            `They run vapi task sign ${id} --action award-consent; then award with vapi task award ${id} --worker ${result.providerAddress} while that consent lasts (up to 24 hours, never past the award cutoff).`,
-            `The award window closes at ${result.validUntil}.`,
-          ].join("\n"),
+    if (json) {
+      io.stdout(
+        JSON.stringify({ command: "task award", wallet: target.name, ok: true, ...result }),
+      );
+      return;
+    }
+    const lines: string[] = [];
+    if (result.outcome === "already-signed") {
+      lines.push(`${result.providerAddress} already signed award consent for task ${id}.`);
+    } else if (
+      result.outcome &&
+      result.outcome !== "requested" &&
+      result.outcome !== "already-requested"
+    ) {
+      io.stdout(
+        `Check award consent with vapi task show ${id}. The award window closes at ${result.validUntil}.`,
+      );
+      return;
+    } else {
+      const prefix = result.outcome === "already-requested" ? "You already asked" : "Asked";
+      lines.push(
+        `${prefix} ${result.providerAddress} to sign award consent for task ${id}.`,
+        `They run vapi task sign ${id} --action award-consent.`,
+      );
+    }
+    lines.push(
+      `While consent is valid, award with vapi task award ${id} --worker ${result.providerAddress}.`,
+      `Consent lasts up to 24 hours and never past the award cutoff. The award window closes at ${result.validUntil}.`,
     );
+    io.stdout(lines.join("\n"));
     return;
   }
   let write: TaskV2Action | undefined, consent: TaskV2Consent | undefined;

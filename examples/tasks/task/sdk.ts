@@ -70,9 +70,22 @@ switch (step) {
     const worker = arg(4, "worker address", USAGE);
     const poster = await openTasks(account("POSTER_ACCOUNT"));
     const result = await requestAwardConsentTask(poster.context, { id, provider: worker });
-    console.log(
-      `Asked ${result.providerAddress} to sign award consent for ${id}. No money moved. The award window closes at ${result.validUntil}.`,
-    );
+    let message: string;
+    switch (result.outcome) {
+      case "already-signed":
+        message = `${result.providerAddress} already signed award consent.`;
+        break;
+      case "already-requested":
+        message = `You already asked ${result.providerAddress} to sign award consent.`;
+        break;
+      case undefined:
+      case "requested":
+        message = `Asked ${result.providerAddress} to sign award consent.`;
+        break;
+      default:
+        message = `Check award consent for task ${id}.`;
+    }
+    console.log(`${message} No money moved. The award window closes at ${result.validUntil}.`);
     break;
   }
   case "sign": {
