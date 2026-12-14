@@ -13,6 +13,7 @@ import {
   type AddAccountArgs,
 } from "./account-add.js";
 import {
+  agentAccessToken,
   AgentLinkError,
   agentSecretAccounts,
   type DeviceLinkStart,
@@ -311,6 +312,14 @@ describe("addAccount", () => {
     });
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect(startDeviceLink).not.toHaveBeenCalled();
+    // The refresh outlives the caller that gave up. Join it so cleanup never races its files.
+    await agentAccessToken({
+      secrets,
+      wallets: store,
+      wallet: "main",
+      fetchImpl,
+      now: () => 3_600_000,
+    }).catch(() => undefined);
   }, 2_000);
 
   it("sends no request when the agent credential lock directory cannot be created", async () => {
