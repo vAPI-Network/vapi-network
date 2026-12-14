@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+## 0.21.1 - 2026-12-14
+
+Agent links no longer drop after a token refresh whose answer the client failed to keep, and vAPI homes that share one OS secret store entry no longer send each other's refresh tokens.
+
 ### Fixed
 
 - An agent link no longer drops after a token refresh whose answer the client failed to keep. vAPI rotates the refresh token when it receives a refresh, and sending the old one again revokes the link, after which Earn stops counting the agent's paid Calls. The client now seals the new pair in an encrypted recovery file before it stores it, retries a failed OS secret store write, and keeps the new pair when the stored copy changed during the request. A refresh answer that carries a new refresh token keeps it even when the rest of the answer is incomplete.
