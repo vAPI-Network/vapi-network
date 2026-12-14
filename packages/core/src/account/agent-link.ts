@@ -106,6 +106,8 @@ const AGENT_TOKEN_REFRESH_TIMEOUT_MS = 20_000;
  * well below the five minutes after which a credential lock counts as stale.
  */
 const AGENT_TOKEN_REFRESH_HARD_LIMIT_MS = 120_000;
+const CREDENTIAL_LOCK_TIMEOUT_MS = 30_000;
+const LOGOUT_ITEM_LOCK_TIMEOUT_MS = AGENT_TOKEN_REFRESH_HARD_LIMIT_MS + CREDENTIAL_LOCK_TIMEOUT_MS;
 const AGENT_TOKEN_REFRESH = "agent token refresh";
 
 export function validateAgentLinkLabel(label: string): void {
@@ -663,6 +665,8 @@ export async function forgetAgentLink(args: {
       throw httpError(
         "The OS secret store is unavailable. Local credentials could not be removed.",
       );
+    const accounts = agentSecretAccounts(args.wallet);
+    const item = await agentTokenItem(args, accounts.tokens);
     let confirmed = false;
     const deadline = new AbortController();
     const timer = setTimeout(
@@ -683,17 +687,21 @@ export async function forgetAgentLink(args: {
       clearTimeout(timer);
     }
 
-    const accounts = agentSecretAccounts(args.wallet);
     await withAgentCredentialLock(args.wallets, `wallet:${args.wallet}`, async () => {
-      const item = await agentTokenItem(args, accounts.tokens);
-      await withCredentialPublishLock(args.wallets, args.wallet, async () => {
-        const stored = parseTokens(await safeGetSecret(args.secrets, accounts.tokens));
-        if (stored?.clientId === undefined || stored.clientId === link.clientId) {
-          await removeSecretAccounts(args.secrets, accounts);
-          await clearPendingTokens(item, stored);
-        }
-        await args.wallets.clearLink(args.wallet);
-      });
+      await withCredentialLockFile(
+        item.lockPath,
+        async () => {
+          await withCredentialPublishLock(args.wallets, args.wallet, async () => {
+            const stored = parseTokens(await safeGetSecret(args.secrets, accounts.tokens));
+            if (!belongsToAnotherLink(stored, link.clientId)) {
+              await removeSecretAccounts(args.secrets, accounts);
+              await clearPendingTokens(item, stored);
+            }
+            await args.wallets.clearLink(args.wallet);
+          });
+        },
+        LOGOUT_ITEM_LOCK_TIMEOUT_MS,
+      );
     });
     await appendAudit(args.home ?? args.wallets.home, {
       event: "agent.unlinked",
@@ -714,11 +722,7 @@ async function resolveAgentAccessToken(
   if (link === undefined || !args.secrets.available) throw notLinkedError();
   const item = await agentTokenItem(args, agentSecretAccounts(args.wallet).tokens);
   const state = await readAgentTokens(args.secrets, item);
-  if (
-    !state.recovery &&
-    state.paths.size === 0 &&
-    !belongsToAnotherLink(state.tokens, link.clientId)
-  ) {
+  if (state.paths.size === 0 && !belongsToAnotherLink(state.tokens, link.clientId)) {
     const tokens = state.tokens;
     if (tokens === undefined) throw notLinkedError();
     if (tokens.revoked) throw new AgentLinkError("not_linked", AGENT_LINK_REVOKED_MESSAGE);
@@ -741,13 +745,11 @@ async function resolveAgentAccessToken(
 // Core can appear in more than one self-contained package bundle.
 type AgentRefreshState = {
   inFlightRefreshes: Map<string, Promise<string>>;
-  pendingInMemory: Map<string, PendingTokens>;
 };
 const agentRefreshState = Symbol.for("@vapi-network/core/agent-refresh-state");
 const processState = globalThis as unknown as Record<symbol, AgentRefreshState | undefined>;
-const { inFlightRefreshes, pendingInMemory } = (processState[agentRefreshState] ??= {
+const { inFlightRefreshes } = (processState[agentRefreshState] ??= {
   inFlightRefreshes: new Map<string, Promise<string>>(),
-  pendingInMemory: new Map<string, PendingTokens>(),
 });
 
 /**
@@ -866,7 +868,7 @@ async function refreshAgentTokens(
     );
     if (!response.ok) {
       if (response.status === 400 && stringField(payload, "error") === "invalid_grant") {
-        await rememberRevokedLink(args, item, clientId, current, state, refreshToken);
+        await rememberRevokedLink(args, item, clientId, current, refreshToken);
         throw new AgentLinkError("not_linked", AGENT_LINK_REVOKED_MESSAGE);
       }
       throw httpError("The vAPI agent token refresh failed.");
@@ -898,40 +900,33 @@ async function refreshAgentTokens(
     };
 
     // Keep the rotated pair recoverable through a crash or a partial store write.
-    const pending = recoveryForRefresh(item, state, refreshToken, refreshed);
-    const path = pendingPath(item.directory, pending.anchor);
-    const sealed = await sealPendingTokens(item, path, pending);
-    let checkedLink = false;
-    try {
-      await withCredentialPublishLock(args.wallets, args.wallet, async () => {
-        await args.wallets.reload();
-        checkedLink = true;
-        const latest = args.wallets.entry(args.wallet)?.link;
-        let discard: AgentLinkError | undefined;
-        if (latest === undefined) discard = notLinkedError();
-        else if (latest.clientId !== clientId) discard = linkChangedError();
+    const path = pendingPath(item.directory, refreshToken);
+    const sealed = await sealPendingTokens(path, refreshToken, refreshed);
+    await withCredentialPublishLock(args.wallets, args.wallet, async () => {
+      await args.wallets.reload();
+      const latest = args.wallets.entry(args.wallet)?.link;
+      let discard: AgentLinkError | undefined;
+      if (latest === undefined) discard = notLinkedError();
+      else if (latest.clientId !== clientId) discard = linkChangedError();
 
-        // A failed read leaves ownership unknown. Keep the sealed pair for recovery.
-        const raw = discard
-          ? undefined
-          : await safeGetSecret(args.secrets, item.account).catch(() => null);
-        if (raw !== null && belongsToAnotherLink(parseTokens(raw), clientId)) {
-          discard = otherLinkError();
-        }
-        if (discard !== undefined) {
-          await unlink(path).catch(() => undefined);
-          throw discard;
-        }
-        if (raw !== null && (await tryStoreTokens(args.secrets, item.account, refreshed))) {
-          await discardPendingTokens(item, state.paths.add(path));
-        } else if (!sealed) {
-          retainPendingTokens(item, pending);
-        }
-      });
-    } catch (error) {
-      if (!checkedLink && !sealed) retainPendingTokens(item, pending);
-      throw error;
-    }
+      // A failed read leaves ownership unknown. Keep the sealed pair for recovery.
+      const raw = discard
+        ? undefined
+        : await safeGetSecret(args.secrets, item.account).catch(() => null);
+      if (raw !== null && belongsToAnotherLink(parseTokens(raw), clientId))
+        discard = otherLinkError();
+      if (discard !== undefined) {
+        await unlink(path).catch(() => undefined);
+        throw discard;
+      }
+      if (raw !== null && (await tryStoreTokens(args.secrets, item.account, refreshed))) {
+        await discardPendingTokens(state.paths.add(path));
+      } else if (!sealed) {
+        throw httpError(
+          "The refreshed agent credentials could not be stored. The link may need vapi login.",
+        );
+      }
+    });
     if (!valid) throw invalidResponseError();
     return refreshed.accessToken;
   });
@@ -943,7 +938,6 @@ async function rememberRevokedLink(
   item: AgentTokenItem,
   clientId: string,
   sent: ParsedAgentTokens,
-  state: AgentTokenState,
   refreshToken: string,
 ): Promise<void> {
   await withCredentialPublishLock(args.wallets, args.wallet, async () => {
@@ -967,13 +961,10 @@ async function rememberRevokedLink(
       clientId,
     };
     if (await tryStoreTokens(args.secrets, item.account, revoked)) {
-      await discardPendingTokens(item, state.paths);
+      await discardPendingTokens(latest.paths);
       return;
     }
-    const pending = recoveryForRefresh(item, state, refreshToken, revoked);
-    if (!(await sealPendingTokens(item, pendingPath(item.directory, pending.anchor), pending))) {
-      retainPendingTokens(item, pending);
-    }
+    await sealPendingTokens(pendingPath(item.directory, refreshToken), refreshToken, revoked);
   }).catch(() => undefined);
 }
 
@@ -1125,7 +1116,6 @@ export async function withAgentCredentialLock<T>(
 type AgentTokenItem = {
   account: string;
   directory: string;
-  otherDirectory: string | undefined;
   key: string;
   lockPath: string;
 };
@@ -1134,23 +1124,17 @@ async function agentTokenItem(
   args: Pick<Parameters<typeof agentAccessToken>[0], "secrets" | "wallets">,
   account: string,
 ): Promise<AgentTokenItem> {
-  const configured = args.secrets.lockDirectory;
-  const sharedDirectory = configured === undefined ? undefined : resolve(configured);
-  const shared =
-    sharedDirectory !== undefined &&
-    (await mkdir(sharedDirectory, { recursive: true, mode: 0o700 }).then(
-      () => true,
-      () => false,
-    ));
-  const localDirectory = resolve(dirname(args.wallets.registryPath));
-  const directory = shared ? sharedDirectory : localDirectory;
-  const alternate = shared ? localDirectory : sharedDirectory;
+  const directory = resolve(args.secrets.lockDirectory ?? dirname(args.wallets.registryPath));
+  try {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+  } catch {
+    throw httpError("The agent credential lock directory could not be created.");
+  }
   const key = `${directory}\0${account}`;
   const digest = createHash("sha256").update(key).digest("hex");
   return {
     account,
     directory,
-    otherDirectory: alternate === directory ? undefined : alternate,
     key,
     lockPath: join(directory, `${digest}.agent-item.lock`),
   };
@@ -1170,9 +1154,10 @@ async function withRefreshItemLock<T>(
 async function withCredentialLockFile<T>(
   lockPath: string,
   operation: () => Promise<T>,
+  timeoutMs = CREDENTIAL_LOCK_TIMEOUT_MS,
 ): Promise<T> {
   await mkdir(dirname(lockPath), { recursive: true, mode: 0o700 });
-  const deadline = Date.now() + 30_000;
+  const deadline = Date.now() + timeoutMs;
   let handle: FileHandle | undefined;
 
   while (!handle) {
@@ -1292,24 +1277,16 @@ function linkChangedError(): AgentLinkError {
   return httpError("The agent link changed during the token refresh. Retry the request.");
 }
 
-type PendingTokens = { anchor: string; tokens: ParsedAgentTokens };
 type AgentTokenState = {
   stored: ParsedAgentTokens | undefined;
   tokens: ParsedAgentTokens | undefined;
   paths: Set<string>;
-  invalidPaths: string[];
-  recovery?: PendingTokens | undefined;
+  invalidPath?: string;
 };
 
 function pendingPath(directory: string, refreshToken: string): string {
   const digest = createHash("sha256").update(refreshToken).digest("hex").slice(0, 24);
   return join(directory, "agent-pending", `${digest}.json`);
-}
-
-function pendingPaths(item: AgentTokenItem, refreshToken: string): string[] {
-  const paths = [pendingPath(item.directory, refreshToken)];
-  if (item.otherDirectory !== undefined) paths.push(pendingPath(item.otherDirectory, refreshToken));
-  return paths;
 }
 
 function pendingKey(refreshToken: string, salt: Buffer): Buffer {
@@ -1321,31 +1298,24 @@ function pendingKey(refreshToken: string, salt: Buffer): Buffer {
 async function openPendingTokens(
   path: string,
   refreshToken: string,
-  alternateDirectory: boolean,
 ): Promise<ParsedAgentTokens | null | undefined> {
   let contents: string;
   try {
     contents = await readFile(path, "utf8");
   } catch (error) {
     if (isMissingFile(error) || hasErrorCode(error, "ENOTDIR")) return undefined;
-    if (alternateDirectory && (hasErrorCode(error, "EACCES") || hasErrorCode(error, "EPERM"))) {
-      return undefined;
-    }
     if (hasErrorCode(error, "EISDIR")) return null;
     throw httpError("The pending agent credentials could not be read.");
   }
   try {
     const sealed: unknown = JSON.parse(contents);
     if (!isRecord(sealed)) return null;
-    const { salt, nonce, tag, ciphertext } = sealed;
-    if (
-      typeof salt !== "string" ||
-      typeof nonce !== "string" ||
-      typeof tag !== "string" ||
-      typeof ciphertext !== "string"
-    ) {
+    const salt = stringField(sealed, "salt");
+    const nonce = stringField(sealed, "nonce");
+    const tag = stringField(sealed, "tag");
+    const ciphertext = stringField(sealed, "ciphertext");
+    if (salt === undefined || nonce === undefined || tag === undefined || ciphertext === undefined)
       return null;
-    }
     return (
       parseTokens(
         decryptWithKey(pendingKey(refreshToken, Buffer.from(salt, "base64")), {
@@ -1364,35 +1334,21 @@ async function readPendingTokens(
   item: AgentTokenItem,
   stored: ParsedAgentTokens | undefined,
 ): Promise<AgentTokenState> {
-  const state: AgentTokenState = { stored, tokens: stored, paths: new Set(), invalidPaths: [] };
-  const remembered = pendingInMemory.get(item.key);
+  const state: AgentTokenState = { stored, tokens: stored, paths: new Set() };
   // Several rotations may be sealed before the store accepts a write. Follow the
   // chain starting at the refresh token that is still in the store.
-  while (true) {
-    const refreshToken = state.tokens?.refreshToken;
-    if (
-      remembered !== undefined &&
-      (state.tokens === undefined || refreshToken === remembered.anchor)
-    ) {
-      for (const path of pendingPaths(item, remembered.anchor)) state.paths.add(path);
-      state.tokens = remembered.tokens;
-      state.recovery = remembered;
+  while (state.tokens?.refreshToken !== undefined) {
+    const refreshToken = state.tokens.refreshToken;
+    const path = pendingPath(item.directory, refreshToken);
+    if (state.paths.has(path)) break;
+    const tokens = await openPendingTokens(path, refreshToken);
+    if (tokens === undefined) break;
+    state.paths.add(path);
+    if (tokens === null) {
+      state.invalidPath = path;
       break;
     }
-    if (refreshToken === undefined) break;
-    const paths = pendingPaths(item, refreshToken);
-    if (paths.some((path) => state.paths.has(path))) break;
-    let tokens: ParsedAgentTokens | undefined;
-    for (const [index, path] of paths.entries()) {
-      const recovered = await openPendingTokens(path, refreshToken, index !== 0);
-      if (recovered === undefined) continue;
-      state.paths.add(path);
-      if (recovered === null) state.invalidPaths.push(path);
-      else tokens ??= recovered;
-    }
-    if (tokens === undefined) break;
     state.tokens = tokens;
-    state.recovery = { anchor: refreshToken, tokens };
   }
   return state;
 }
@@ -1401,22 +1357,18 @@ async function readAgentTokens(
   secrets: SecretStore,
   item: AgentTokenItem,
 ): Promise<AgentTokenState> {
-  const raw = await safeGetSecret(secrets, item.account).catch((error: unknown) => {
-    if (!pendingInMemory.has(item.key)) throw error;
-    return undefined;
-  });
+  const raw = await safeGetSecret(secrets, item.account);
   return await readPendingTokens(item, parseTokens(raw));
 }
 
-async function discardPendingTokens(item: AgentTokenItem, paths: Set<string>): Promise<void> {
-  pendingInMemory.delete(item.key);
+async function discardPendingTokens(paths: Set<string>): Promise<void> {
   await Promise.all([...paths].map(async (path) => await unlink(path).catch(() => undefined)));
   paths.clear();
 }
 
 async function clearPendingTokens(item: AgentTokenItem, stored: ParsedAgentTokens | undefined) {
   const state = await readPendingTokens(item, stored).catch(() => undefined);
-  await discardPendingTokens(item, state?.paths ?? new Set());
+  if (state !== undefined) await discardPendingTokens(state.paths);
 }
 
 async function adoptPendingTokens(
@@ -1425,18 +1377,17 @@ async function adoptPendingTokens(
   state: AgentTokenState,
   current: ParsedAgentTokens,
 ): Promise<void> {
-  for (const path of state.invalidPaths) {
-    await unlink(path).catch(() => undefined);
-    state.paths.delete(path);
+  if (state.invalidPath !== undefined) {
+    await unlink(state.invalidPath).catch(() => undefined);
+    state.paths.delete(state.invalidPath);
   }
-  if (state.recovery === undefined) return;
+  if (current === state.stored) return;
   try {
     await safeSetSecret(secrets, item.account, JSON.stringify(current));
   } catch {
     return;
   }
-  await discardPendingTokens(item, state.paths);
-  state.recovery = undefined;
+  await discardPendingTokens(state.paths);
 }
 
 async function tryStoreTokens(
@@ -1457,46 +1408,27 @@ async function tryStoreTokens(
   return false;
 }
 
-function recoveryForRefresh(
-  item: AgentTokenItem,
-  state: AgentTokenState,
+async function sealPendingTokens(
+  path: string,
   refreshToken: string,
   tokens: ParsedAgentTokens,
-): PendingTokens {
-  // If the sent token was only in memory, seal to the last disk-reachable token
-  // so another process can recover even without the missing intermediate record.
-  const remembered = pendingInMemory.get(item.key);
-  const anchor =
-    remembered !== undefined && state.recovery === remembered ? remembered.anchor : refreshToken;
-  return { anchor, tokens };
-}
-
-async function sealPendingTokens(
-  item: AgentTokenItem,
-  path: string,
-  { anchor, tokens }: PendingTokens,
 ): Promise<boolean> {
   try {
     const salt = randomBytes(32);
-    const sealed = encryptWithKey(pendingKey(anchor, salt), Buffer.from(JSON.stringify(tokens)));
+    const sealed = encryptWithKey(
+      pendingKey(refreshToken, salt),
+      Buffer.from(JSON.stringify(tokens)),
+    );
     await writeJsonAtomic(path, {
       salt: salt.toString("base64"),
       nonce: sealed.nonce.toString("base64"),
       tag: sealed.tag.toString("base64"),
       ciphertext: sealed.ciphertext.toString("base64"),
     });
-    pendingInMemory.delete(item.key);
     return true;
   } catch {
     return false;
   }
-}
-
-function retainPendingTokens(item: AgentTokenItem, pending: PendingTokens): never {
-  pendingInMemory.set(item.key, pending);
-  throw httpError(
-    "The refreshed agent credentials could not be stored. The link may need vapi login.",
-  );
 }
 
 function withBearer(init: RequestInit | undefined, accessToken: string): RequestInit {

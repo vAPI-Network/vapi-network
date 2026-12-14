@@ -15,7 +15,7 @@ sentence under it is the summary shown on the
 ### Fixed
 
 - Agent token refresh keeps a rotated pair through transient secret-store failures and can recover it from an encrypted local file. MCP sessions and CLI commands reuse rotations across vAPI homes that share a secret store. If another home linked that wallet name to a different agent, run `vapi login` in the current home or use a different wallet name.
-- The `vapi logout` revocation deadline stops waiting for an agent token refresh while the request continues. Local logout still prevents its late response from restoring removed credentials.
+- The `vapi logout` revocation deadline stops waiting for hosted cleanup while an agent token refresh can continue. Local logout waits for the credential lock before removing the link and its credentials.
 
 ## 0.21.0 - 2026-12-13
 

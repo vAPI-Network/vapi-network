@@ -85,9 +85,9 @@ See [cloud setup](docs/contributing/cloud-workspaces.md) for checks and optional
   `searches.jsonl`, and `spend-ledger.json`; `keystore.json` is retired by the
   0.6 migration.
 - Agent credential locks and sealed `agent-pending/` recovery files live in the
-  store's lock directory. OS stores share `~/.vapi/locks/` across homes, with
-  home-local locks and recovery files if that directory cannot be created. The
-  encrypted file store uses its own directory.
+  store's lock directory. OS stores share `~/.vapi/locks/` across homes.
+  Refresh, login and logout fail before sending requests or changing local state
+  if the directory cannot be created. The encrypted file store uses its own directory.
 - The registry API key is a secret and lives behind `@vapi-network/core/api-key`,
   its own package entry point, exactly as recovery phrases and private keys live
   behind `@vapi-network/core/secrets`. `packages/mcp` is lint-forbidden to import
