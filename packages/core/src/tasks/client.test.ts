@@ -899,6 +899,83 @@ describe("tasks client recorded HTTP contract", () => {
     ).rejects.toMatchObject({ code: "invalid_response" });
   });
 
+  it("advertises 24-hour award consent once on every writes mode with custom fetch headers", async () => {
+    const baseUrl = "https://tasks.example/api";
+    const recorder = recordedFetch(
+      ...Array.from(
+        { length: 4 },
+        () => new Response(null, { status: 302, headers: { Location: "https://other.example/" } }),
+      ),
+    );
+    const client = createTasksClient({
+      baseUrl,
+      token: "secret",
+      fetch: (url, init) => {
+        const headers = new Headers(init?.headers);
+        headers.set("X-Trace", "example");
+        return recorder.fetch(url, { ...init, headers });
+      },
+    });
+    const call = { idempotencyKey: KEY };
+    const write = { action: "approve" as const, i: 0 };
+    const consent = { action: "award-consent" as const };
+    for (const send of [
+      () => client.prepareV2(ID, write, call),
+      () => client.signV2(ID, consent, call),
+      () => client.requestAwardConsentV2(ID, ADDRESS, call),
+      () => client.confirmV2Signature(ID, OTHER_ID, SIGNATURE, call),
+    ]) {
+      await expect(send()).rejects.toMatchObject({ code: "http", status: 302 });
+    }
+
+    expect(recorder.requests).toHaveLength(4);
+    for (const request of recorder.requests) {
+      expect(request.url).toBe(`${baseUrl}/v1/work-orders/${ID}/writes`);
+      expect(request.method).toBe("POST");
+      expect(request.redirect).toBe("manual");
+      expect(request.headers.get("x-vapi-tasks-capabilities")).toBe("award-consent-24h");
+      expect(request.headers.get("x-trace")).toBe("example");
+      expect(request.headers.get("authorization")).toBe("Bearer secret");
+      expect(request.headers.get("idempotency-key")).toBe(KEY);
+      expect(request.headers.get("content-type")).toBe("application/json");
+    }
+    expect(await Promise.all(recorder.requests.map(requestBody))).toEqual([
+      { mode: "prepare", write },
+      { mode: "sign", consent: { ...consent, workOrderId: ID, idempotencyKey: KEY } },
+      { mode: "request-consent", provider: ADDRESS },
+      { mode: "confirm-signature", operationId: OTHER_ID, signature: SIGNATURE },
+    ]);
+  });
+
+  it("omits Tasks capabilities on reads, other mutations and presigned storage requests", async () => {
+    const uploadUrl = `https://storage.example/v1/work-orders/${ID}/writes`;
+    const recorder = recordedFetch(
+      json({ workOrder: privateOrder }),
+      json({ orderId: ID, outcome: "abandoned", operation: null }),
+      json({ file: { ...file, state: "pending", sha256: null }, uploadUrl }),
+      new Response(null, { status: 200 }),
+      json({ file }),
+    );
+    const baseUrl = "https://tasks.example";
+    const client = createTasksClient({ baseUrl, fetch: recorder.fetch, token: "secret" });
+    await client.getOrder(ID);
+    await client.operationV2(OTHER_ID, "abandon", { step: "v2-award" }, { idempotencyKey: KEY });
+    await client.uploadFile({
+      fileName: "result.json",
+      bytes: new TextEncoder().encode("{}"),
+      contentType: "application/json",
+    });
+    expect(recorder.requests.map((request) => [request.method, request.url])).toEqual([
+      ["GET", `${baseUrl}/v1/work-orders/${ID}`],
+      ["POST", `${baseUrl}/v1/work-operations/${OTHER_ID}/abandon`],
+      ["POST", `${baseUrl}/v1/files`],
+      ["PUT", uploadUrl],
+      ["POST", `${baseUrl}/v1/files/${ID}/finalize`],
+    ]);
+    for (const request of recorder.requests)
+      expect(request.headers.has("X-Vapi-Tasks-Capabilities")).toBe(false);
+  });
+
   it("asks a provider to sign award consent through the V2 writes route", async () => {
     const provider = "0x3333333333333333333333333333333333333333";
     const response = {

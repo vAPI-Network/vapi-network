@@ -22,6 +22,7 @@ sentence under it is the summary shown on the
 
 ### Added
 
+- On servers that support longer award consent, providers using the CLI, local MCP server or SDK get up to 24 hours to sign, never past the award cutoff. Older servers still issue 30-minute consents.
 - On servers that support package hiring, `vapi task hire`, `tasks.hire` and SDK `hireTask` create an invited task or save a draft for the account owner. Funding remains a separate step.
 - The SDK exports `hireInputSchema` for validating package selections and
   includes `hire` in `TASKS_CLIENT_VERBS`.
