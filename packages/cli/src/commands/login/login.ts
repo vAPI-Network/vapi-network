@@ -61,7 +61,14 @@ export async function runLoginFlow(
   const paths = getVapiPaths(options.home);
   const target = await targetWallet(parsed, dependencies, paths.directory);
   const label = parsed.one("--label") ?? target.name;
-  validateAgentLinkLabel(label);
+  try {
+    validateAgentLinkLabel(label);
+  } catch (error) {
+    if (error instanceof AgentLinkError && error.code === "invalid_label") {
+      throw new AgentLinkError(error.code, `${error.message} Pass --label with a valid label.`);
+    }
+    throw error;
+  }
   const { account } = await unlockTarget(target, dependencies);
   const scopes = [
     ...DEFAULT_AGENT_SCOPES,

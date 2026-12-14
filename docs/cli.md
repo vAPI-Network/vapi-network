@@ -35,6 +35,8 @@ account. Remove it there. This also applies if there was no local link to revoke
 
 Exit `0` means the command completed its own effect. Exit `1` is an error with JSON `ok: false` and `error.code`. Exit `2` is a policy refusal with `reason: "policy.perTask"` or `reason: "policy.perDay"`. Exit `3` means human approval is needed. Scope signing requires `--yes` or interactive approval. Invalid usage uses `error.code: "usage_error"`.
 
+`vapi task award --action request-consent` distinguishes a new request, an earlier request and an existing signature. In JSON, `outcome` can be `requested`, `already-requested` or `already-signed`. Older servers omit it. If the worker signed without a prior request, `requestedAt` is null.
+
 `vapi task pool-claims <id>` shows a confirmed payout only when the server
 attributes it to that claim. “Wallet already paid in this pool” means the
 wallet received its reward, but this row has no matching receipt. Do not retry

@@ -12,7 +12,24 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Breaking
+
+- SDK callers of `requestAwardConsentV2` and `requestAwardConsentTask` must allow
+  `requestedAt` to be null when a worker already signed without a prior request.
+
 ### Fixed
+
+- `vapi task award --action request-consent` and `tasks.award` accept an existing
+  signature with no request time. When the server returns an outcome, the
+  command distinguishes an earlier request from a new one and skips signing
+  instructions when the worker already signed.
+
+- Agent linking rejects non-string labels before requesting approval. Only the
+  command line suggests passing `--label` when a label is invalid.
+
+- Creating or importing an account with an invalid wallet label or spend cap
+  now fails before the vault changes. A rejected request could previously
+  leave an account that appeared after reopening the wallet.
 
 - Pool claim listings now distinguish a closed pool or an already paid wallet from an unpaid claim when the server supplies a closure reason.
 

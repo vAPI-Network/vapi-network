@@ -583,6 +583,44 @@ describe("wallet selection", () => {
 });
 
 describe("wallet store", () => {
+  describe.each(["create", "importKey"] as const)("%s entry validation", (method) => {
+    it.each([
+      { reason: "non-string label", options: { label: null as unknown as string } },
+      { reason: "long label", options: { label: "a".repeat(81) } },
+      {
+        reason: "invalid spend cap",
+        options: { spendCaps: { ...DEFAULT_SPEND_CAPS, perCallAtomic: "-1" } },
+      },
+    ])("leaves the vault and registry unchanged on rejection ($reason)", async ({ options }) => {
+      const home = await makeHome();
+      const store = await openStore(home);
+      await store.create("main", { phrase: TEST_PHRASE });
+      const snapshot = () =>
+        Promise.all(["vault.json", "wallets.json"].map((file) => readFile(join(home, file))));
+      const before = await snapshot();
+      await expect(
+        method === "create"
+          ? store.create("new", options)
+          : store.importKey("new", PRIVATE_KEY, options),
+      ).rejects.toThrow();
+      expect((await openStore(home)).has("new")).toBe(false);
+      const after = await snapshot();
+      expect(after.every((bytes, index) => bytes.equals(before[index]!))).toBe(true);
+    });
+
+    it("does not initialize a vault for an invalid first entry", async () => {
+      const home = await makeHome();
+      const store = await openStore(home);
+      const options = { label: "a".repeat(81) };
+      await expect(
+        method === "create"
+          ? store.create("first", { ...options, phrase: TEST_PHRASE })
+          : store.importKey("first", PRIVATE_KEY, options),
+      ).rejects.toThrow();
+      await expect(stat(join(home, "vault.json"))).rejects.toMatchObject({ code: "ENOENT" });
+    });
+  });
+
   it("retires the cached key on registry refresh and clears it after both signer constructions finish", async () => {
     const home = await makeHome();
     const server = await openStore(home);
