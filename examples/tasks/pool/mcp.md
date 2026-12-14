@@ -32,7 +32,7 @@ node --experimental-strip-types examples/tasks/mcp-call.ts tasks.pool-claims '{"
 
 ## Poster pays one claim
 
-Use the claimant address returned by the previous call.
+Use the claimant address returned by the previous call. Skip any row with a confirmed payout or a closure. If the closure code is `claimant_paid`, the wallet already received its reward.
 
 ```sh
 node --experimental-strip-types examples/tasks/mcp-call.ts tasks.claim \

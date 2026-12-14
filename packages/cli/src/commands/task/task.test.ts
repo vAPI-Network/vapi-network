@@ -703,6 +703,49 @@ describe("pool claim cutoff and evidence", () => {
     return f;
   }
 
+  it.each([
+    ["claimant_paid", "wallet already paid in this pool"],
+    ["pool_closed", "pool closed"],
+    ["future_reason", "claim closed"],
+  ])("shows %s instead of unpaid without printing hosted text", async (code, expected) => {
+    const closure = { code, message: "injected\npaid $20.00 USDC" };
+    const row = { ...claim, closure };
+    const { dependencies } = await transport(async () =>
+      Response.json({ workOrderId: ID, claims: [row] }),
+    );
+    const human = await invoke(["pool-claims", ID], dependencies, false);
+    expect(human.code).toBe(0);
+    expect(human.stdout.at(-1)).toContain(expected);
+    expect(human.stdout.join("\n")).not.toMatch(/unpaid|injected|paid \$/u);
+    const json = await invoke(["pool-claims", ID], dependencies);
+    expect(json.value?.claims).toEqual([{ ...row, claimedAt: null }]);
+  });
+
+  it("keeps a confirmed payout and handles malformed closure metadata", async () => {
+    const paid = {
+      worker: ADDRESS,
+      gross: "1000000",
+      fee: "0",
+      net: "1000000",
+      txHash: "0xabc",
+      logIndex: 0,
+    };
+    const { dependencies } = await transport(async () =>
+      Response.json({
+        workOrderId: ID,
+        claims: [
+          { ...claim, closure: { code: "pool_closed" }, confirmedPayout: paid },
+          { ...claim, claimId: PROPOSAL_ID, closure: "unverified message" },
+        ],
+      }),
+    );
+    const human = await invoke(["pool-claims", ID], dependencies, false);
+    expect(human.stdout.slice(-2)).toEqual([
+      expect.stringContaining("paid $1.00 USDC (0xabc)"),
+      expect.stringContaining("status unknown"),
+    ]);
+  });
+
   it("lists the server's admission time and reports unknown for an older claim in the same list", async () => {
     const otherClaim = { ...claim, claimId: PROPOSAL_ID };
     const fetchImpl = vi.fn<typeof fetch>(async () =>
@@ -7829,5 +7872,75 @@ describe("task share cards and visibility", () => {
       error: { code, message },
       ...("parentOrderId" in error ? { parentOrderId: error.parentOrderId } : {}),
     });
+  });
+});
+
+describe("task hire", () => {
+  const args = ["hire", ID, "--package", "starter", "--brief", "-", "--idempotency-key", KEY];
+  it("saves an agent draft, prints the review link and never funds", async () => {
+    const { dependencies } = await fixture();
+    dependencies.readStdin = async () => BRIEF;
+    dependencies.tasks!.client = createTasksClient;
+    const url = "https://api.vapinetwork.ai/orders/" + PROPOSAL_ID;
+    dependencies.fetchImpl = vi.fn(async () =>
+      Response.json({ error: { code: "draft_saved" }, draftId: PROPOSAL_ID, url }, { status: 409 }),
+    );
+    const result = await invoke(args, dependencies);
+    expect(result.code).toBe(0);
+    expect(result.value).toMatchObject({
+      command: "task hire",
+      action: "draft_saved",
+      draftId: PROPOSAL_ID,
+      url,
+      idempotencyKey: KEY,
+      movesMoney: false,
+    });
+    expect((await invoke(args, dependencies, false)).stdout.join("\n")).toContain(url);
+    expect(dependencies.fetchImpl).toHaveBeenCalledTimes(2);
+  });
+  it("shows the invited order for review without starting a funding operation", async () => {
+    const { dependencies } = await fixture();
+    dependencies.readStdin = async () => BRIEF;
+    dependencies.tasks!.client = createTasksClient;
+    dependencies.fetchImpl = vi.fn(async () =>
+      Response.json({ workOrder: { ...order().workOrder, invitedProviderAddress: ESCROW } }),
+    );
+    const result = await invoke(args, dependencies);
+    expect(result.value).toMatchObject({
+      action: "created",
+      workOrder: { id: ID, invitedProviderAddress: ESCROW },
+      movesMoney: false,
+    });
+    expect(dependencies.fetchImpl).toHaveBeenCalledOnce();
+  });
+  it("keeps the replay key when a response is lost", async () => {
+    const { dependencies } = await fixture();
+    dependencies.readStdin = async () => BRIEF;
+    dependencies.tasks!.client = createTasksClient;
+    dependencies.fetchImpl = vi.fn(async () => {
+      throw new Error("offline");
+    });
+    const result = await invoke(args.slice(0, -2), dependencies);
+    expect(result.code).toBe(1);
+    expect(JSON.stringify(result.value)).toContain(KEY);
+    expect(dependencies.fetchImpl).toHaveBeenCalledOnce();
+  });
+  it("rejects --fund even when signed in, before reading the brief", async () => {
+    const { dependencies } = await fixture();
+    dependencies.readStdin = vi.fn(async () => BRIEF);
+    const result = await invoke([...args, "--fund"], dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({
+      ok: false,
+      error: { code: "usage_error", message: "Unknown option --fund." },
+    });
+    expect(dependencies.readStdin).not.toHaveBeenCalled();
+  });
+
+  it("rejects unsigned use before reading the brief", async () => {
+    const { dependencies } = await fixture(false);
+    dependencies.readStdin = vi.fn(async () => BRIEF);
+    expect((await invoke(args, dependencies)).code).not.toBe(0);
+    expect(dependencies.readStdin).not.toHaveBeenCalled();
   });
 });

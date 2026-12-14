@@ -1,4 +1,11 @@
 import { z } from "zod";
+import {
+  hireInputSchema,
+  hiredOrderSchema,
+  ownerDraft,
+  type HireInput,
+  type HireResult,
+} from "./hire.js";
 
 import {
   checkinInputSchema,
@@ -262,17 +269,23 @@ export function isCodedTasksRefusal(
   return error instanceof TasksClientError && error.status === 403 && Boolean(error.serverCode);
 }
 
+type RefusalOptions = {
+  signal: AbortSignal;
+  callerSignal?: AbortSignal;
+  idempotentWrite?: boolean;
+  headers: Headers;
+  fallback?: string;
+};
+
 /** Handle a non-success response identically across Tasks transports. */
 export async function readTasksHttpError(
   response: Response,
-  options: {
-    signal: AbortSignal;
-    callerSignal?: AbortSignal;
-    idempotentWrite?: boolean;
-    headers: Headers;
-    fallback?: string;
-  },
+  options: RefusalOptions,
 ): Promise<TasksClientError> {
+  return (await readTaskFailure(response, options)).error;
+}
+
+async function readTaskFailure(response: Response, options: RefusalOptions) {
   const { signal, callerSignal, idempotentWrite, headers } = options;
   let raw: string;
   try {
@@ -284,13 +297,14 @@ export async function readTasksHttpError(
     if (callerSignal?.aborted || (idempotentWrite && response.status < 500)) throw error;
     raw = "";
   }
-  return tasksHttpError(
+  const error = tasksHttpError(
     response.status,
     parseTasksRefusal(raw),
     options.fallback ?? (response.statusText || undefined),
     response.headers.get("Retry-After") ?? undefined,
     { bearerToken: headers.get("Authorization")?.slice("Bearer ".length) },
   );
+  return { error, raw };
 }
 
 /** HTTP transport for Tasks; OAuth reads use tasks:read and writes use tasks:write.
@@ -330,6 +344,7 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
     method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     schema: z.ZodType<T>,
     call: RequestOptions = {},
+    savedDraft?: (raw: string) => T,
   ): Promise<T> {
     let url: URL;
     let headers: Headers;
@@ -382,12 +397,15 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
       const response = await fetchImpl(url, { method, headers, body, signal, redirect: "manual" });
       const notFound = call.notFoundAsNull && response.status === 404;
       if (!response.ok && !notFound) {
-        throw await readTasksHttpError(response, {
+        const { error, raw } = await readTaskFailure(response, {
           signal,
           callerSignal: call.signal,
           idempotentWrite: call.idempotencyKey !== undefined,
           headers,
         });
+        if (savedDraft && error.status === 409 && error.serverCode === "draft_saved")
+          return savedDraft(raw);
+        throw error;
       }
       signal.throwIfAborted();
       let json: unknown;
@@ -611,6 +629,36 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
      */
     getOrder(id: string, call: TasksRequestOptions = {}) {
       return request(`/v1/work-orders/${segment(id)}`, "GET", tasksResponseSchemas.getOrder, call);
+    },
+    /** Select a service package without signing or requesting funding. */
+    async hire(selection: HireInput, call: TasksMutationOptions): Promise<HireResult> {
+      const { offerId, packageTier, brief, title, policyFamily } = input(
+        hireInputSchema,
+        selection,
+      );
+      const idempotencyKey = input(z.uuid(), call?.idempotencyKey);
+      return request<HireResult>(
+        "/v1/work-orders",
+        "POST",
+        hiredOrderSchema,
+        {
+          signal: call.signal,
+          idempotencyKey,
+          body: {
+            listingId: offerId,
+            packageTier,
+            brief,
+            title: title ?? `Service package (${packageTier})`,
+            policyFamily: policyFamily ?? "general-digital",
+          },
+        },
+        (raw) => {
+          const draft = ownerDraft(raw, base.origin, options.token);
+          if (!draft)
+            throw new TasksClientError("invalid_response", "Invalid saved hire draft.", 409);
+          return draft;
+        },
+      );
     },
     /** Accepts an OAuth bearer token or browser session today. */
     createOrder(input: CreateOrderInput, call: TasksMutationOptions) {
@@ -1152,6 +1200,7 @@ export type TasksClient = {
   /** Anonymous reads return the public projection; private reads accept scoped OAuth or a session.
    */
   getOrder(id: string, call?: TasksRequestOptions): Promise<TaskResponse<"getOrder">>;
+  hire?(selection: HireInput, call: TasksMutationOptions): Promise<HireResult>;
   createOrder(
     input: CreateOrderInput,
     call: TasksMutationOptions,
@@ -1328,6 +1377,7 @@ export type TasksClientV2 = TasksClient &
   Required<
     Pick<
       TasksClient,
+      | "hire"
       | "fundingChallenge"
       | "show"
       | "setShare"
