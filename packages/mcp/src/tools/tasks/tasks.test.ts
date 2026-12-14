@@ -3036,6 +3036,30 @@ describe("hosted-prepared V2 participant tools", () => {
     ).toBe(true);
     expect(executeV2).not.toHaveBeenCalled();
   });
+  it.each([
+    ["requested", NOW],
+    ["already-requested", NOW],
+    ["already-signed", null],
+  ])("preserves the award consent outcome %s", async (outcome, requestedAt) => {
+    const response = {
+      kind: "consent-requested",
+      workOrderId: ID,
+      providerAddress: worker,
+      requestedAt,
+      outcome,
+      validUntil: "2030-01-02T00:00:00.000Z",
+    };
+    const fetch = vi.fn(async () => Response.json(response));
+    const { server } = await watchServer({ now: () => new Date(NOW) }, fetch);
+    const result = await server.callTool({
+      name: "tasks.award",
+      arguments: { id: ID, action: "request-consent", worker },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject(response);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("asks a worker to sign award consent like the hosted tasks.award action", async () => {
     const requested = {
       kind: "consent-requested",

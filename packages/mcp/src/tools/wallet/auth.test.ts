@@ -62,7 +62,7 @@ describe("auth.link", () => {
       content: [
         {
           type: "text",
-          text: "The agent link label must use lowercase letters, digits and hyphens, start with a letter or digit, and be at most 32 characters. Pass --label with a valid label.",
+          text: "The agent link label must use lowercase letters, digits and hyphens, start with a letter or digit, and be at most 32 characters.",
         },
       ],
     });

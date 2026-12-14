@@ -111,10 +111,10 @@ const LOGOUT_ITEM_LOCK_TIMEOUT_MS = AGENT_TOKEN_REFRESH_HARD_LIMIT_MS + CREDENTI
 const AGENT_TOKEN_REFRESH = "agent token refresh";
 
 export function validateAgentLinkLabel(label: string): void {
-  if (!AGENT_LINK_LABEL_PATTERN.test(label)) {
+  if (typeof label !== "string" || !AGENT_LINK_LABEL_PATTERN.test(label)) {
     throw new AgentLinkError(
       "invalid_label",
-      "The agent link label must use lowercase letters, digits and hyphens, start with a letter or digit, and be at most 32 characters. Pass --label with a valid label.",
+      "The agent link label must use lowercase letters, digits and hyphens, start with a letter or digit, and be at most 32 characters.",
     );
   }
 }
