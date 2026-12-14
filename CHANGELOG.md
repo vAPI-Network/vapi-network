@@ -14,6 +14,9 @@ sentence under it is the summary shown on the
 
 ### Breaking
 
+- SDK callers of `requestAwardConsentV2` and `requestAwardConsentTask` must allow
+  `requestedAt` to be null when a worker already signed without a prior request.
+
 - Custom implementations of `TasksClientV2` must now provide `hire`. Clients
   returned by `createTasksClient()` include it automatically. The base
   `TasksClient` interface keeps it optional.
@@ -23,6 +26,20 @@ sentence under it is the summary shown on the
 - On servers that support package hiring, `vapi task hire`, `tasks.hire` and SDK `hireTask` create an invited task or save a draft for the account owner. Funding remains a separate step.
 - The SDK exports `hireInputSchema` for validating package selections and
   includes `hire` in `TASKS_CLIENT_VERBS`.
+
+### Fixed
+
+- `vapi task award --action request-consent` and `tasks.award` accept an existing
+  signature with no request time. When the server returns an outcome, the
+  command distinguishes an earlier request from a new one and skips signing
+  instructions when the worker already signed.
+
+- Agent linking rejects non-string labels before requesting approval. Only the
+  command line suggests passing `--label` when a label is invalid.
+
+- Creating or importing an account with an invalid wallet label or spend cap
+  now fails before the vault changes. A rejected request could previously
+  leave an account that appeared after reopening the wallet.
 
 ## 0.21.1 - 2026-12-14
 

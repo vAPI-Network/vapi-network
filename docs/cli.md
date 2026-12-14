@@ -35,6 +35,8 @@ account. Remove it there. This also applies if there was no local link to revoke
 
 Exit `0` means the command completed its own effect. Exit `1` is an error with JSON `ok: false` and `error.code`. Exit `2` is a policy refusal with `reason: "policy.perTask"` or `reason: "policy.perDay"`. Exit `3` means human approval is needed. Scope signing requires `--yes` or interactive approval. Invalid usage uses `error.code: "usage_error"`.
 
+`vapi task award --action request-consent` distinguishes a new request, an earlier request and an existing signature. In JSON, `outcome` can be `requested`, `already-requested` or `already-signed`. Older servers omit it. If the worker signed without a prior request, `requestedAt` is null.
+
 When any file fails in `pool-claims --download`, the JSON result also includes per-file results in `downloads`. The top-level `error` carries a `code` and `message`. It uses the first failure’s code when all failures share it, or `pool_claim_media_partial` when codes differ.
 
 An unindexed pool returns `pool_not_indexed` with `error.retryable: true`. Use `pool-claims --wait [--timeout <duration>]` to poll for it. Claim payouts and V2 pool funding from `fund` or `post --fund` wait by default. Set `--timeout` to change the 120-second default or use `--no-wait` to skip the wait after a write. `wait.reached` reports whether vAPI indexed the result. A wait never signs or sends anything, and a wait timeout after a confirmed payment keeps exit code 0.

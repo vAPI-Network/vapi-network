@@ -851,6 +851,54 @@ describe("tasks client recorded HTTP contract", () => {
     expect((error as Error).message).toContain(path);
   });
 
+  it.each([
+    ["requested", "2026-12-09T12:00:00.000Z"],
+    ["already-requested", "2026-12-09T12:00:00.000Z"],
+    ["already-signed", "2026-12-09T12:00:00.000Z"],
+    ["already-signed", null],
+    ["future", "2026-12-09T12:00:00.000Z"],
+  ])("reads the award consent outcome %s with request time %s", async (outcome, requestedAt) => {
+    const provider = "0x3333333333333333333333333333333333333333";
+    const response = {
+      kind: "consent-requested",
+      workOrderId: ID,
+      providerAddress: provider,
+      requestedAt,
+      validUntil: "2026-12-10T12:00:00.000Z",
+      outcome,
+    };
+    const recorder = recordedFetch(json(response));
+    const client = createTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch });
+    await expect(
+      client.requestAwardConsentV2(ID, provider, { idempotencyKey: KEY }),
+    ).resolves.toEqual(response);
+    expect(recorder.requests).toHaveLength(1);
+  });
+
+  it.each([
+    { outcome: "already-signed", requestedAt: "yesterday" },
+    { outcome: "already-signed" },
+    { outcome: "requested", requestedAt: null },
+    { outcome: "already-requested", requestedAt: null },
+    { requestedAt: null },
+    { outcome: 123, requestedAt: "2026-12-09T12:00:00.000Z" },
+  ])("rejects a malformed award consent outcome %j", async (fields) => {
+    const provider = "0x3333333333333333333333333333333333333333";
+    const recorder = recordedFetch(
+      json({
+        kind: "consent-requested",
+        workOrderId: ID,
+        providerAddress: provider,
+        validUntil: "2026-12-10T12:00:00.000Z",
+        ...fields,
+      }),
+    );
+    const client = createTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch });
+    await expect(
+      client.requestAwardConsentV2(ID, provider, { idempotencyKey: KEY }),
+    ).rejects.toMatchObject({ code: "invalid_response" });
+  });
+
   it("asks a provider to sign award consent through the V2 writes route", async () => {
     const provider = "0x3333333333333333333333333333333333333333";
     const response = {

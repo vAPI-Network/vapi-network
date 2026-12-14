@@ -295,13 +295,20 @@ export const taskV2ConsentResponseSchema = z.looseObject({
   expiry: z.string().regex(/^\d+$/u),
 });
 /** The poster's request that a provider with a pending offer sign award consent. */
-export const taskV2ConsentRequestResponseSchema = z.looseObject({
-  kind: z.literal("consent-requested"),
-  workOrderId: z.uuid(),
-  providerAddress: address,
-  requestedAt: z.iso.datetime(),
-  validUntil: z.iso.datetime(),
-});
+export const taskV2ConsentRequestResponseSchema = z
+  .looseObject({
+    kind: z.literal("consent-requested"),
+    workOrderId: z.uuid(),
+    providerAddress: address,
+    // Older servers omit the outcome. A worker can sign before being asked.
+    outcome: z.string().min(1).optional(),
+    requestedAt: z.iso.datetime().nullable(),
+    validUntil: z.iso.datetime(),
+  })
+  .refine((value) => value.requestedAt !== null || value.outcome === "already-signed", {
+    path: ["requestedAt"],
+    message: "Only an existing signature can have no request time.",
+  });
 export const taskV2WithdrawalCompleteSchema = z.strictObject({
   kind: z.literal("withdrawal-complete"),
   orderId: z.uuid(),
