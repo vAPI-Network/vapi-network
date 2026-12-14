@@ -1214,6 +1214,39 @@ describe("hosted EIP-712 consent", () => {
       };
     }
 
+    it.each([
+      ["award", 1_800n, true],
+      ["award", 86_400n + 301n, false],
+      ["split", 3_601n, false],
+    ] as const)(
+      "checks the %s consent from the writes route at %s seconds",
+      async (kind, lifetime, accepted) => {
+        const { f, run } = await withExpiry(NOW_SECONDS + lifetime, kind === "split");
+        const intent = await f.client.signV2();
+        const fetch = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
+          Response.json(intent),
+        );
+        const client = createTasksClient({
+          baseUrl: "https://tasks.example",
+          token: "token",
+          fetch,
+        });
+        f.client.signV2.mockImplementation(client.signV2);
+
+        if (accepted) {
+          await expect(run()).resolves.toMatchObject({ kind: "consent", ok: true });
+          expect(f.typedSign).toHaveBeenCalledOnce();
+        } else {
+          await expect(run()).rejects.toMatchObject({ code: "v2_plan_mismatch" });
+          expect(f.typedSign).not.toHaveBeenCalled();
+          expect(f.client.confirmV2Signature).not.toHaveBeenCalled();
+        }
+        expect(fetch).toHaveBeenCalledOnce();
+        const request = new Request(...fetch.mock.calls[0]!);
+        expect(request.headers.get("X-Vapi-Tasks-Capabilities")).toBe("award-consent-24h");
+      },
+    );
+
     it("signs an award consent that lasts 24 hours", async () => {
       const { f, run } = await withExpiry(NOW_SECONDS + 86_400n);
       await expect(run()).resolves.toMatchObject({ ok: true, kind: "consent" });

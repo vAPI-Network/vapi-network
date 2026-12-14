@@ -338,9 +338,13 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
   }
   const fetchImpl = options.fetch ?? publicFetch;
 
+  function writesRoute(id: string) {
+    return { path: `/v1/work-orders/${segment(id)}/writes`, capabilities: "award-consent-24h" };
+  }
+
   // Every API call and storage PUT shares transport, timeout, and error handling.
   async function request<T>(
-    path: string,
+    route: string | ReturnType<typeof writesRoute>,
     method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     schema: z.ZodType<T>,
     call: RequestOptions = {},
@@ -350,6 +354,7 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
     let headers: Headers;
     let body: BodyInit | undefined;
     try {
+      const path = typeof route === "string" ? route : route.path;
       url = new URL(call.upload ? path : `${baseUrl}${path}`);
       if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
         throw new TasksClientError(
@@ -366,6 +371,14 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
         url.origin === base.origin
       ) {
         headers.set("Authorization", `Bearer ${options.token}`);
+      }
+      if (
+        typeof route !== "string" &&
+        method === "POST" &&
+        !call.upload &&
+        url.origin === base.origin
+      ) {
+        headers.set("X-Vapi-Tasks-Capabilities", route.capabilities);
       }
       if (call.idempotencyKey !== undefined) {
         if (!z.uuid().safeParse(call.idempotencyKey).success) {
@@ -492,13 +505,13 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
 
   const client = {
     prepareV2(id: string, write: TaskV2Action, call: TasksMutationOptions) {
-      return request(`/v1/work-orders/${segment(id)}/writes`, "POST", taskV2PreparedSchema, {
+      return request(writesRoute(id), "POST", taskV2PreparedSchema, {
         ...call,
         body: { mode: "prepare", write: input(taskV2ActionSchema, write) },
       });
     },
     signV2(id: string, consent: TaskV2Consent, call: TasksMutationOptions) {
-      return request(`/v1/work-orders/${segment(id)}/writes`, "POST", taskV2PreparedSchema, {
+      return request(writesRoute(id), "POST", taskV2PreparedSchema, {
         ...call,
         body: {
           mode: "sign",
@@ -511,12 +524,10 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
       });
     },
     requestAwardConsentV2(id: string, provider: string, call: TasksMutationOptions) {
-      return request(
-        `/v1/work-orders/${segment(id)}/writes`,
-        "POST",
-        taskV2ConsentRequestResponseSchema,
-        { ...call, body: { mode: "request-consent", provider } },
-      );
+      return request(writesRoute(id), "POST", taskV2ConsentRequestResponseSchema, {
+        ...call,
+        body: { mode: "request-consent", provider },
+      });
     },
     confirmV2Signature(
       id: string,
@@ -524,12 +535,10 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
       signature: string,
       call: TasksMutationOptions,
     ) {
-      return request(
-        `/v1/work-orders/${segment(id)}/writes`,
-        "POST",
-        taskV2SignatureResponseSchema,
-        { ...call, body: { mode: "confirm-signature", operationId, signature } },
-      );
+      return request(writesRoute(id), "POST", taskV2SignatureResponseSchema, {
+        ...call,
+        body: { mode: "confirm-signature", operationId, signature },
+      });
     },
     operationV2(
       id: string,
