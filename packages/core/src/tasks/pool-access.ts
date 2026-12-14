@@ -8,7 +8,7 @@ import {
   TaskOperationError,
   type TaskOperationContext,
 } from "./operation-support.js";
-import { safeTaskRetryAfter } from "./retry-after.js";
+import { taskWriteError } from "./task-errors.js";
 import { normalizePoolAddresses, poolAllowlistBody, poolInviteCountSchema } from "./types.js";
 
 type PoolAccessContext = Pick<TaskOperationContext, "client" | "signInHint" | "randomUUID">;
@@ -53,25 +53,7 @@ async function poolAccessRequest<T>(
               "not_available",
               `${verb} is not available on this server yet.`,
             );
-          const status = error.status ?? 0;
-          const ambiguous =
-            error.code === "network" ||
-            error.code === "timeout" ||
-            (status >= 500 && status < 600) ||
-            (error.code === "invalid_response" && status >= 200 && status < 300);
-          if (retryArgs && ambiguous) {
-            const retryAfter = safeTaskRetryAfter(error.retryAfter);
-            throw new TaskOperationError(
-              error.serverCode ?? (error.code === "http" ? `http_${status}` : error.code),
-              `Invite codes may or may not have been created. Retry with the same count (${retryArgs.count}) and idempotency key (${retryArgs.idempotencyKey}) to recover the batch if it was created.`,
-              undefined,
-              {
-                idempotencyKey: retryArgs.idempotencyKey,
-                retryArgs,
-                ...(retryAfter === undefined ? {} : { retryAfter }),
-              },
-            );
-          }
+          if (retryArgs) throw taskWriteError(error, retryArgs);
         }
         throw error;
       }
