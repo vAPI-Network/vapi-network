@@ -2472,3 +2472,101 @@ describe("share transport", () => {
     ).toMatchObject({ parentOrderId: "--public" });
   });
 });
+
+describe("hiring a service package", () => {
+  const baseUrl = "https://tasks.example";
+  const selection = {
+    offerId: OTHER_ID,
+    packageTier: "standard",
+    title: publicOrder.title,
+    brief: publicOrder.description,
+    policyFamily: "software-api",
+  } as const;
+  const call = { idempotencyKey: KEY };
+  const draft = { error: { code: "draft_saved" }, draftId: ID, url: baseUrl + "/orders/" + ID };
+
+  it("creates an invited order using only package selection and replays with the same key", async () => {
+    const workOrder = { ...privateOrder, invitedProviderAddress: OTHER_ADDRESS };
+    const { fetch, requests } = recordedFetch(json({ workOrder }), json({ workOrder }));
+    const client = createTasksClient({ baseUrl, fetch, token: "account-token" });
+    for (let i = 0; i < 2; i++) {
+      await expect(client.hire(selection, call)).resolves.toMatchObject({
+        action: "created",
+        workOrder: { id: ID },
+      });
+    }
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect(request.url).toBe(baseUrl + "/v1/work-orders");
+      expect(request.method).toBe("POST");
+      expect(request.headers.get("Authorization")).toBe("Bearer account-token");
+      expect(request.headers.get("Idempotency-Key")).toBe(KEY);
+      expect(await request.json()).toEqual({
+        listingId: OTHER_ID,
+        packageTier: "standard",
+        title: selection.title,
+        brief: selection.brief,
+        policyFamily: "software-api",
+      });
+    }
+  });
+
+  it("recognizes only a validated owner draft and discards the raw hosted text", async () => {
+    const { fetch } = recordedFetch(json({ ...draft, message: "agent-token" }, { status: 409 }));
+    const client = createTasksClient({ baseUrl, fetch, token: "agent-token" });
+    await expect(client.hire(selection, call)).resolves.toEqual({
+      action: "draft_saved",
+      draftId: ID,
+      url: draft.url,
+    });
+  });
+
+  it.each([
+    [draft.url + "?token=bad", "agent-token"],
+    ["https://other.example/orders/" + ID, "agent-token"],
+    [baseUrl + "/orders/" + OTHER_ID, "agent-token"],
+    [draft.url, ID],
+  ])("rejects a mismatched or unsafe draft link %s", async (url, token) => {
+    const { fetch } = recordedFetch(json({ ...draft, url }, { status: 409 }));
+    await expect(
+      createTasksClient({ baseUrl, fetch, token }).hire(selection, call),
+    ).rejects.toMatchObject({ code: "invalid_response" });
+  });
+
+  it.each([
+    { brief: "short" },
+    { brief: "x".repeat(8001) },
+    { offerId: "bad" },
+    { packageTier: "custom" },
+    { title: "x" },
+    { fund: true },
+    { amountBaseUnits: "7" },
+  ])("refuses invalid input or price overrides before posting %j", async (change) => {
+    const { fetch } = recordedFetch();
+    const client = createTasksClient({ baseUrl, fetch });
+    await expect(
+      client.hire({ ...selection, ...change } as typeof selection, call),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [404, "offer_not_active"],
+    [409, "offer_terms_changed"],
+    [409, "idempotency_conflict"],
+    [403, "agent_cannot_fund"],
+    [503, "v2_writes_disabled"],
+  ] as const)("preserves HTTP %i %s", async (status, code) => {
+    const { fetch } = recordedFetch(json({ ...draft, error: { code } }, { status }));
+    await expect(createTasksClient({ baseUrl, fetch }).hire(selection, call)).rejects.toMatchObject(
+      { status, serverCode: code },
+    );
+  });
+
+  it("does not mistake a regular public listing for an invited order", async () => {
+    const { fetch } = recordedFetch(json({ workOrder: privateOrder }));
+    await expect(createTasksClient({ baseUrl, fetch }).hire(selection, call)).rejects.toMatchObject(
+      { code: "invalid_response" },
+    );
+  });
+});

@@ -321,7 +321,12 @@ describe("public task questions tools", () => {
       claims: [
         {
           claimId: "33333333-3333-4333-8333-333333333333",
-          ...(claimedAt ? { claimedAt } : {}),
+          ...(claimedAt
+            ? {
+                claimedAt,
+                closure: { code: "claimant_paid", message: "This wallet was already paid." },
+              }
+            : {}),
           claimant: "0x2222222222222222222222222222222222222222",
           proof: [{ preset: "text", value: "phantom_alice" }],
           checker: { status: "queued" },
@@ -4077,27 +4082,34 @@ describe("tasks.claim without action submits a pool claim", () => {
     expect(f.submit).not.toHaveBeenCalled();
   });
 
-  it("keeps action pay with claimant as the payout path", async () => {
-    const f = await claimServer();
-    f.executeV2.mockResolvedValue({
-      ok: true,
-      orderId: ID,
-      operation: { id: ESCROW, state: "confirmed" },
-      lifecycle: { shape: "pool", state: "Open" },
-      nextAction: { action: "none" },
-    });
-    const result = await f.server.callTool({
-      name: "tasks.claim",
-      arguments: { id: ID, action: "pay", claimant },
-    });
-    expect(result.isError, JSON.stringify(result)).not.toBe(true);
-    expect(f.executeV2).toHaveBeenCalledWith(
-      expect.objectContaining({ id: ID, write: { action: "pay-claim", claimant } }),
-    );
-    expect(f.submit).not.toHaveBeenCalled();
-  });
+  it.each([undefined, "abcd1234-1234-4321-8123-123456789abc"])(
+    "pays with claimant and optional claim %s",
+    async (claim) => {
+      const f = await claimServer();
+      f.executeV2.mockResolvedValue({
+        ok: true,
+        orderId: ID,
+        operation: { id: ESCROW, state: "confirmed" },
+        lifecycle: { shape: "pool", state: "Open" },
+        nextAction: { action: "none" },
+      });
+      const result = await f.server.callTool({
+        name: "tasks.claim",
+        arguments: { id: ID, action: "pay", claimant, ...(claim ? { claim } : {}) },
+      });
+      expect(result.isError, JSON.stringify(result)).not.toBe(true);
+      expect(f.executeV2).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: ID,
+          write: { action: "pay-claim", claimant, ...(claim ? { claim } : {}) },
+        }),
+      );
+      expect(f.submit).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
+    [{ proof, claim: ID }],
     [{ action: "pay", claimant, proof }],
     [{ action: "pay", claimant, inviteCode: "ABCDEFGH" }],
     [{ action: "pay" }],
@@ -4310,5 +4322,78 @@ describe("tasks.share", () => {
     });
     expect(result.isError).toBe(true);
     expect(JSON.parse(result.content[0]!.text)).toEqual(expected);
+  });
+});
+
+describe("tasks.hire", () => {
+  const args = {
+    offerId: ID,
+    packageTier: "starter",
+    brief: "Build a working contact page.",
+    idempotencyKey: ESCROW,
+  };
+  it("returns an owner draft for the selected agent without funding", async () => {
+    const url = API_BASE + "/orders/" + ESCROW;
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const request = new Request(input, init);
+      expect(request.url).toBe(API_BASE + "/v1/work-orders");
+      expect(request.headers.get("Authorization")).toBe("Bearer main-token");
+      expect(request.headers.get("Idempotency-Key")).toBe(ESCROW);
+      expect(await request.json()).toMatchObject({
+        listingId: ID,
+        packageTier: "starter",
+        brief: args.brief,
+      });
+      return Response.json(
+        { error: { code: "draft_saved" }, draftId: ESCROW, url },
+        { status: 409 },
+      );
+    });
+    const { server } = await watchServer({ now: () => new Date(NOW) }, fetchImpl);
+    const result = await server.callTool({ name: "tasks.hire", arguments: args });
+    expect(result.structuredContent).toEqual({
+      action: "draft_saved",
+      draftId: ESCROW,
+      url,
+      idempotencyKey: ESCROW,
+      movesMoney: false,
+    });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+  it("keeps both the generated key and retry delay after a temporary refusal", async () => {
+    const fetchImpl = vi.fn(async () =>
+      Response.json(
+        { error: { code: "v2_writes_disabled" } },
+        { status: 503, headers: { "Retry-After": "30" } },
+      ),
+    );
+    const { server } = await watchServer(
+      { now: () => new Date(NOW), randomUUID: () => ESCROW },
+      fetchImpl,
+    );
+    const result = await server.callTool({
+      name: "tasks.hire",
+      arguments: { offerId: ID, packageTier: "starter", brief: args.brief },
+    });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+      code: "v2_writes_disabled",
+      idempotencyKey: ESCROW,
+      retryAfter: "30",
+    });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+  it("rejects an implicit payment or unrecognized tier without sending a request", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const { server } = await watchServer({}, fetchImpl);
+    for (const change of [{ fund: true }, { packageTier: "unknown" }, { brief: "too short" }]) {
+      const result = await server.callTool({
+        name: "tasks.hire",
+        arguments: { ...args, ...change },
+      });
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(result.content[0]!.text).code).toBe("invalid_input");
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

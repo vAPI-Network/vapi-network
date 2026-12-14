@@ -42,7 +42,7 @@ import {
   type TaskV2Prepared,
 } from "./v2-write.js";
 import type { TasksChainOptions } from "./chain-options.js";
-import type { GetOrderResponse } from "./types.js";
+import type { GetOrderResponse, PoolClaimsResponse } from "./types.js";
 
 const address = z
   .string()
@@ -1021,6 +1021,7 @@ export async function verifyV2Plan(
   pays: bigint,
   fundingAuthorization?: { message: Record<string, unknown>; signature: Hex },
   view?: GetOrderResponse,
+  claims?: PoolClaimsResponse,
 ) {
   const plan = op.plan;
   if (!plan) return v2GuardFailure("The hosted operation carries no plan to verify.");
@@ -1309,7 +1310,23 @@ export async function verifyV2Plan(
     case "pay-claim":
       if (!target.pool) return v2GuardFailure("Only a verified pool pays claims.");
       name = "payClaim";
-      expected = [getAddress(action.claimant), hash.parse(args[1])];
+      if (action.claim) {
+        const matches = claims?.claims.filter((row) => row.claimId.toLowerCase() === action.claim);
+        const row = matches?.[0];
+        if (
+          !view ||
+          claims?.workOrderId.toLowerCase() !== view.workOrder.id.toLowerCase() ||
+          matches?.length !== 1 ||
+          !row?.proof.length ||
+          !same(row.claimant, action.claimant)
+        )
+          return v2GuardFailure(
+            "The selected claim could not be verified for this pool and payee.",
+          );
+        expected = [getAddress(action.claimant), keccak256(toHex(canonicalJson(row.proof)))];
+      } else {
+        expected = [getAddress(action.claimant), hash.parse(args[1])];
+      }
       break;
     default:
       return v2GuardFailure("Unknown participant action or selector.");

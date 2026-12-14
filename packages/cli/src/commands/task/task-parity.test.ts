@@ -21,6 +21,7 @@ describe("task interface parity", () => {
       "post",
       "profile",
       "offer",
+      "hire",
       "propose",
       "submit",
       "milestone",

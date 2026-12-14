@@ -117,11 +117,12 @@ export const TASK_HELP = `Usage:
   vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--claims-close <duration|ISO>] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
   vapi task profile [--name <text> --bio <file|-> --skill <text>...] [--language <name>...] [--location <text>] [--photo <path>|--remove-photo] [--account <name>] [--json]
   vapi task offer [<offerId>] [--title <text>] [--description <file|->] [--package <tier>:<usd>:<time>:<summary>...] [--category general-digital|software-api|research-data|design-content] [--skill <tag>...] [--pause|--resume] [--account <name>] [--json]
+  vapi task hire <offerId> --package starter|standard|advanced --brief <file|-> [--title <text>] [--category general-digital|software-api|research-data|design-content] [--idempotency-key <uuid>] [--account <name>] [--json]
   vapi task propose <id> --price <usd> --duration <duration> --note <text> [--account <name>] [--json]
   vapi task submit <id> (--proof <https-url>... [--file <path>...] [--duration <dur>] | --withdraw [--proposal-id <id>] | --action commit [--proposal-id <id>] | --action withdraw) [--account <name>] [--json]
   vapi task milestone <id> --index N submit|approve|reject|finalize|close-rejected [--proof <https-url>...] [--file <path>...] [--proof-json <file>] [--note <text>] [--reason <text>] [--json]
   vapi task cancel <id> offer|remainder|expire|pool [--json]
-  vapi task claim <id> --claimant <addr> [--no-wait] [--timeout 120s] [--json] | <id> [--proof <https-url>...] [--file <path>...] [--note <text>] [--proof-json <file>] [--invite-code <code>] [--account <name>] [--json]
+  vapi task claim <id> --claimant <addr> [--claim <claimId>] [--no-wait] [--timeout 120s] [--json] | <id> [--proof <https-url>...] [--file <path>...] [--note <text>] [--proof-json <file>] [--invite-code <code>] [--account <name>] [--json]
   vapi task pool-claims <id> [--wait [--timeout <duration>]] [--download <dir>] [--account <name>] [--json]
   vapi task pool-claim-file <taskId> <claimId> <fileId> [--out <path>] [--force] [--account <name>] [--json]
   vapi task pool-allowlist <id> [--set <a,b,c> | --file <path|-> | --add <a,b> --remove <a,b> | --clear] [--account <name>] [--json]
@@ -160,7 +161,7 @@ Jury: ${TASK_V2_JURY_RULES} ${TASK_V2_REVIEWER_GUIDANCE} Jury open repeats while
 Vote --commit seals the salt in a local ballot under VAPI_HOME before vAPI sees the commitment; --reveal reads that ballot back by the onchain commitment, so reveal from the machine that committed. --to-worker is USDC base units and only for split.
 Watch requires an interval of at least 1s and a positive timeout. Auto-release uses the acting wallet's agent profile, or defaults, and releases only amounts strictly below the threshold.
 Posting without --fund moves no money. --fund applies task and daily caps before signing. Fund, post --fund, approve-bond, sign --action award-consent and award --worker need vAPI to report Tasks as available and stop before signing when it does not; a rerun of an operation that already signed something is resumed instead. Show or raise task limits with vapi accounts caps <name> [--max-per-task <usd>] [--approve-above <usd>].
-Claim with --claimant pays a stored pool claim as its verifier. Without --claimant it submits your own claim. Use --proof for HTTPS links, --file for uploads and --note for text, or use --proof-json for a ProofFill array with labels or other presets. Use --invite-code for an invite-only pool. Claim checks the pool's proof requirements and signs locally. Submitting a claim moves no money. vAPI admits one claim per owner account and per payout wallet. A linked agent claims for its owner, and the reward goes to the owner's wallet.
+Claim with --claimant pays a stored pool claim as its verifier. Use --claim with the claimId from pool-claims to select the proof. Without --claimant it submits your own claim. Use --proof for HTTPS links, --file for uploads and --note for text, or use --proof-json for a ProofFill array with labels or other presets. Use --invite-code for an invite-only pool. Claim checks the pool's proof requirements and signs locally. Submitting a claim moves no money. vAPI admits one claim per owner account and per payout wallet. A linked agent claims for its owner, and the reward goes to the owner's wallet.
 --set, --file, --add, --remove and --clear replace the whole allowlist. Use --clear to empty it. --add and --remove read the current list before replacing it. Invite codes are bearer codes. Treat them as secrets.
 Base mainnet runs V2 only: the poster asks a worker with a pending offer to sign with award --worker <addr> --action request-consent, which moves no money (only a directly invited worker may sign without it); the worker runs sign --action award-consent, then the poster runs award --worker <addr> while the consent lasts, up to 24 hours and never past the award cutoff. propose sends an offer the poster can read. award <proposalId> and sign without --action are V1 only. Task reads require tasks:read and writes require tasks:write; write access includes reads.
 Provider: profile without options shows your provider profile, its services, and its verification status with the three checks vAPI runs. The first run needs --name, --bio and at least one --skill. Later runs change --bio, --language (up to 5), --location or the photo (--photo takes a PNG, JPEG or WebP image of at most 5 MB). The name and skills of a live profile cannot be changed from here yet. A new profile is live at once and vAPI reviews every unverified provider for the Verified badge on its own, so there is nothing to request.
@@ -259,13 +260,16 @@ async function taskCommandInner(
       ...(verb === "prune-reviewers" ? ["--reviewers"] : []),
       ...(verb === "reviewer-status" ? ["--address"] : []),
       ...(verb === "profile" || verb === "offer" ? TASK_PROVIDER_OPTIONS[verb].value : []),
+      ...(verb === "hire"
+        ? ["--package", "--brief", "--title", "--category", "--idempotency-key"]
+        : []),
       ...(verb === "milestone"
         ? ["--reason", "--proof", "--file", "--files", "--note", "--proof-json"]
         : []),
       ...(verb === "award" ? ["--worker", "--winners", "--action"] : []),
       ...(["sign", "dispute"].includes(verb!) ? ["--action", "--to-worker"] : []),
       ...(["dispute", "counter-evidence"].includes(verb!) ? ["--evidence"] : []),
-      ...(verb === "claim" ? ["--claimant", ...CLAIM_SUBMIT_OPTIONS] : []),
+      ...(verb === "claim" ? ["--claimant", "--claim", ...CLAIM_SUBMIT_OPTIONS] : []),
       ...(verb === "pool-claim-file" ? ["--out"] : []),
       ...(verb === "pool-claims" ? ["--download"] : []),
       ...(verb === "pool-allowlist" || verb === "pool-invites"
@@ -1832,6 +1836,19 @@ function questionLines(question: TaskQuestion): string[] {
   return lines;
 }
 
+function poolClaimPayout(claim: PoolClaimsResponse["claims"][number]): string {
+  const { confirmedPayout, closure } = claim;
+  if (confirmedPayout)
+    return `paid $${formatBaseUnitsUsd(confirmedPayout.net)} USDC (${terminalText(confirmedPayout.txHash, "label")})`;
+  if (closure == null) return "unpaid";
+  // A wallet may have been paid without a receipt attributable to this proof.
+  // Never echo a hosted closure message in terminal output.
+  if (typeof closure !== "object" || !("code" in closure)) return "status unknown";
+  if (closure.code === "claimant_paid") return "wallet already paid in this pool";
+  if (closure.code === "pool_closed") return "pool closed";
+  return "claim closed";
+}
+
 function poolClaimLines(result: PoolClaimsResponse): string[] {
   if (result.claims.length === 0) return ["No claims yet."];
   return [
@@ -1843,9 +1860,7 @@ function poolClaimLines(result: PoolClaimsResponse): string[] {
         ? ` (${terminalText(claim.checker.reason, "label")})`
         : "";
       const checker = `checker ${terminalText(claim.checker.status, "label")}${reason}`;
-      const payout = claim.confirmedPayout
-        ? `paid $${formatBaseUnitsUsd(claim.confirmedPayout.net)} USDC (${terminalText(claim.confirmedPayout.txHash, "label")})`
-        : "unpaid";
+      const payout = poolClaimPayout(claim);
       const claimed = claim.claimedAt ? new Date(claim.claimedAt).toISOString() : "unknown";
       return `${claim.claimId} · ${claim.claimant} · ${proof} · claimed: ${claimed} · ${checker} · ${payout}`;
     }),

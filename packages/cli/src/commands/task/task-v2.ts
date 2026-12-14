@@ -45,9 +45,9 @@ export const CLAIM_SUBMIT_OPTIONS = [
   "--proof-json",
   "--invite-code",
 ] as const;
-const CLAIM_PAY_OPTIONS = ["--no-wait", "--timeout", "--yes"] as const;
+const CLAIM_PAY_OPTIONS = ["--claim", "--no-wait", "--timeout", "--yes"] as const;
 const CLAIM_MODES =
-  "Claim either pays a stored claim with --claimant <addr> [--no-wait] [--timeout 120s], or submits your own claim with --proof, --file, --note, --proof-json and --invite-code. The two do not mix.";
+  "Claim either pays a stored claim with --claimant <addr> [--claim <claimId>] [--no-wait] [--timeout 120s], or submits your own claim with --proof, --file, --note, --proof-json and --invite-code. The two do not mix.";
 export async function taskV2Command(
   verb: string,
   id: string,
@@ -320,7 +320,11 @@ export async function taskV2Command(
             : {}),
         });
     } else if (verb === "claim")
-      write = taskV2ActionSchema.parse({ action: "pay-claim", claimant: parsed.one("--claimant") });
+      write = taskV2ActionSchema.parse({
+        action: "pay-claim",
+        claimant: parsed.one("--claimant"),
+        ...(parsed.one("--claim") !== undefined ? { claim: parsed.one("--claim") } : {}),
+      });
     else if (["dispute", "counter-evidence", "resolve-unmatched"].includes(verb)) {
       const action = verb === "dispute" ? (parsed.one("--action") ?? "raise") : verb;
       write = taskV2ActionSchema.parse({

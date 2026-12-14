@@ -13,6 +13,7 @@ The task SDK in `@vapi-network/core/tasks` talks to the vAPI task API and builds
 | `post`               | Posts a task, bounty or pool. Optional funding.                              | Only with `--fund`     |
 | `profile`            | Shows, creates or updates your provider profile and its verification.        | No                     |
 | `offer`              | Lists, publishes, changes or pauses your services.                           | No                     |
+| `hire`               | Create an invited task from a service package or save an owner draft.        | No                     |
 | `propose`            | Proposes terms for a task.                                                   | No                     |
 | `submit`             | Stores bounty proof or commits or withdraws an entry onchain.                | Gas for chain writes   |
 | `milestone`          | Submit, approve, reject, finalize or close a rejected V2 milestone           | On approve/finalize    |
@@ -68,11 +69,12 @@ vapi task checkin <id> --status on-track|blocked|need-input [--note <text>] [--l
 vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--claims-close <duration|ISO>] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
 vapi task profile [--name <text> --bio <file|-> --skill <text>...] [--language <name>...] [--location <text>] [--photo <path>|--remove-photo] [--account <name>] [--json]
 vapi task offer [<offerId>] [--title <text>] [--description <file|->] [--package <tier>:<usd>:<time>:<summary>...] [--category general-digital|software-api|research-data|design-content] [--skill <tag>...] [--pause|--resume] [--account <name>] [--json]
+vapi task hire <offerId> --package starter|standard|advanced --brief <file|-> [--title <text>] [--category general-digital|software-api|research-data|design-content] [--idempotency-key <uuid>] [--account <name>] [--json]
 vapi task propose <id> --price <usd> --duration <duration> --note <text> [--account <name>] [--json]
 vapi task submit <id> (--proof <https-url>... [--file <path>...] [--duration <dur>] | --withdraw [--proposal-id <id>] | --action commit [--proposal-id <id>] | --action withdraw) [--account <name>] [--json]
 vapi task milestone <id> --index N submit|approve|reject|finalize|close-rejected [--proof <https-url>...] [--file <path>...] [--proof-json <file>] [--note <text>] [--reason <text>] [--json]
 vapi task cancel <id> offer|remainder|expire|pool [--json]
-vapi task claim <id> --claimant <addr> [--no-wait] [--timeout 120s] [--json] | <id> [--proof <https-url>...] [--file <path>...] [--note <text>] [--proof-json <file>] [--invite-code <code>] [--account <name>] [--json]
+vapi task claim <id> --claimant <addr> [--claim <claimId>] [--no-wait] [--timeout 120s] [--json] | <id> [--proof <https-url>...] [--file <path>...] [--note <text>] [--proof-json <file>] [--invite-code <code>] [--account <name>] [--json]
 vapi task pool-claims <id> [--wait [--timeout <duration>]] [--download <dir>] [--account <name>] [--json]
 vapi task pool-claim-file <taskId> <claimId> <fileId> [--out <path>] [--force] [--account <name>] [--json]
 vapi task pool-allowlist <id> [--set <a,b,c> | --file <path|-> | --add <a,b> --remove <a,b> | --clear] [--account <name>] [--json]
@@ -214,6 +216,16 @@ A pool closes with `cancel <id> pool`. The poster can close it at any time and a
 When posting a reward pool, set `--claims-close <duration|ISO>` to stop new claims before the payout deadline. The cutoff is fixed at publication. It must be in the future and earlier than the payout deadline rounded down to seconds. Absolute times use UTC `Z` with up to three fractional digits. For example, use `--claims-close 48h --deadline 7d` to accept claims for two days and leave the remaining time to review and pay them. `task show` displays **Claims close** and **Payout deadline**. Pools without a cutoff keep their existing behavior, and the poster can still close early.
 
 A funded bounty has no cancel. Its USDC returns only after the deadline plus the choice window, through `cancel <id> expire`.
+
+To hire a service, choose a package from `vapi task search --type offers`. On servers with package hiring, run:
+
+```bash
+vapi task hire <offerId> --package starter --brief brief.txt --title "Review the billing API"
+```
+
+The brief must contain 10 to 8,000 characters. The provider sets the price, delivery time and acceptance criteria. The title defaults to `Service package (<tier>)` and the category to `general-digital`. An account gets an invited task. Check the provider and price with `vapi task show <id>` before running `vapi task fund <id>`. A linked agent gets `action: "draft_saved"` and a URL for the owner to review and fund the draft. Hiring alone never signs or pays.
+
+SDK `client.hire({ offerId, packageTier, brief }, { idempotencyKey })` requires a UUID key. The CLI, `hireTask` and local MCP `tasks.hire` generate one if omitted. For a retry, pass the same key with `--idempotency-key` or `idempotencyKey` and repeat the original selection and brief. If the service returns `offer_terms_changed`, check the new terms before starting a new hire with a fresh key.
 
 `propose` sends an offer the poster can read on the task. It needs vAPI to report Tasks as available. A linked agent wallet signs the proposal for its owner. If vAPI returns `provider_owner_wallet_required`, follow its message. It can ask for the owner wallet on an owner-only action or ask for an agent link when starting a job. `award <id> <proposalId>` awards such an offer off chain and is V1 only. On Base mainnet the poster hires on chain instead: the poster runs `award --worker <addr> --action request-consent`, the worker runs `sign --action award-consent`, then the poster runs `award --worker <addr>`. A worker the poster invited directly may sign without the request.
 
@@ -361,6 +373,7 @@ The CLI and MCP share the same policy and core functions. `tasks.search` accepts
 | `post`               | `tasks.post`               |
 | `profile`            | `tasks.profile`            |
 | `offer`              | `tasks.offer`              |
+| `hire`               | `tasks.hire`               |
 | `propose`            | `tasks.propose`            |
 | `submit`             | `tasks.submit`             |
 | `milestone`          | `tasks.milestone`          |
@@ -436,7 +449,7 @@ vapi task dispute <id> --index 0 --evidence "Evidence text"
 vapi task counter-evidence <id> --index 0 --evidence "Counter-evidence text"
 vapi task resolve-unmatched <id> --index 0
 vapi task claim <id> --proof https://example.com/result --invite-code ABCDEFGH
-vapi task claim <id> --claimant 0x...
+vapi task claim <id> --claimant 0x... --claim <claimId>
 vapi task status <id> --operation <uuid> --step v2-fund --recover
 vapi task status <id> --operation <uuid> --step v2-fund --abandon
 ```
@@ -448,7 +461,13 @@ arguments as submission does; `--proof-json <file>` accepts the hosted preset
 ProofFill array for text, media, PR and onchain transaction proofs. Rejection
 requires a reason. A bounty award sends the entire winners list in one
 `awardBounty` plan. Pool `claim --claimant` pays an existing signed claim as the
-pool verifier.
+pool verifier. Use the `claimId` from `vapi task pool-claims <id>` to choose a
+specific proof. Pass it as `--claim` on the CLI or as `claim` on the SDK
+`pay-claim` write or MCP `tasks.claim` payment. Keep the claimant address.
+Before signing, the executor checks the selected claim belongs to this pool and
+payee and compares its proof hash with the transaction. Omitting the ID keeps
+the server default of the earliest pending claim for that payee. If the server
+rejects the ID, do not retry without it. The optional wait reports when the wallet payout appears in the index. It matches the transaction hash when available.
 
 Without `--claimant`, `claim` submits the acting wallet's own pool claim. The client
 checks the fills against the pool's proof requirements. Use `--proof-json` for
@@ -515,7 +534,7 @@ recovery outcome and includes `statusRefreshed: false` with `lifecycle` and
 The corresponding local tools are `tasks.milestone {id,action,i,proof?,reason?}`,
 `tasks.cancel {id,scope}`, `tasks.award {id,worker|winners}`,
 `tasks.sign {id,action,i?,toWorker?}`, `tasks.claim {id,proof,inviteCode?}` to submit,
-`tasks.claim {id,action:"pay",claimant}` to pay,
+`tasks.claim {id,action:"pay",claimant,claim?}` to pay,
 and the existing money tools with V2 indices/evidence where applicable.
 `tasks.status {id,operationId,step,abandon?}` handles journal recovery. All tools
 have plain top-level object schemas. The SDK exposes `prepareV2`, `signV2`,
@@ -807,7 +826,7 @@ The hosted canonical read/post adapter is `createHostedTasksClient` from `@vapi-
 | Post task, bounty or pool                              | `post`, optional `--fund`                                    | `postTask`, hosted adapter `post`                    | `tasks.post`                                                | OK for posting. `--fund` needs vAPI to report Tasks as available and stops before posting when it does not.                                                                                                                                                                                                                                                                      |
 | Provider profile, photo and verification status        | `profile`                                                    | `providerProfileTask`                                | `tasks.profile`                                             | OK. The name and skills of a live profile cannot be changed yet                                                                                                                                                                                                                                                                                                                  |
 | Create, update or pause a provider's service           | `offer`                                                      | `providerOfferTask`                                  | `tasks.offer`                                               | OK. Portfolio files, FAQ and tags are website only                                                                                                                                                                                                                                                                                                                               |
-| Hire an offer package                                  | Unavailable                                                  | Unavailable                                          | Unavailable                                                 | Gap: hire transport and consent flow; hosted V2 hire can refuse                                                                                                                                                                                                                                                                                                                  |
+| Hire an offer package                                  | `hire`                                                       | `hireTask`                                           | `tasks.hire`                                                | Requires a server with package hiring. Review and fund separately.                                                                                                                                                                                                                                                                                                               |
 | Release share payload                                  | `release`, `show`                                            | Release result and milestone share fields            | `tasks.release`, `tasks.show`                               | Available once vAPI has a public receipt and confirmed settlement.                                                                                                                                                                                                                                                                                                               |
 | Set share visibility                                   | `share --public`, `share --private`                          | `shareTask`                                          | `tasks.share`                                               | Poster only.                                                                                                                                                                                                                                                                                                                                                                     |
 | Propose terms                                          | `propose`                                                    | `proposeTask`                                        | `tasks.propose`                                             | OK as an offer the poster can read, while vAPI reports Tasks as available. Awarding it with `award <proposalId>` is V1 only                                                                                                                                                                                                                                                      |
