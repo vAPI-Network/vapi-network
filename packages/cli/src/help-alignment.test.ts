@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { HELP, HELP_ALL, HELP_EXPERIMENTAL, runCli, type CliIo } from "./cli.js";
 
@@ -208,6 +208,55 @@ describe("the help texts and runCli list the same commands", () => {
     expect(HELP_ALL).toContain(
       "vapi dashboard [--account <name>] [--no-browser] [--no-link] [--json]",
     );
+  });
+
+  it("preserves the literal types of both public help texts", () => {
+    expectTypeOf(HELP).not.toEqualTypeOf<string>();
+    expectTypeOf(HELP_ALL).not.toEqualTypeOf<string>();
+  });
+
+  it("keeps the short submit and award forms only in top-level help", async () => {
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const io: CliIo = { stdout: (line) => stdout.push(line), stderr: (line) => stderr.push(line) };
+    expect(await runCli(["task", "--help", "--json"], io, { interactive: false, env: {} })).toBe(0);
+    expect(stderr).toEqual([]);
+    expect(stdout).toHaveLength(1);
+    const taskLines = (help: string) =>
+      usageLines(help)
+        .filter(({ command }) => command === "task")
+        .map(({ line }) => line);
+    const detailed = taskLines(JSON.parse(stdout[0]!).help);
+    expect(detailed.find((line) => line.startsWith("vapi task submit "))).toContain(
+      "--action commit",
+    );
+    expect(detailed.find((line) => line.startsWith("vapi task award "))).toContain(
+      "--action request-consent",
+    );
+    const compact = detailed.map((line) => {
+      if (line.startsWith("vapi task submit "))
+        return "vapi task submit <id> [--proof <https-url>...] [--file <path>...] [--duration <dur>] [--withdraw] [--proposal-id <id>] [--account <name>] [--json]";
+      if (line.startsWith("vapi task award "))
+        return "vapi task award <id> [<proposalId>|--worker <addr>|--winners a,b,c] [--account <name>] [--json]";
+      return line;
+    });
+    expect(taskLines(HELP)).toEqual(compact);
+    expect(taskLines(HELP_ALL)).toEqual(compact);
+  });
+
+  it("rejects extra arguments to task help without printing usage as a success", async () => {
+    const stdout: string[] = [];
+    const code = await runCli(
+      ["task", "help", "extra", "--json"],
+      { stdout: (line) => stdout.push(line), stderr: () => {} },
+      { interactive: false, env: {} },
+    );
+    expect(code).toBe(1);
+    expect(stdout).toHaveLength(1);
+    expect(JSON.parse(stdout[0]!)).toMatchObject({
+      ok: false,
+      error: { code: "usage_error", message: "Usage: vapi task --help." },
+    });
   });
 
   it("documents every swarm subcommand swarmCommand dispatches", () => {
