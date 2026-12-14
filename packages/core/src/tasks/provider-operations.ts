@@ -10,7 +10,7 @@ import {
   taskRequest,
   type TaskOperationContext,
 } from "./operation-support.js";
-import { safeTaskRetryAfter } from "./retry-after.js";
+import { taskWriteError } from "./task-errors.js";
 import { hireInputSchema, type HireInput } from "./hire.js";
 import { TasksClientError } from "./client.js";
 import { isTaskUsdcAsset } from "./money.js";
@@ -396,21 +396,7 @@ export async function hireTask(
         });
         return { ...result, idempotencyKey, movesMoney: false as const };
       } catch (error) {
-        if (
-          error instanceof TasksClientError &&
-          (error.code === "network" ||
-            error.code === "timeout" ||
-            error.code === "invalid_response" ||
-            (error.status ?? 0) >= 500)
-        ) {
-          const retryAfter = safeTaskRetryAfter(error.retryAfter);
-          throw new TaskOperationError(
-            error.serverCode ?? (error.code === "http" ? `http_${error.status}` : error.code),
-            `Could not confirm the hire. Retry with the same package, brief, options and idempotency key ${idempotencyKey}.`,
-            undefined,
-            { idempotencyKey, ...(retryAfter === undefined ? {} : { retryAfter }) },
-          );
-        }
+        if (error instanceof TasksClientError) throw taskWriteError(error, { idempotencyKey });
         throw error;
       }
     },

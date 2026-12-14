@@ -12,7 +12,12 @@ import {
   TASK_PROVIDER_VERIFICATION_CHECKS,
   type OfferPackage,
 } from "./provider.js";
-import { providerOfferTask, providerPhoto, providerProfileTask } from "./provider-operations.js";
+import {
+  hireTask,
+  providerOfferTask,
+  providerPhoto,
+  providerProfileTask,
+} from "./provider-operations.js";
 
 const KEY = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const PROFILE_ID = "11111111-1111-4111-8111-111111111111";
@@ -127,6 +132,45 @@ async function summary(request: Request) {
     body: request.headers.get("content-type") === "application/json" ? JSON.parse(text) : text,
   };
 }
+
+describe("hire replay advice", () => {
+  const selection = {
+    offerId: OFFER_ID,
+    packageTier: "starter",
+    brief: "Build a contact page.",
+  } as const;
+
+  it("keeps the original key on a malformed saved draft without retrying", async () => {
+    const { context: ctx, requests } = context(json({ error: { code: "draft_saved" } }, 409));
+    await expect(hireTask(ctx, selection)).rejects.toMatchObject({
+      code: "invalid_response",
+      message: expect.stringContaining(KEY),
+      details: { idempotencyKey: KEY },
+    });
+    expect(requests).toHaveLength(1);
+    expect(await summary(requests[0]!)).toEqual({
+      method: "POST",
+      url: BASE + "/v1/work-orders",
+      key: KEY,
+      auth: "Bearer token-123",
+      body: {
+        listingId: OFFER_ID,
+        packageTier: "starter",
+        brief: selection.brief,
+        title: "Service package (starter)",
+        policyFamily: "general-digital",
+      },
+    });
+  });
+
+  it("keeps a definite hire refusal free of replay advice", async () => {
+    const { context: ctx } = context(json({ error: { code: "listing_not_found" } }, 404));
+    await expect(hireTask(ctx, selection)).rejects.toMatchObject({
+      code: "listing_not_found",
+      details: undefined,
+    });
+  });
+});
 
 describe("provider client routes", () => {
   it("reads, creates and updates the provider profile and its services over HTTP", async () => {

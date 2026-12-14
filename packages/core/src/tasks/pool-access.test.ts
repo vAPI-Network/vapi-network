@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createTasksClient } from "./client.js";
+import { createTasksClient, TasksClientError } from "./client.js";
 import {
   createPoolInvitesTask,
   editPoolAllowlistTask,
@@ -234,6 +234,22 @@ describe("pool access", () => {
       });
     },
   );
+
+  it("does not suggest replay for a malformed invite refusal", async () => {
+    const { ctx } = fixture();
+    const createPoolInvites = vi
+      .fn()
+      .mockRejectedValue(new TasksClientError("invalid_response", "Invalid refusal", 409));
+    const client = { ...ctx.client, createPoolInvites };
+    await expect(
+      createPoolInvitesTask({ ...ctx, client }, { ...input, count: 1 }),
+    ).rejects.toMatchObject({
+      code: "http_409",
+      message: "Invalid refusal",
+      details: undefined,
+    });
+    expect(createPoolInvites).toHaveBeenCalledOnce();
+  });
 
   it("keeps the sent replay key and retry delay on a hosted chain_unavailable", async () => {
     const { ctx, requests } = fixture(
