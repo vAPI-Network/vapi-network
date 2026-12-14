@@ -31,6 +31,8 @@ node --experimental-strip-types examples/tasks/mcp-call.ts tasks.award \
   '{"id":"<id>","wallet":"poster","worker":"<worker-address>","action":"request-consent"}'
 ```
 
+If the result says `already-signed`, skip the signing step while consent is valid. For `already-requested`, the earlier request still stands.
+
 ## Worker signs award consent
 
 ```sh

@@ -352,6 +352,10 @@ caps through `accounts.caps` applies to the next payment in the active run.
 
 `accounts.send` moves USDC only to the owner or one of the owner's active accounts. It always applies the sending account's caps before signing, and vAPI pays the gas. An unknown result keeps the spend reserved and names the terminal command that continues the same authorization.
 
+### Award consent
+
+With `action: "request-consent"`, `tasks.award` can return `requested`, `already-requested` or `already-signed` in `outcome`. Older servers omit this field. If the worker signed without a prior request, `requestedAt` is null. No further signature is needed while consent is valid.
+
 ### Pool results and funding recovery
 
 `tasks.post` accepts optional `claimsCloseAt` for `shape: "pool"`. Pass a duration such as `48h` or a UTC ISO-8601 timestamp ending in `Z` with up to three fractional digits. The cutoff must be in the future and earlier than the payout deadline rounded down to whole seconds. It stops new claims while leaving time to review and pay claims already recorded. Pools without a cutoff keep their existing behavior. The poster can still close the pool early.

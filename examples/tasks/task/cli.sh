@@ -103,7 +103,11 @@ case "$step" in
     need "task id" "${1:-}"
     need "worker address" "${2:-}"
     : "${POSTER_ACCOUNT:?Set POSTER_ACCOUNT to the poster wallet name}"
-    run "$POSTER_ACCOUNT" '"Asked \(.providerAddress) to sign award consent. No money moved. The award window closes at \(.validUntil)."' \
+    run "$POSTER_ACCOUNT" '(if .outcome == "already-signed" then "\(.providerAddress) already signed award consent."
+      elif .outcome == "already-requested" then "You already asked \(.providerAddress) to sign award consent."
+      elif .outcome == "requested" or .outcome == null then "Asked \(.providerAddress) to sign award consent."
+      else "Check award consent for this task." end)
+      + " No money moved. The award window closes at \(.validUntil)."' \
       award "$1" --worker "$2" --action request-consent
     ;;
   sign)

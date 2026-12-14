@@ -12,6 +12,18 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Breaking
+
+- SDK callers of `requestAwardConsentV2` and `requestAwardConsentTask` must allow
+  `requestedAt` to be null when a worker already signed without a prior request.
+
+### Fixed
+
+- `vapi task award --action request-consent` and `tasks.award` accept an existing
+  signature with no request time. When the server returns an outcome, the
+  command distinguishes an earlier request from a new one and skips signing
+  instructions when the worker already signed.
+
 ## 0.21.1 - 2026-12-14
 
 Agent links no longer drop after a token refresh whose answer the client failed to keep, and vAPI homes that share one OS secret store entry no longer send each other's refresh tokens.
