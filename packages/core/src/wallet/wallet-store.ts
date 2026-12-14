@@ -537,6 +537,7 @@ export class WalletStore {
       async () => {
         await this.reload();
         const path = await this.prepareNewWallet(nameToCreate);
+        const entry = this.newEntry(options);
         const { account, recoveryPhrase } = await this.withVault(
           { create: true, ...(options.phrase === undefined ? {} : { phrase: options.phrase }) },
           async ({ vault, created }) => {
@@ -559,7 +560,7 @@ export class WalletStore {
             };
           },
         );
-        const entry = await this.registerWallet(nameToCreate, options);
+        await this.registerWallet(nameToCreate, entry);
         return {
           name: nameToCreate,
           path,
@@ -586,6 +587,7 @@ export class WalletStore {
       async () => {
         await this.reload();
         const path = await this.prepareNewWallet(nameToImport);
+        const entry = this.newEntry(options);
         const account = await this.withVault({ create: true }, async ({ vault }) => {
           try {
             await vault.importAccount(nameToImport, validated);
@@ -597,7 +599,7 @@ export class WalletStore {
           }
           return await vault.signer(nameToImport);
         });
-        const entry = await this.registerWallet(nameToImport, options);
+        await this.registerWallet(nameToImport, entry);
         return { name: nameToImport, path, entry, account };
       },
     );
@@ -1321,13 +1323,12 @@ export class WalletStore {
   }
 
   private newEntry(options: { label?: string; spendCaps?: SpendCaps }): WalletEntry {
+    const { label } = options;
     return walletEntrySchema.parse({
       createdAt: this.now().toISOString(),
       spendCaps: options.spendCaps ?? { ...DEFAULT_SPEND_CAPS },
       ceilingAtomic: DEFAULT_CEILING_ATOMIC.toString(),
-      ...(options.label === undefined || options.label.trim().length === 0
-        ? {}
-        : { label: options.label }),
+      ...(label === undefined || (typeof label === "string" && !label.trim()) ? {} : { label }),
     });
   }
 
@@ -1345,16 +1346,11 @@ export class WalletStore {
     return path;
   }
 
-  private async registerWallet(
-    name: string,
-    options: { label?: string; spendCaps?: SpendCaps },
-  ): Promise<WalletEntry> {
-    const entry = this.newEntry(options);
+  private async registerWallet(name: string, entry: WalletEntry): Promise<void> {
     await this.update((registry) => {
       registry.wallets[name] = entry;
       registry.default ??= name;
     });
-    return entry;
   }
 
   private get vaultPath(): string {

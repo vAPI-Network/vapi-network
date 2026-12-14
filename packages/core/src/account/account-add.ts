@@ -250,7 +250,7 @@ export async function startAccountLink(args: StartAccountLinkArgs): Promise<Acco
   const startLink = args.startDeviceLink ?? beginDeviceLink;
   const pollLink = args.pollDeviceLink ?? completeDeviceLink;
   const saveLink = args.saveAgentLink ?? storeAgentLink;
-  const label = args.label ?? args.account;
+  const { label = args.account } = args;
   const scopes = args.scopes ?? [...DEFAULT_AGENT_SCOPES];
   let start: Awaited<ReturnType<typeof beginDeviceLink>>;
   let bearer: string | undefined;

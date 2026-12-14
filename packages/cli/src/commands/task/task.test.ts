@@ -5184,6 +5184,44 @@ describe("Tasks V2 prepared write arguments", () => {
     expect(f.client.submit).not.toHaveBeenCalled();
     expect(executeV2).not.toHaveBeenCalled();
   });
+  it.each([
+    ["requested", NOW.toISOString(), "Asked "],
+    ["already-requested", NOW.toISOString(), "already asked"],
+    ["already-signed", NOW.toISOString(), "already signed"],
+    ["already-signed", null, "already signed"],
+    ["future", NOW.toISOString(), "Check"],
+  ] as const)(
+    "shows the award consent outcome %s with request time %s",
+    async (outcome, requestedAt, label) => {
+      const response = {
+        kind: "consent-requested",
+        workOrderId: ID,
+        providerAddress: worker,
+        requestedAt,
+        outcome,
+        validUntil: "2030-01-02T00:00:00.000Z",
+      };
+      const f = await fixture();
+      delete f.dependencies.tasks!.client;
+      const fetch = vi.fn(async () => Response.json(response));
+      f.dependencies.fetchImpl = fetch;
+      const args = ["award", ID, "--worker", worker, "--action", "request-consent"];
+      const human = await invoke(args, f.dependencies, false);
+      expect(human.code).toBe(0);
+      const text = human.stdout.join("\n");
+      expect(text).toContain(label);
+      expect(text).toContain(response.validUntil);
+      expect(text.includes(`vapi task award ${ID} --worker ${worker}`)).toBe(outcome !== "future");
+      expect(text.includes("vapi task sign ")).toBe(
+        outcome === "requested" || outcome === "already-requested",
+      );
+      expect(text).not.toContain("future");
+      const result = await invoke(args, f.dependencies);
+      expect(result.value).toMatchObject({ ok: true, ...response });
+      expect(fetch).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it("asks a worker to sign award consent without signing or preparing a write", async () => {
     const requested = {
       kind: "consent-requested" as const,

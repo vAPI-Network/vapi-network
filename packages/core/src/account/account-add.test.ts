@@ -10,6 +10,7 @@ import {
   createAccount,
   linkRouterAllowanceUsd,
   lowerAccountCaps,
+  startAccountLink,
   type AddAccountArgs,
 } from "./account-add.js";
 import {
@@ -22,7 +23,7 @@ import {
 import { DEFAULT_SPEND_CAPS } from "../config.js";
 import type { SecretStore } from "../wallet/secret-store.js";
 import { protectVault } from "../wallet/vault-key.js";
-import { VAULT_LOCKED_MESSAGE, WalletStore } from "../wallet/wallet-store.js";
+import { assertWalletName, VAULT_LOCKED_MESSAGE, WalletStore } from "../wallet/wallet-store.js";
 
 const API_BASE = "https://api.vapinetwork.ai";
 const TEST_PHRASE = "test test test test test test test test test test test junk";
@@ -552,6 +553,29 @@ describe("addAccount", () => {
       expect(store.entry(`research-${reason}`)?.link).toBeUndefined();
     },
   );
+
+  it("rejects an explicit null link label before unlocking instead of using the account name", async () => {
+    const { store, secrets } = await initializedStore();
+    const unlock = vi.spyOn(store, "unlock");
+    const startDeviceLink = vi.fn(async () => deviceStart());
+    const result = await startAccountLink({
+      store,
+      secrets,
+      account: assertWalletName("main"),
+      apiBase: API_BASE,
+      label: null as unknown as string,
+      startDeviceLink,
+      awaitApproval: false,
+      env: {},
+      hostname: "Test Host",
+    });
+    expect(result).toMatchObject({
+      linked: false,
+      linkError: expect.stringContaining("agent link label"),
+    });
+    expect(unlock).not.toHaveBeenCalled();
+    expect(startDeviceLink).not.toHaveBeenCalled();
+  });
 
   it("saves an approved background link and its tokens", async () => {
     const { store, secrets } = await initializedStore();
