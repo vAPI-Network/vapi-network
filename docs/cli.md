@@ -39,6 +39,8 @@ When any file fails in `pool-claims --download`, the JSON result also includes p
 
 An unindexed pool returns `pool_not_indexed` with `error.retryable: true`. Use `pool-claims --wait [--timeout <duration>]` to poll for it. Claim payouts and V2 pool funding from `fund` or `post --fund` wait by default. Set `--timeout` to change the 120-second default or use `--no-wait` to skip the wait after a write. `wait.reached` reports whether vAPI indexed the result. A wait never signs or sends anything, and a wait timeout after a confirmed payment keeps exit code 0.
 
+After paying a pool claim, the wait can also match the wallet and transaction hash in the pool’s indexed payments. This can complete the wait even when no individual claim has a receipt.
+
 Use `vapi task post --shape pool --claims-close 48h` with a later `--deadline` to stop new claims before payouts are due. The cutoff accepts a duration from now or a UTC ISO-8601 timestamp ending in `Z` with up to three fractional digits. It must fall after the current time and before the payout deadline rounded down to whole seconds. Invalid cutoffs return `claims_close_invalid`. `task show` displays both times. The poster can still close early, and pools without a cutoff keep their existing behavior.
 
 `pool-claims` reports when vAPI recorded each claim in `claimedAt`. The time of the referred action must come from other evidence. Older servers return `claimedAt: null` in the CLI with `claimed: unknown` in text.

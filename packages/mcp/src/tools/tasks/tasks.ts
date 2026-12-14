@@ -344,7 +344,7 @@ export const tasksCancelTool = descriptor(
   { ...participant, scope: z.enum(["offer", "remainder", "expire", "pool"]) },
 );
 export const tasksClaimTool = descriptor(
-  "Without action, submit your own reward pool claim with 1 to 20 ProofFill items and the poster's inviteCode for an invite-only pool. Checks the pool's proof requirements and signs locally. Submitting a claim moves no money. vAPI admits one claim per owner account. A linked agent claims for its owner, and the reward goes to the owner's wallet. With action pay and claimant, pay a stored claim as its verifier through the hosted-prepared V2 payout plan. Returns gross · fee · net. An optional wait checks for the confirmed payout.",
+  "Without action, submit your own reward pool claim with 1 to 20 ProofFill items and the poster's inviteCode for an invite-only pool. Checks the pool's proof requirements and signs locally. Submitting a claim moves no money. vAPI admits one claim per owner account and per payout wallet. A linked agent claims for its owner, and the reward goes to the owner's wallet. With action pay and claimant, pay a stored claim as its verifier through the hosted-prepared V2 payout plan. Returns gross · fee · net. An optional wait checks for the confirmed payout.",
   {
     ...participant,
     action: z.literal("pay").optional(),

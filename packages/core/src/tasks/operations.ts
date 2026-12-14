@@ -470,7 +470,7 @@ function poolClaimRefusal(error: unknown): unknown {
   )
     return new TaskOperationError(
       "pool_claim_exists",
-      `This account already has a claim on this pool. ${nothingSubmitted}`,
+      `This account or payout wallet already has a claim in this pool. ${nothingSubmitted}`,
     );
   return error;
 }

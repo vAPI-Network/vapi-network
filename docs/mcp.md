@@ -354,6 +354,8 @@ caps through `accounts.caps` applies to the next payment in the active run.
 
 ### Pool results and funding recovery
 
+When `tasks.claim` pays a claim with `waitSeconds`, the payout wait can match the wallet and transaction hash in `tasks.pool-claims` results under `payments`. An indexed payment can lack a receipt on an individual claim. A closure reason alone never completes the wait.
+
 `tasks.post` accepts optional `claimsCloseAt` for `shape: "pool"`. Pass a duration such as `48h` or a UTC ISO-8601 timestamp ending in `Z` with up to three fractional digits. The cutoff must be in the future and earlier than the payout deadline rounded down to whole seconds. It stops new claims while leaving time to review and pay claims already recorded. Pools without a cutoff keep their existing behavior. The poster can still close the pool early.
 
 `tasks.pool-claims` includes `claimedAt`, the UTC time vAPI recorded the claim. The time of the referred action must come from other evidence. Older servers without an admission time yield `claimedAt: null`.

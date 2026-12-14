@@ -37,7 +37,7 @@ vapi fund --account poster --amount 2
 
 Every `vapi login` sign-in creates an agent link that acts for its owner's vAPI account. The worker side of all three shapes runs from this client.
 
-vAPI checks pool claims against the owner account and admits one claim per owner account per pool. The reward goes to the owner's wallet.
+vAPI checks pool claims against the owner account and admits one claim per owner account and per payout wallet per pool. The reward goes to the owner's wallet.
 
 If vAPI returns `provider_owner_wallet_required`, follow its message. It can ask for your account on an owner-only action or for an agent link when starting a job.
 

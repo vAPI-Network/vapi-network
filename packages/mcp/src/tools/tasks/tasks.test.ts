@@ -3757,6 +3757,7 @@ describe("pool result contract", () => {
 
   it.each([
     ["indexed", 60],
+    ["wallet payment", 60],
     ["timeout", 4],
     ["read error", 4],
     ["sleep error", 4],
@@ -3789,7 +3790,13 @@ describe("pool result contract", () => {
                   },
                 ],
               }
-            : emptyClaims,
+            : outcome === "wallet payment"
+              ? {
+                  workOrderId: ID,
+                  claims: [{ ...paid, confirmedPayout: null, closure: { code: "claimant_paid" } }],
+                  payments: [{ worker: claimant, txHash: TX }],
+                }
+              : emptyClaims,
         );
       });
     const executeV2 = vi.fn().mockResolvedValue({
@@ -3821,7 +3828,7 @@ describe("pool result contract", () => {
     });
     if (waitSeconds) {
       expect(result.structuredContent!.wait).toEqual({
-        reached: outcome === "indexed",
+        reached: outcome === "indexed" || outcome === "wallet payment",
         target: "payout-indexed",
         waitedMs: outcome === "timeout" ? 4000 : 3000,
         ...(outcome === "read error" ? { error: { code: "claims_unavailable" } } : {}),

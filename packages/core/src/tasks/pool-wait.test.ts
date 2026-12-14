@@ -144,6 +144,138 @@ describe("waitForPoolClaims", () => {
     expect(f.options.sleep).not.toHaveBeenCalled();
   });
 
+  it("matches an indexed wallet payment without assigning either duplicate claim a receipt", async () => {
+    const f = fixture();
+    const [paid, other] = v2PoolClaims.claims;
+    const ambiguous = {
+      ...paid,
+      proof: [...paid.proof],
+      media: [],
+      checker: { status: "unknown" },
+      closure: { code: "claimant_paid", message: "Already paid" },
+      confirmedPayout: null,
+    };
+    const pool = { ...claims, claims: [ambiguous, { ...ambiguous, claimId: other.claimId }] };
+    const payment = { worker: paid.claimant, txHash: paid.confirmedPayout.txHash };
+    const response = { ...pool, payments: [payment] };
+    f.poolClaims
+      .mockResolvedValueOnce(pool)
+      .mockResolvedValueOnce({
+        ...pool,
+        payments: [
+          { ...payment, worker: other.claimant },
+          { ...payment, txHash: "0x" + "cd".repeat(32) },
+        ],
+      })
+      .mockResolvedValueOnce({ ...response, workOrderId: other.claimId })
+      .mockResolvedValueOnce(response);
+    const result = await waitForPoolClaims(f.context, {
+      ...f.options,
+      payout: { claimant: paid.claimant, transactionHash: payment.txHash.toUpperCase() },
+    });
+    expect(result.wait).toEqual({ reached: true, waitedMs: 9000 });
+    expect(result.value).toEqual(response);
+    expect(f.poolClaims).toHaveBeenCalledTimes(4);
+  });
+
+  it("accepts an indexed wallet payment with no attribution or closure code on the claim", async () => {
+    const f = fixture();
+    const [paid] = v2PoolClaims.claims;
+    const worker = "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed";
+    const txHash = paid.confirmedPayout.txHash;
+    const response = {
+      ...claims,
+      claims: [
+        {
+          ...paid,
+          claimant: worker,
+          checker: { status: "unknown" },
+          proof: [],
+          media: [],
+          confirmedPayout: null,
+        },
+      ],
+      payments: [{ worker, txHash }],
+    };
+    const fetch = vi.fn(async () => Response.json(response));
+    const client = createTasksClient({ baseUrl: "https://tasks.example", fetch });
+    const result = await waitForPoolClaims(
+      { ...f.context, client },
+      {
+        ...f.options,
+        timeoutMs: 1000,
+        payout: { claimant: getAddress(worker), transactionHash: txHash },
+      },
+    );
+    expect(result.wait).toEqual({ reached: true, waitedMs: 0 });
+    expect(result.value).toEqual(response);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it.each([undefined, null, "", "0xdead"])(
+    "requires an exact transaction for a wallet payment without a claim receipt (%s)",
+    async (transactionHash) => {
+      const f = fixture();
+      const [paid] = v2PoolClaims.claims;
+      const unknown = {
+        ...paid,
+        proof: [],
+        media: [],
+        confirmedPayout: null,
+        closure: { code: "claimant_paid" },
+      };
+      f.poolClaims.mockResolvedValue({
+        ...claims,
+        claims: [unknown],
+        payments: [
+          { worker: paid.claimant, txHash: transactionHash ?? paid.confirmedPayout.txHash },
+        ],
+      });
+      const result = await waitForPoolClaims(f.context, {
+        ...f.options,
+        timeoutMs: 1000,
+        payout: { claimant: paid.claimant, transactionHash },
+      });
+      expect(result.wait).toEqual({ reached: false, waitedMs: 1000 });
+    },
+  );
+
+  it("ignores malformed wallet payment metadata and still accepts a legacy receipt", async () => {
+    const f = fixture();
+    const [paid] = v2PoolClaims.claims;
+    const receipt = { ...paid, proof: [], media: [] };
+    const payout = { claimant: paid.claimant, transactionHash: paid.confirmedPayout.txHash };
+    f.poolClaims
+      .mockResolvedValueOnce({ ...claims, payments: "paid" })
+      .mockResolvedValueOnce({
+        ...claims,
+        payments: [null, { worker: 1 }, { worker: paid.claimant, txHash: 3 }],
+      })
+      .mockResolvedValueOnce({ ...claims, claims: [receipt], payments: false });
+    const result = await waitForPoolClaims(f.context, { ...f.options, payout });
+    expect(result.wait).toEqual({ reached: true, waitedMs: 6000 });
+  });
+
+  it("ignores a claim receipt from another pool or for another wallet", async () => {
+    const f = fixture();
+    const [paid, other] = v2PoolClaims.claims;
+    const receipt = { ...paid, proof: [], media: [] };
+    f.poolClaims
+      .mockResolvedValueOnce({ workOrderId: other.claimId, claims: [receipt] })
+      .mockResolvedValueOnce({
+        ...claims,
+        claims: [
+          { ...receipt, confirmedPayout: { ...paid.confirmedPayout, worker: other.claimant } },
+        ],
+      })
+      .mockResolvedValueOnce({ ...claims, claims: [receipt] });
+    const result = await waitForPoolClaims(f.context, {
+      ...f.options,
+      payout: { claimant: paid.claimant, transactionHash: paid.confirmedPayout.txHash },
+    });
+    expect(result.wait).toEqual({ reached: true, waitedMs: 6000 });
+  });
+
   it("matches the claimant and case-insensitive transaction hash on its confirmed payout", async () => {
     const f = fixture();
     const source = v2PoolClaims.claims[0];
@@ -178,26 +310,33 @@ describe("waitForPoolClaims", () => {
     expect(f.poolClaims).toHaveBeenCalledTimes(4);
   });
 
-  it("matches a checksummed claimant against the lowercase claim address", async () => {
-    const f = fixture();
-    const lowercaseClaimant = "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed";
-    const claimant = getAddress(lowercaseClaimant);
-    const paid = v2PoolClaims.claims[0];
-    expect(claimant).toMatch(/[a-f]/u);
-    expect(claimant).toMatch(/[A-F]/u);
-    f.poolClaims.mockResolvedValue({
-      ...claims,
-      claims: [
-        {
-          ...paid,
-          claimant: lowercaseClaimant,
-          proof: [...paid.proof],
-          media: [...paid.media],
-        },
-      ],
-    });
-    const result = await waitForPoolClaims(f.context, { ...f.options, payout: { claimant } });
-    expect(result.wait).toEqual({ reached: true, waitedMs: 0 });
-    expect(f.poolClaims).toHaveBeenCalledOnce();
-  });
+  it.each([undefined, null])(
+    "matches a checksummed claimant against a lowercase claim address with hash %s",
+    async (transactionHash) => {
+      const f = fixture();
+      const lowercaseClaimant = "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed";
+      const claimant = getAddress(lowercaseClaimant);
+      const paid = v2PoolClaims.claims[0];
+      expect(claimant).toMatch(/[a-f]/u);
+      expect(claimant).toMatch(/[A-F]/u);
+      f.poolClaims.mockResolvedValue({
+        ...claims,
+        claims: [
+          {
+            ...paid,
+            claimant: lowercaseClaimant,
+            confirmedPayout: { ...paid.confirmedPayout, worker: lowercaseClaimant },
+            proof: [...paid.proof],
+            media: [...paid.media],
+          },
+        ],
+      });
+      const result = await waitForPoolClaims(f.context, {
+        ...f.options,
+        payout: { claimant, transactionHash },
+      });
+      expect(result.wait).toEqual({ reached: true, waitedMs: 0 });
+      expect(f.poolClaims).toHaveBeenCalledOnce();
+    },
+  );
 });

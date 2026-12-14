@@ -4,6 +4,7 @@ import {
   taskRequest,
   type TaskOperationContext,
 } from "./operation-support.js";
+import type { PoolClaimsResponse } from "./types.js";
 import { pollTaskIndex } from "./wait.js";
 
 type PoolReadContext = Pick<TaskOperationContext, "client" | "signInHint">;
@@ -40,6 +41,43 @@ function poolWaitErrorCode(cause: unknown): string {
     // The rejection may expose a code getter that itself fails.
   }
   return "wait_failed";
+}
+
+function hasIndexedPayout(
+  response: PoolClaimsResponse,
+  orderId: string,
+  claimant: string,
+  hash: string | undefined,
+): boolean {
+  if (response.workOrderId.toLowerCase() !== orderId.toLowerCase()) return false;
+  if (
+    response.claims.some(
+      ({ claimant: wallet, confirmedPayout }) =>
+        wallet.toLowerCase() === claimant &&
+        confirmedPayout !== null &&
+        confirmedPayout.worker.toLowerCase() === claimant &&
+        (hash === undefined || confirmedPayout.txHash.toLowerCase() === hash),
+    )
+  )
+    return true;
+
+  // A payment can be indexed even when identical proofs prevent attribution to a claim.
+  // Never infer a transaction from a closure reason or the wallet alone.
+  if (!hash || !/^0x[0-9a-f]{64}$/.test(hash) || !/^0x[0-9a-f]{40}$/.test(claimant)) return false;
+  return (
+    Array.isArray(response.payments) &&
+    response.payments.some(
+      (payment: unknown) =>
+        typeof payment === "object" &&
+        payment !== null &&
+        "worker" in payment &&
+        typeof payment.worker === "string" &&
+        "txHash" in payment &&
+        typeof payment.txHash === "string" &&
+        payment.worker.toLowerCase() === claimant &&
+        payment.txHash.toLowerCase() === hash,
+    )
+  );
 }
 
 /** Wait for the pool or a confirmed payout, with polling failures reported in the result. */
@@ -83,12 +121,7 @@ export async function waitForPoolClaims(
         read !== undefined &&
         ("cause" in read ||
           claimant === undefined ||
-          read.response.claims.some(
-            (claim) =>
-              claim.claimant.toLowerCase() === claimant &&
-              claim.confirmedPayout !== null &&
-              (hash === undefined || claim.confirmedPayout.txHash.toLowerCase() === hash),
-          )),
+          hasIndexedPayout(read.response, input.orderId, claimant, hash)),
     );
     if (reached && value) {
       if ("cause" in value) {

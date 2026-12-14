@@ -15,7 +15,7 @@ node --experimental-strip-types examples/tasks/mcp-call.ts tasks.post \
 
 ## Claimants submit proof
 
-vAPI checks the pool gate against the owner account and admits one claim per owner account per pool. It refuses a second claim from the same owner, even through a different agent link. The reward goes to the owner's wallet.
+vAPI checks the pool gate against the owner account and admits one claim per owner account and per payout wallet per pool. It refuses a second claim from the same owner, even through a different agent link. The reward goes to the owner's wallet.
 
 ```sh
 node --experimental-strip-types examples/tasks/mcp-call.ts tasks.claim \

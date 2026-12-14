@@ -12,6 +12,15 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Fixed
+
+- Pool payout waits in `vapi task claim`, `tasks.claim` and `waitForPoolClaims`
+  recognize an indexed wallet payment with the matching transaction hash even
+  when vAPI cannot attribute it to a single claim. The wait checks the order
+  and payout wallet even with a custom client.
+- Duplicate pool claim errors now mention that either the account or the
+  payout wallet may already have a claim. The code stays `pool_claim_exists`.
+
 ## 0.21.1 - 2026-12-14
 
 Agent links no longer drop after a token refresh whose answer the client failed to keep, and vAPI homes that share one OS secret store entry no longer send each other's refresh tokens.

@@ -1719,6 +1719,24 @@ describe("claimPoolTask", () => {
 
   it.each([
     [
+      "a claim from another account with the same payout wallet",
+      () =>
+        Response.json(
+          {
+            error: {
+              code: "proposal_exists",
+              message: "This payout wallet already has a claim in this pool",
+            },
+          },
+          { status: 409 },
+        ),
+      {
+        code: "pool_claim_exists",
+        message:
+          "This account or payout wallet already has a claim in this pool. Nothing was submitted.",
+      },
+    ],
+    [
       "a second claim from the same owner account",
       () =>
         Response.json(
@@ -1727,7 +1745,8 @@ describe("claimPoolTask", () => {
         ),
       {
         code: "pool_claim_exists",
-        message: "This account already has a claim on this pool. Nothing was submitted.",
+        message:
+          "This account or payout wallet already has a claim in this pool. Nothing was submitted.",
       },
     ],
     [
@@ -1771,7 +1790,8 @@ describe("claimPoolTask", () => {
       () => new Response("A pending or replayed proposal already exists", { status: 409 }),
       {
         code: "pool_claim_exists",
-        message: "This account already has a claim on this pool. Nothing was submitted.",
+        message:
+          "This account or payout wallet already has a claim in this pool. Nothing was submitted.",
       },
     ],
     [

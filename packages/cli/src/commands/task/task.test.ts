@@ -6365,6 +6365,33 @@ describe("pool result contract", () => {
     },
   );
 
+  it("stops waiting for an indexed wallet payment without sending another payout", async () => {
+    const { v2PoolClaims } = await import("../../../../core/src/tasks/fixtures/tasks-v2.js");
+    const paid = v2PoolClaims.claims[0];
+    const poolClaims = vi.fn(async () => ({
+      workOrderId: ID,
+      claims: [
+        {
+          ...paid,
+          proof: [],
+          media: [],
+          confirmedPayout: null,
+          closure: { code: "claimant_paid" },
+        },
+      ],
+      payments: [{ worker: claimant, txHash: hash }],
+    }));
+    const f = await confirmedV2("pool", poolClaims, "v2-pay-claim", hash);
+    const result = await invoke(["claim", ID, "--claimant", claimant], f.dependencies);
+    expect(result.code).toBe(0);
+    expect(result.value).toMatchObject({
+      ok: true,
+      wait: { reached: true, target: "payout-indexed", waitedMs: 0 },
+    });
+    expect(f.executeV2).toHaveBeenCalledOnce();
+    expect(poolClaims).toHaveBeenCalledOnce();
+  });
+
   it("skips payout reads with --no-wait", async () => {
     const poolClaims = vi.fn(async () => emptyClaims);
     const f = await confirmedV2("pool", poolClaims, "v2-pay-claim");
@@ -7150,7 +7177,8 @@ describe("vapi task claim without --claimant submits a pool claim", () => {
       ok: false,
       error: {
         code: "pool_claim_exists",
-        message: "This account already has a claim on this pool. Nothing was submitted.",
+        message:
+          "This account or payout wallet already has a claim in this pool. Nothing was submitted.",
       },
     });
   });
