@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+## 0.22.0 - 2026-12-15
+
+Package hiring, a 24-hour window to sign award consent and claim selection for pool payouts reach the CLI, the local MCP server and the SDK.
+
 ### Breaking
 
 - SDK callers of `requestAwardConsentV2` and `requestAwardConsentTask` must allow
@@ -27,6 +31,7 @@ sentence under it is the summary shown on the
 - The SDK exports `hireInputSchema` for validating package selections and
   includes `hire` in `TASKS_CLIENT_VERBS`.
 - Pool verifiers can select a claim by ID with `vapi task claim <id> --claimant <addr> --claim <claimId>` or the optional `claim` field in MCP and SDK payouts. The executor checks the selected proof against the transaction before signing. This requires a server that accepts claim IDs.
+- `@vapi-network/sources` exports `x402pilotSource`, an opt-in discovery source for x402Pilot verified endpoints. It verifies the signed attestation of each endpoint with `verifyX402PilotAttestation` and honors signed safety flags before the default search filter.
 
 ### Fixed
 
