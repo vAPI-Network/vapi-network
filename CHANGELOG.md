@@ -14,6 +14,7 @@ sentence under it is the summary shown on the
 
 ### Fixed
 
+- The CLI and local MCP server keep a posted pool on V2 when funding is refused, including when its saved human check is off.
 - Task clients preserve open board filters, signed proof and optional pool human checks. The CLI shows public prices, deadlines and proof. Provider profiles support account-managed identity, and service packages respect the milestone text limit.
 
 ## 0.22.0 - 2026-12-15

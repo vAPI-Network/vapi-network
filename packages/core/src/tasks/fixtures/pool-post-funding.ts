@@ -3,7 +3,7 @@ import type { PrivateKeyAccount } from "viem/accounts";
 import { vi } from "vitest";
 
 import { canonicalJson } from "../canonical-json.js";
-import type { TasksClient } from "../client.js";
+import { createTasksClient, type TasksClient } from "../client.js";
 import { createPendingTransactions } from "../pending-transactions.js";
 import type { CreateOrderResponse } from "../types.js";
 import { bountyPoolV1Abi } from "../v2-abi.js";
@@ -17,6 +17,23 @@ const escrow = `0x${"22".repeat(20)}` as const;
 const budget = 500_000n;
 const reward = 100_000n;
 const feeBp = 500;
+
+export const fundingFallbackCases = [
+  ["v1_order", true],
+  ["v1_order", false],
+  ["v2_writes_disabled", true],
+  ["v2_writes_disabled", false],
+  ["v1_order", undefined],
+  ["v2_writes_disabled", undefined],
+] as const;
+
+export function refusedFunding(code: string) {
+  const fetch = vi.fn(async () =>
+    Response.json({ code, error: { code } }, { status: code === "v1_order" ? 409 : 404 }),
+  );
+  const { prepareV2 } = createTasksClient({ baseUrl: "https://tasks.example", fetch });
+  return { fetch, prepareV2 };
+}
 
 export const postedCutoffCases = [
   ["changed", "24h", "2026-10-08T13:00:00.000Z"],

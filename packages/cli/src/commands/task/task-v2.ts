@@ -8,6 +8,7 @@ import {
   commitBountyEntryTask,
   withdrawBountyCommitmentTask,
   taskUsesV2,
+  POOL_HUMAN_CHECK,
   isCodedTasksRefusal,
   taskSignInRefusal,
   taskV2Refusal,
@@ -397,8 +398,12 @@ export async function taskV2Command(
       error instanceof Error &&
       "code" in error &&
       ["v1_order", "v2_writes_disabled"].includes(String(error.code))
-    )
+    ) {
+      // A saved pool choice (including false) cannot be verified by V1 funding.
+      if (verb === "fund" && (await context.pending?.preparation(id, POOL_HUMAN_CHECK)))
+        throw error;
       return null;
+    }
     throw error;
   }
   const wait =

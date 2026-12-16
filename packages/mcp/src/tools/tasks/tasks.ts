@@ -15,6 +15,7 @@ import {
   commitBountyEntryTask,
   withdrawBountyCommitmentTask,
   taskUsesV2,
+  POOL_HUMAN_CHECK,
   recoverTaskV2,
   readTaskV2ReviewerStatus,
   runTaskV2Jury,
@@ -821,8 +822,12 @@ export function createTasksTools(options: TasksToolsOptions) {
       if (
         error instanceof TaskOperationError &&
         ["v1_order", "v2_writes_disabled"].includes(error.code)
-      )
+      ) {
+        // A saved pool choice (including false) cannot be verified by V1 funding.
+        if (write.action === "fund" && (await ctx.pending.preparation(input.id, POOL_HUMAN_CHECK)))
+          throw error;
         return null;
+      }
       throw error;
     }
   }
