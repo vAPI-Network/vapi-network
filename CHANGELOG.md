@@ -12,10 +12,18 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+## 0.22.1 - 2026-12-16
+
+The CLI, SDK and local MCP server preserve pool eligibility choices and show more complete task details.
+
 ### Fixed
 
-- The CLI and local MCP server keep a posted pool on V2 when funding is refused, including when its saved human check is off.
-- Task clients preserve open board filters, signed proof and optional pool human checks. The CLI shows public prices, deadlines and proof. Provider profiles support account-managed identity, and service packages respect the milestone text limit.
+- On supporting servers, `vapi task post --require-human`, local `tasks.post` and SDK `pool.requireHuman` let posters opt into a human check for pools. Leaving it off preserves the original pool terms.
+- SDK `listOrders` reads public and private lists that mix pools with and without a human check.
+- `vapi task fund` and local `tasks.fund` stop if V2 refuses funding for a pool with a saved human check setting, even when it is off. They no longer retry through V1.
+- SDK `board({ status: "open" })` filters before pagination. `vapi task show` displays the public task type, price, deadline and proof requirements while keeping the same JSON output.
+- SDK `claimPoolTask` preserves the exact proof link through signing and submission.
+- `vapi task profile` and `tasks.profile` accept skills alone when Account manages identity. `vapi task offer` checks that the package summary and inclusions fit the 2,000-character milestone limit.
 
 ## 0.22.0 - 2026-12-15
 
