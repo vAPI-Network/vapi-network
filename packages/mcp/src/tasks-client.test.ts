@@ -143,6 +143,45 @@ describe("hosted Tasks views and preparation", () => {
     expect(result.workOrder.id).toBe(ID);
     expect(result.nextAction).toBeNull();
   });
+  it("refuses a silent human check downgrade on hosted post", async () => {
+    const recorder = recordedFetch(
+      json({
+        jsonrpc: "2.0",
+        id: 1,
+        result: {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                task: { workOrder: privateOrder },
+                funding: { error: "unavailable" },
+              }),
+            },
+          ],
+        },
+      }),
+    );
+    const client = createHostedTasksClient({
+      baseUrl: "https://tasks.example",
+      fetch: recorder.fetch,
+    });
+    await expect(
+      client.post(
+        {
+          title: "Record a proof",
+          description: "Submit a working proof.",
+          policyFamily: "general-digital",
+          shape: "pool",
+          fund: true,
+          pool: { rewardPerClaimBaseUnits: "1", budgetBaseUnits: "2", requireHuman: true },
+        },
+        { idempotencyKey: KEY },
+      ),
+    ).rejects.toMatchObject({ code: "v2_plan_mismatch" });
+    expect(await requestBody(recorder.requests[0]!)).toMatchObject({
+      params: { arguments: { pool: { requireHuman: true } } },
+    });
+  });
   it("preserves the created task and the funding error from T7", async () => {
     const { v2FundingUnavailable } = await import("../../core/src/tasks/fixtures/tasks-v2.js");
     const response = { task: { workOrder: privateOrder }, funding: v2FundingUnavailable };

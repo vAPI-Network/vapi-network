@@ -99,6 +99,16 @@ export const providerProfileCreateInputSchema = z
   })
   .strict();
 
+// Account owns the display name, bio and photo. Keep explicit legacy inputs for older servers.
+export const providerProfileCreateRequestSchema = z.union([
+  z.strictObject({
+    skills: providerProfileCreateInputSchema.shape.skills,
+    languages: z.array(z.enum(TASK_PROVIDER_LANGUAGES)).max(L.languagesMax).optional(),
+    location: z.string().trim().min(L.locationMin).max(L.locationMax).nullable().optional(),
+  }),
+  providerProfileCreateInputSchema,
+]);
+
 export const providerProfileUpdateInputSchema = z
   .object({
     bio: z.string().trim().min(L.bioMin).max(L.bioMax).optional(),
@@ -152,7 +162,12 @@ export const offerPackageSchema = z
   .strict();
 
 const offerPackagesSchema = z
-  .array(offerPackageSchema)
+  .array(
+    offerPackageSchema.refine(
+      ({ summary, inclusions }) => Array.from([summary, ...inclusions].join("\n")).length <= 2_000,
+      "A package's summary and inclusions together must fit 2000 characters",
+    ),
+  )
   .min(1)
   .max(L.packagesMax)
   .refine(
@@ -220,6 +235,7 @@ const providerProfileViewSchema = z.looseObject({
   status: z.string(),
   verified: z.boolean(),
   photoFileId: z.string().nullable(),
+  pictureUrl: z.string().nullable().optional(),
   listings: z.array(offerViewSchema).optional(),
 });
 
@@ -232,6 +248,7 @@ export const providerProfileMutationResponseSchema = z.looseObject({
 export const offerResponseSchema = z.looseObject({ listing: offerViewSchema });
 
 export type ProviderProfileCreateInput = z.input<typeof providerProfileCreateInputSchema>;
+export type ProviderProfileCreateRequest = z.input<typeof providerProfileCreateRequestSchema>;
 export type ProviderProfileUpdateInput = z.input<typeof providerProfileUpdateInputSchema>;
 export type OfferPackage = z.output<typeof offerPackageSchema>;
 export type OfferCreateInput = z.input<typeof offerCreateInputSchema>;
@@ -283,7 +300,8 @@ export function offerPackage(input: {
   if (!price.success)
     throw new TaskInputError(`Package ${input.tier}: ${price.error.issues[0]!.message}.`);
   const summary = input.summary.trim();
-  if (summary.length < L.packageSummaryMin || summary.length > L.packageSummaryMax)
+  const length = Array.from(summary).length;
+  if (length < L.packageSummaryMin || length > L.packageSummaryMax)
     throw new TaskInputError(
       `Package ${input.tier}: say what is included in ${L.packageSummaryMin} to ${L.packageSummaryMax} characters.`,
     );

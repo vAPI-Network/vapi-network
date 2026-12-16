@@ -35,6 +35,7 @@ export type TaskPostOptions = {
   gate?: "open" | "proven";
   verifier?: "poster" | "vapi";
   openCheck?: PoolOpenCheck;
+  requireHuman?: boolean;
   /** Legacy intake. A post sent without shape terms and with `submissions` is a bounty on the API. */
   intake?: "proposals" | "submissions";
 };
@@ -135,6 +136,7 @@ export function prepareTaskPost(input: TaskPostOptions, now: Date) {
     ),
     gate: agree(input.gate, input.pool?.gate, "pool gate"),
     verifier: agree(input.verifier, input.pool?.verifier, "pool verifier"),
+    requireHuman: agree(input.requireHuman, input.pool?.requireHuman, "human check"),
     openCheck: agree(
       input.openCheck,
       input.pool?.openCheck as PoolOpenCheck | undefined,
@@ -160,9 +162,14 @@ export function prepareTaskPost(input: TaskPostOptions, now: Date) {
     throw new TaskInputError("Winner options require shape bounty.");
   if (
     shape !== "pool" &&
-    [input.rewardPerClaim, input.budget, input.gate, input.verifier, input.openCheck].some(
-      (v) => v !== undefined,
-    )
+    [
+      input.rewardPerClaim,
+      input.budget,
+      input.gate,
+      input.verifier,
+      input.openCheck,
+      input.requireHuman,
+    ].some((v) => v !== undefined)
   )
     throw new TaskInputError("Claim options require shape pool.");
   let amount: bigint;
@@ -190,6 +197,7 @@ export function prepareTaskPost(input: TaskPostOptions, now: Date) {
       budgetBaseUnits: amount.toString(),
       gate: input.gate ?? "proven",
       verifier: input.verifier ?? "poster",
+      requireHuman: input.requireHuman,
       ...(input.openCheck ? { openCheck: input.openCheck } : {}),
     };
     if (input.openCheck && input.gate !== "open")

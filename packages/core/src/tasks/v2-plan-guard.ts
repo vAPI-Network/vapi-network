@@ -522,6 +522,7 @@ export async function verifyV2Target(
   /** The funding is already mined, so no deadline can make it unsafe to sign: nothing is signed. */
   fundingMined = false,
   expectedClaimsCloseAt?: string | null,
+  expectedRequireHuman?: boolean,
 ): Promise<VerifiedV2Target> {
   const order = view.workOrder;
   if (
@@ -529,6 +530,12 @@ export async function verifyV2Target(
     (order.terms?.claimsCloseAt ?? null) !== expectedClaimsCloseAt
   )
     return v2GuardFailure("The order's claim cutoff differs from the posted cutoff.");
+  if (
+    expectedRequireHuman !== undefined &&
+    (order.terms?.shape !== "pool" ||
+      (order.terms.pool?.requireHuman === true) !== expectedRequireHuman)
+  )
+    return v2GuardFailure("The order's human check differs from the posted pool terms.");
   const operation = taskV2OperationResponseSchema.safeParse(current);
   const intent = taskV2IntentSchema.safeParse(current);
   // The API returns no plan once a step is submitted or confirmed, and while a recovery scan

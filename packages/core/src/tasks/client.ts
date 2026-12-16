@@ -8,6 +8,8 @@ import {
 } from "./hire.js";
 
 import {
+  checkPostedPool,
+  poolPostForWire,
   checkinInputSchema,
   checkinResponseSchema,
   pendingActionsResponseSchema,
@@ -81,14 +83,14 @@ import {
   offerCreateInputSchema,
   offerResponseSchema,
   offerUpdateInputSchema,
-  providerProfileCreateInputSchema,
+  providerProfileCreateRequestSchema,
   providerProfileMutationResponseSchema,
   providerProfileResponseSchema,
   providerProfileUpdateInputSchema,
   type OfferCreateInput,
   type OfferResponse,
   type OfferUpdateInput,
-  type ProviderProfileCreateInput,
+  type ProviderProfileCreateRequest,
   type ProviderProfileMutationResponse,
   type ProviderProfileResponse,
   type ProviderProfileUpdateInput,
@@ -374,7 +376,7 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
       }
       if (
         typeof route !== "string" &&
-        method === "POST" &&
+        (method === "POST" || method === "GET") &&
         !call.upload &&
         url.origin === base.origin
       ) {
@@ -628,7 +630,7 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
      */
     listOrders(input: ListOrdersQuery = {}, call: TasksRequestOptions = {}) {
       return request(
-        `/v1/work-orders${query(input)}`,
+        { path: `/v1/work-orders${query(input)}`, capabilities: "pool-require-human" },
         "GET",
         tasksResponseSchemas.listOrders,
         call,
@@ -670,11 +672,13 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
       );
     },
     /** Accepts an OAuth bearer token or browser session today. */
-    createOrder(input: CreateOrderInput, call: TasksMutationOptions) {
-      return request("/v1/work-orders", "POST", tasksResponseSchemas.createOrder, {
+    async createOrder(input: CreateOrderInput, call: TasksMutationOptions) {
+      const response = await request("/v1/work-orders", "POST", tasksResponseSchemas.createOrder, {
         ...call,
-        body: input,
+        body: poolPostForWire(input),
       });
+      checkPostedPool(input, response);
+      return response;
     },
     /** Transports an already signed proposal; accepts an OAuth bearer token or session today. */
     async propose(id: string, proposal: ProposeInput, call: TasksMutationOptions) {
@@ -1114,10 +1118,10 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
       return request("/v1/vendor-profile", "GET", providerProfileResponseSchema, call);
     },
     /** Creates the caller's provider profile. It is live at once and listed for verification. */
-    createProviderProfile(values: ProviderProfileCreateInput, call: TasksMutationOptions) {
+    createProviderProfile(values: ProviderProfileCreateRequest, call: TasksMutationOptions) {
       return request("/v1/vendor-profile", "POST", providerProfileMutationResponseSchema, {
         ...call,
-        body: input(providerProfileCreateInputSchema, values),
+        body: input(providerProfileCreateRequestSchema, values),
       });
     },
     /** Changes bio, languages, location or photo; `photoFileId: null` removes the photo. */
@@ -1366,7 +1370,7 @@ export type TasksClient = {
   ): Promise<TaskResponse<"configureWebhook">>;
   providerProfile?(call?: TasksRequestOptions): Promise<ProviderProfileResponse>;
   createProviderProfile?(
-    input: ProviderProfileCreateInput,
+    input: ProviderProfileCreateRequest,
     call: TasksMutationOptions,
   ): Promise<ProviderProfileMutationResponse>;
   updateProviderProfile?(

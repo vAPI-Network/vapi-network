@@ -28,6 +28,7 @@ import {
   type TransactionSerialized,
 } from "viem";
 import { prepareTransactionRequest } from "viem/actions";
+import { POOL_HUMAN_CHECK } from "./pending-transactions.js";
 import { z } from "zod";
 import type { SpendCaps } from "../config.js";
 import {
@@ -87,6 +88,8 @@ export type TaskV2ExecutionInput = {
   expectedGrossBaseUnits?: bigint;
   /** null means the post omitted the cutoff; undefined means no post cutoff to verify. */
   expectedClaimsCloseAt?: string | null;
+  /** Only post-and-fund supplies this. Existing pools use their own accepted terms. */
+  expectedRequireHuman?: boolean;
   policy: { maxPerTaskUsd: number; approveAboveUsd: number };
   caps: SpendCaps;
   wallet: WalletName;
@@ -236,18 +239,29 @@ async function recoverExpiredFundingAuthorization(
 
 /** The API chooses V2, never a local calldata builder. Old adapters keep the V1 path. */
 export async function taskUsesV2(
-  context: Pick<TaskOperationContext, "client"> & Partial<Pick<TaskOperationContext, "signInHint">>,
+  context: Pick<TaskOperationContext, "client"> &
+    Partial<Pick<TaskOperationContext, "signInHint" | "pending">>,
   id: string,
   verb = "read task",
 ) {
+  const postedPool = verb === "fund" && (await context.pending?.preparation(id, POOL_HUMAN_CHECK));
+  if (!context.client.prepareV2 && postedPool)
+    return v2GuardFailure("A posted pool requires V2 funding.");
   if (!context.client.prepareV2) return false;
   try {
     const { workOrder } = await context.client.getOrder(id);
-    return (
+    if (
+      postedPool &&
+      (workOrder.terms?.shape !== "pool" ||
+        (workOrder.terms.pool?.requireHuman === true) !== postedPool.inputs)
+    )
+      return v2GuardFailure("The order's human check differs from the posted pool terms.");
+    const v2 =
       workOrder.terms !== undefined &&
       (workOrder.v2State != null ||
-        (workOrder.version === "work-order-view-v1" && workOrder.milestones.length === 0))
-    );
+        (workOrder.version === "work-order-view-v1" && workOrder.milestones.length === 0));
+    if (postedPool && !v2) return v2GuardFailure("A posted pool requires V2 funding.");
+    return v2;
   } catch (error) {
     if (!(error instanceof TasksClientError) || (error.status !== 401 && error.status !== 403))
       throw error;
@@ -454,6 +468,20 @@ export function createTaskV2Executor(options: TasksChainOptions) {
           journal = { idempotencyKey: input.preparationKey ?? randomUUID(), inputs: action };
           await pending.putPreparation(input.id, verb, journal);
         }
+        let expectedRequireHuman = input.expectedRequireHuman;
+        if (action.action === "fund") {
+          const saved = await pending.preparation(input.id, POOL_HUMAN_CHECK);
+          if (saved) {
+            if (expectedRequireHuman !== undefined && saved.inputs !== expectedRequireHuman)
+              return v2GuardFailure("The human check differs from the posted pool terms.");
+            expectedRequireHuman = z.boolean().parse(saved.inputs);
+          } else if (expectedRequireHuman !== undefined) {
+            await pending.putPreparation(input.id, POOL_HUMAN_CHECK, {
+              idempotencyKey: journal.idempotencyKey,
+              inputs: expectedRequireHuman,
+            });
+          }
+        }
         if (!pending.bindPreparedV2) fail("Durable V2 preparation storage is unavailable.");
         // Retain the supplied hosted operation/intent before any refusal. A later
         // fund command resumes it instead of preparing a conflicting operation.
@@ -627,6 +655,7 @@ export function createTaskV2Executor(options: TasksChainOptions) {
           undefined,
           alreadyExecuted,
           input.expectedClaimsCloseAt,
+          expectedRequireHuman,
         );
         if (mined && mined.chainId !== target.chainId)
           fail("The saved transaction is for another chain than the verified task.");

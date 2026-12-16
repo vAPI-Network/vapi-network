@@ -3536,11 +3536,32 @@ describe("tasks.profile and tasks.offer", () => {
     expect(uploadFile).not.toHaveBeenCalled();
   });
 
+  it("creates the Account-backed profile without sending identity fields", async () => {
+    const client = {
+      providerProfile: vi.fn(async () => ({ vendorProfile: null, account: {} })),
+      createProviderProfile: vi.fn(async () => ({ vendorProfile: profile })),
+    };
+    const { server } = await watchServer({
+      client: client as unknown as TasksClient,
+      now: () => new Date(NOW),
+      randomUUID: () => ID,
+    });
+    const result = await server.callTool({
+      name: "tasks.profile",
+      arguments: { skills: ["Web design"] },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(client.createProviderProfile).toHaveBeenCalledWith(
+      { skills: ["Web design"] },
+      { idempotencyKey: ID },
+    );
+  });
+
   it("describes required profile skills without promising a headline", async () => {
     const { server } = await watchServer({ now: () => new Date(NOW) });
     const { tools } = await server.listTools();
     const description = tools.find(({ name }) => name === "tasks.profile")?.description;
-    expect(description).toContain("displayName, bio and skills");
+    expect(description).toContain("at least one skill");
     expect(description).not.toMatch(/skill[^.]*headline/iu);
   });
 
@@ -3665,6 +3686,53 @@ describe("pool result contract", () => {
       }),
     };
   }
+
+  it.each([true, false])(
+    "checks native pool.requireHuman before funding (requested %s)",
+    async (requested) => {
+      const account = privateKeyToAccount(PRIVATE_KEY);
+      const funding = poolPostFunding(account, ID, undefined, requested);
+      const changed = poolPostFunding(privateKeyToAccount(PRIVATE_KEY), ID, undefined, !requested);
+      funding.client.getOrder.mockImplementation(changed.client.getOrder);
+      const time = clock();
+      const executeV2 = vi.fn<NonNullable<TasksChain["executeV2"]>>();
+      const { server, home } = await watchServer({
+        ...time,
+        client: funding.client as unknown as TasksClient,
+        chain: { ...missingTasksChain, executeV2 },
+        rpcFor: funding.rpcFor,
+        randomUUID: () => ESCROW,
+      });
+      executeV2.mockImplementation(funding.executor(home, time.now));
+      const result = await server.callTool({
+        name: "tasks.post",
+        arguments: {
+          title: "Record a proof",
+          brief: "Submit a working proof.",
+          deadline: "48h",
+          shape: "pool",
+          pool: {
+            rewardPerClaimBaseUnits: "100000",
+            budgetBaseUnits: "500000",
+            gate: "open",
+            openCheck: "vapi-id",
+            requireHuman: requested,
+          },
+          fund: true,
+        },
+      });
+      const pool = funding.client.post.mock.calls[0]?.[0].pool;
+      if (requested) expect(pool?.requireHuman).toBe(true);
+      else expect(pool).not.toHaveProperty("requireHuman");
+      expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+        code: "v2_plan_mismatch",
+        funding: { state: "refused" },
+      });
+      expect(funding.sign).not.toHaveBeenCalled();
+      expect(funding.send).not.toHaveBeenCalled();
+      expect(funding.signTyped).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(postedCutoffCases)(
     "verifies a %s posted cutoff before funding",

@@ -93,10 +93,7 @@ async function profileLines(
 ): Promise<string[]> {
   const { profile, verification } = outcome;
   if (!profile)
-    return [
-      verification.summary,
-      "Create one with vapi task profile --name <name> --bio <file|-> --skill <what you do>.",
-    ];
+    return [verification.summary, "Create one with vapi task profile --skill <what you do>."];
   return [
     ...(outcome.action === "created"
       ? ["Provider profile created. It is live now."]
@@ -106,7 +103,7 @@ async function profileLines(
     `${profile.displayName} · ${profile.skills.join(", ")}`,
     ...(profile.location ? [`Location: ${profile.location}`] : []),
     ...(profile.languages.length ? [`Languages: ${profile.languages.join(", ")}`] : []),
-    `Photo: ${profile.photoFileId ? "set" : "none"}`,
+    `Photo: ${profile.pictureUrl || profile.photoFileId ? "set" : "none"}`,
     `Verification: ${verification.summary}`,
     ...(verification.verified || verification.status === "taken-down"
       ? []

@@ -34,7 +34,7 @@ export type {
   TaskUnlock,
 } from "./operation-support.js";
 
-import { viewNextAction } from "./v2.js";
+import { checkPostedPool, poolPostForWire, viewNextAction } from "./v2.js";
 import { isAddressEqual, type Address } from "viem";
 import { z } from "zod";
 
@@ -57,7 +57,7 @@ import { assertWithinTaskV2Limit, type TaskV2Shape } from "./v2-limits.js";
 import { canonicalJson } from "./canonical-json.js";
 import { TasksChainUnavailableError, type TasksChain } from "./chain-port.js";
 import { TasksClientError, type TasksClient } from "./client.js";
-import type { PendingTransactions } from "./pending-transactions.js";
+import { POOL_HUMAN_CHECK, type PendingTransactions } from "./pending-transactions.js";
 import { redactTaskV2Ballots, taskReadWithoutBallots } from "./v2-public.js";
 import { parseFeeBp, taskMoney, type TaskMoney } from "./money.js";
 import {
@@ -96,6 +96,7 @@ import type {
   UploadFileInput,
 } from "./types.js";
 import {
+  legacyProofSchema,
   poolClaimSigningPayloadSchema,
   poolInviteCodeSchema,
   submissionProofSchema,
@@ -149,6 +150,7 @@ export async function postTask(
   fundingIdempotencyKey?: string;
   funding?: { error?: string; kind?: "eip712" | "transaction"; [key: string]: unknown };
 }> {
+  const order = poolPostForWire(input.order);
   let deployment: Awaited<ReturnType<TasksClient["deployment"]>>;
   try {
     deployment = await context.client.deployment();
@@ -187,7 +189,7 @@ export async function postTask(
       (input.fund ? requireTaskMethod(context.client, "post") : context.client.createOrder)(
         {
           ...(input.fund ? { fund: true } : {}),
-          ...input.order,
+          ...order,
           market: {
             intake: input.intake ?? "proposals",
             maxAwards: input.maxAwards ?? 1,
@@ -208,6 +210,12 @@ export async function postTask(
   );
   const result =
     "task" in response ? (response.task as CreateOrderResponse) : (response as CreateOrderResponse);
+  checkPostedPool(order, result);
+  if (order.shape === "pool" && order.pool && context.pending)
+    await context.pending.putPreparation(result.workOrder.id, POOL_HUMAN_CHECK, {
+      idempotencyKey: postingKey,
+      inputs: order.pool.requireHuman === true,
+    });
   let funding =
     "funding" in response
       ? (response.funding as {
@@ -359,6 +367,19 @@ export async function submitTask(
       throw error;
     });
   }
+  // Each upload contributes one fixed-width SHA-256 and its file name to the proof note.
+  const projected = [
+    ...input.proof,
+    ...input.files.map(({ fileName }) => ({
+      kind: "file",
+      value: "0".repeat(64),
+      label: fileName,
+    })),
+  ];
+  if (!legacyProofSchema.safeParse(projected).success)
+    throw new TaskInputError(
+      "Submission needs 1 to 20 valid proof items within the delivery text limit.",
+    );
   const task = await taskRequest(
     "submit",
     "publicTask",

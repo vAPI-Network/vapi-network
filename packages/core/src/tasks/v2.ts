@@ -2,6 +2,7 @@
  * Apache-2.0. Keep base-unit amounts as strings across every transport boundary.
  */
 import { z } from "zod";
+import { TaskInputError, TaskOperationError } from "./task-errors.js";
 import { milestoneShareFields } from "./share.js";
 
 const amount = z.string().regex(/^[1-9][0-9]*$/u);
@@ -106,7 +107,39 @@ export const poolTermsSchema = z.strictObject({
   gate: z.enum(["open", "proven"]).optional(),
   verifier: z.enum(["poster", "vapi"]).optional(),
   openCheck: z.enum(["allowlist", "invite", "x-age", "phone", "vapi-id"]).optional(),
+  requireHuman: z.boolean().optional(),
 });
+// Only true is a declared term. Older servers reject even a false key, and including it
+// in the canonical JSON would change the terms hash of an existing pool.
+function declaredPool({ requireHuman, ...pool }: z.infer<typeof poolTermsSchema>) {
+  return requireHuman === true ? { ...pool, requireHuman } : pool;
+}
+
+export function poolPostForWire<
+  T extends { shape?: string; pool?: z.input<typeof poolTermsSchema> },
+>(order: T) {
+  if (order.pool?.requireHuman === undefined) return order;
+  if (order.shape !== "pool") throw new TaskInputError("The human check requires shape pool.");
+  return { ...order, pool: declaredPool(poolTermsSchema.parse(order.pool)) };
+}
+
+export function checkPostedPool(
+  order: { pool?: { requireHuman?: boolean } },
+  { workOrder }: { workOrder: { id: string; terms?: TaskTerms } },
+) {
+  const expected = order.pool?.requireHuman === true;
+  if (
+    (expected && workOrder.terms?.shape !== "pool") ||
+    expected !== (workOrder.terms?.pool?.requireHuman === true)
+  )
+    throw new TaskOperationError(
+      "v2_plan_mismatch",
+      `Task ${workOrder.id} was posted with a different human check. Review it with vapi task show ${workOrder.id} before funding. Do not post again.`,
+      undefined,
+      { orderId: workOrder.id },
+    );
+}
+
 export const taskTermsFields = {
   shape: taskShapeSchema.optional(),
   milestones: declaredMilestonesSchema.optional(),
@@ -116,7 +149,7 @@ export const taskTermsFields = {
   // It is part of the frozen terms hash, so it is bound to the clone's termsHash and terms().
   workerBondBp: z.number().int().min(0).max(2000).optional(),
   bounty: bountyTermsSchema.optional(),
-  pool: poolTermsSchema.optional(),
+  pool: poolTermsSchema.overwrite(declaredPool).optional(),
   claimsCloseAt: claimsCloseAtSchema.optional(),
 };
 /**

@@ -947,7 +947,59 @@ describe("tasks client recorded HTTP contract", () => {
     ]);
   });
 
-  it("omits Tasks capabilities on reads, other mutations and presigned storage requests", async () => {
+  it.each(["public", "private", undefined] as const)(
+    "requests full mixed order lists for scope %s without changing other routes",
+    async (scope) => {
+      const pool = { rewardPerClaimBaseUnits: "1", budgetBaseUnits: "2" };
+      const order = scope === "public" ? publicOrder : privateOrder;
+      const workOrders = [
+        { ...order, terms: { shape: "pool", pool } },
+        {
+          ...order,
+          id: OTHER_ID,
+          terms: { shape: "pool", pool: { ...pool, requireHuman: true } },
+        },
+      ];
+      const page = { nextCursor: OTHER_ID };
+      const recorder = recordedFetch(
+        json({ workOrders, page }),
+        json({ workOrder: privateOrder }),
+        json({ workOrder: privateOrder }),
+      );
+      const client = createTasksClient({
+        baseUrl: "https://tasks.example",
+        fetch: recorder.fetch,
+        token: scope === "private" ? "example" : undefined,
+      });
+      const result = await client.listOrders({ scope, cursor: ID });
+      expect(result.workOrders.map((order) => order.terms?.pool?.requireHuman)).toEqual([
+        undefined,
+        true,
+      ]);
+      expect(result.page).toEqual(page);
+      await client.getOrder(ID);
+      await client.createOrder(
+        {
+          title: "Record a proof",
+          description: "Submit a working proof.",
+          policyFamily: "general-digital",
+        },
+        { idempotencyKey: KEY },
+      );
+      const [list, detail, create] = recorder.requests;
+      expect(list!.method).toBe("GET");
+      expect(new URL(list!.url).pathname).toBe("/v1/work-orders");
+      expect(new URL(list!.url).searchParams.get("scope")).toBe(scope ?? null);
+      expect(list!.headers.get("authorization")).toBe(
+        scope === "private" ? "Bearer example" : null,
+      );
+      expect(
+        [list, detail, create].map((req) => req!.headers.get("X-Vapi-Tasks-Capabilities")),
+      ).toEqual(["pool-require-human", null, null]);
+    },
+  );
+
+  it("omits Tasks capabilities on other reads, other mutations and presigned storage requests", async () => {
     const uploadUrl = `https://storage.example/v1/work-orders/${ID}/writes`;
     const recorder = recordedFetch(
       json({ workOrder: privateOrder }),

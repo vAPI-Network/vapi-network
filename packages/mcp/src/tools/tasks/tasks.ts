@@ -74,6 +74,7 @@ import {
   createPoolInvitesTask,
   prepareTaskPost,
   taskTermsFields,
+  poolTermsSchema,
   checkinInputSchema,
   claimPoolTask,
   proposeTask,
@@ -198,12 +199,15 @@ export const tasksCheckinTool = descriptor(
   { ...participant, ...checkinInputSchema.shape, note: checkinInputSchema.shape.note.optional() },
 );
 export const tasksPostTool = descriptor(
-  "Posts a task with a budget. A pool can set claimsCloseAt to a UTC time or duration before the payout deadline. Optional fund uses the local vault within the configured task and daily policy; amounts requiring human approval return approval:true. Fresh posts may return a funding error until the hosted signing path is available.",
+  "Posts a task with a budget. Set pool.requireHuman or requireHuman to true only to require a human check for the reward recipient. A pool can set claimsCloseAt to a UTC time or duration before the payout deadline. Optional fund uses the local vault within the configured task and daily policy; amounts requiring human approval return approval:true. Fresh posts may return a funding error until the hosted signing path is available.",
   {
     ...walletArgument,
     title: z.string().trim().min(TASK_LIMITS.titleMin).max(TASK_LIMITS.titleMax),
     brief: z.string().trim().min(TASK_LIMITS.briefMin).max(TASK_LIMITS.briefMax),
     ...taskTermsFields,
+    // Preserve explicit false until prepareTaskPost checks for conflicting options.
+    pool: poolTermsSchema.optional(),
+    requireHuman: z.boolean().optional(),
     fund: z.boolean().optional(),
     amountUsd: positiveUsd.optional(),
     winners: z.number().int().min(1).max(50).optional(),
@@ -234,7 +238,7 @@ export const tasksPostTool = descriptor(
   },
 );
 export const tasksProfileTool = descriptor(
-  "Does not move money. Read the acting wallet's provider profile, its services and its verification status with the three checks vAPI runs, or create or update the profile. A first profile needs displayName, bio and skills. Later calls change bio, languages, location or the photo; the name and skills of a live profile cannot be changed here yet. photoPath is a local PNG, JPEG or WebP file of at most 5 MB. vAPI reviews every unverified provider for the Verified badge on its own, so there is nothing to request.",
+  "Does not move money. Read the provider profile, services and verification status. To create a profile, supply at least one skill. The owner can set languages and location. Edit the name, bio and photo in Account. Only older servers accept displayName, bio, photoPath and removePhoto.",
   {
     ...walletArgument,
     displayName: z
@@ -327,7 +331,11 @@ export const tasksSubmitTool = descriptor(
   "Store a signed bounty entry with HTTPS proof and optional files, or use withdraw:true to remove the stored entry. Pass durationSeconds only when the task has no duration of its own. Use action commit or withdraw for a hosted-prepared onchain transaction. Onchain actions cost gas and move no USDC.",
   {
     ...participant,
-    proofUrls: z.array(httpsUrl).min(1).optional(),
+    proofUrls: z
+      .array(z.string().refine((value) => httpsUrl.safeParse(value).success))
+      .min(1)
+      .max(20)
+      .optional(),
     durationSeconds: z.number().int().optional(),
     withdraw: z.boolean().optional(),
     action: z.enum(["commit", "withdraw"]).optional(),
@@ -915,6 +923,9 @@ export function createTasksTools(options: TasksToolsOptions) {
               preparationKey: outcome.fundingIdempotencyKey,
               expectedGrossBaseUnits: prepared.escrowAmount,
               expectedClaimsCloseAt: prepared.terms.claimsCloseAt ?? null,
+              expectedRequireHuman: prepared.terms.pool
+                ? prepared.terms.pool.requireHuman === true
+                : undefined,
               policy,
               caps: await spendCapsForWallet(options.wallets!, ctx.selected.name),
               wallet: ctx.selected.name,
@@ -931,6 +942,11 @@ export function createTasksTools(options: TasksToolsOptions) {
               !funding.ok,
             );
           }
+          if (prepared.terms.pool?.requireHuman)
+            throw new TaskOperationError(
+              "v2_plan_mismatch",
+              "The human check requires a verified V2 pool.",
+            );
           const funding = await fundTaskOperation(ctx, {
             fundingIntent: outcome.funding,
             expectedGrossBaseUnits: prepared.escrowAmount,

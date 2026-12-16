@@ -85,18 +85,41 @@ const scopeStructuredTermsBoundarySchema = scopeStructuredTermsSchema.safeExtend
   }),
 });
 
+// Apache-2.0. Mirrored from the Tasks legacyProofFillSchema. Validate without
+// normalizing any signed URL, both before signing and when hashing a stored entry.
+const label = z
+  .string()
+  .max(200)
+  .refine((value) => value.trim().length > 0 && value === value.trim())
+  .optional();
 export const submissionProofSchema = z.discriminatedUnion("kind", [
-  z.object({
+  z.strictObject({
     kind: z.literal("url"),
-    value: z.url({ protocol: /^https$/u }),
-    label: z.string().optional(),
+    // Validate the URL without normalizing its signed bytes.
+    value: z
+      .string()
+      .refine(
+        (value) =>
+          value === value.trim() && z.url({ protocol: /^https$/ }).safeParse(value).success,
+      ),
+    label,
   }),
-  z.object({
-    kind: z.literal("file"),
-    value: z.string().regex(/^[0-9a-f]{64}$/),
-    label: z.string().optional(),
-  }),
+  z.strictObject({ kind: z.literal("file"), value: z.string().regex(/^[0-9a-f]{64}$/), label }),
 ]);
+export const legacyProofSchema = z
+  .array(submissionProofSchema)
+  .min(1)
+  .max(20)
+  .refine((proof) => {
+    const lineText = (value: string) => JSON.stringify(value).slice(1, -1);
+    const note = proof
+      .map(
+        (item) =>
+          `- ${item.kind}: ${lineText(item.value)}${item.label ? ` (${lineText(item.label)})` : ""}`,
+      )
+      .join("\n");
+    return note.length <= 32_000 - 8_000 - 2;
+  });
 
 // vapi-app shared/pool-gate.ts poolInviteCodeSchema.
 export const poolInviteCodeSchema = z.string().regex(/^[A-Z2-7]{8}$/u);
@@ -128,7 +151,7 @@ export function poolAllowlistBody(addresses: readonly string[]): { addresses: st
 // Mirrors vapi-app shared/bounty-submission-hash.ts workProposalPayloadSchema: a pool claim is
 // kind "claim" with preset proof fills and an optional invite code, both inside the signed bytes.
 export const proposalSigningPayloadSchema = z
-  .object({
+  .strictObject({
     version: z.literal("work-proposal-v1"),
     workOrderId: uuidSchema,
     providerAddress: addressSchema,
@@ -136,13 +159,13 @@ export const proposalSigningPayloadSchema = z
     milestones: z.array(milestoneTermsBoundarySchema).length(1),
     kind: z.enum(["proposal", "submission", "claim"]).optional(),
     inviteCode: poolInviteCodeSchema.optional(),
-    proof: z.union([z.array(submissionProofSchema), taskV2ProofSchema]).optional(),
+    proof: z.union([legacyProofSchema, taskV2ProofSchema]).optional(),
   })
   .superRefine((payload, context) => {
     if (
       payload.kind !== "claim" &&
       payload.proof !== undefined &&
-      !z.array(submissionProofSchema).safeParse(payload.proof).success
+      !legacyProofSchema.safeParse(payload.proof).success
     ) {
       context.addIssue({
         code: "custom",
@@ -160,6 +183,8 @@ export const proposalSigningPayloadSchema = z
         message: "Submission proof is required",
       });
     }
+    if (payload.kind !== "submission" && payload.kind !== "claim" && payload.proof !== undefined)
+      context.addIssue({ code: "custom", path: ["proof"], message: "Proposal proof is forbidden" });
     if (payload.inviteCode !== undefined && payload.kind !== "claim") {
       context.addIssue({
         code: "custom",
@@ -217,7 +242,7 @@ export const proposeInputSchema = z.object({
 const signedSubmitInputSchema = z.object({
   signedPayload: proposalSigningPayloadSchema.safeExtend({
     kind: z.literal("submission"),
-    proof: z.array(submissionProofSchema),
+    proof: legacyProofSchema,
   }),
   signature: signatureSchema,
 });
@@ -408,6 +433,7 @@ export const operationStepInputSchema = z
 export const configureWebhookInputSchema = z.object({ url: z.url().max(2048).nullable() }).strict();
 
 export const boardQuerySchema = z.object({
+  status: z.literal("open").optional(),
   type: z.enum(["tasks", "offers", "all"]).optional(),
   tab: z.enum(["trending", "new", "closing", "paid"]).optional(),
   limit: z.number().int().positive().optional(),
@@ -424,16 +450,6 @@ export const feedQuerySchema = z.object({
 // Response proof is validated with the request validators but returned unchanged, so the
 // parsed payload keeps the exact signed bytes.
 const proofLabelViewSchema = z.string().optional();
-const legacyProofViewSchema = z
-  .array(
-    z.discriminatedUnion("kind", [
-      z.strictObject({ kind: z.literal("url"), value: z.string(), label: proofLabelViewSchema }),
-      z.strictObject({ kind: z.literal("file"), value: z.string(), label: proofLabelViewSchema }),
-    ]),
-  )
-  .min(1)
-  .max(20)
-  .refine((proof) => z.array(submissionProofSchema).safeParse(proof).success, "Invalid proof");
 const presetProofViewSchema = z
   .array(
     z.strictObject({
@@ -457,13 +473,13 @@ const proposalPayloadViewSchema = z
       .string()
       .regex(/^[A-Z2-7]{8}$/u)
       .optional(),
-    proof: z.union([legacyProofViewSchema, presetProofViewSchema]).optional(),
+    proof: z.union([legacyProofSchema, presetProofViewSchema]).optional(),
   })
   .superRefine((payload, context) => {
     if (
       payload.kind !== "claim" &&
       payload.proof !== undefined &&
-      !legacyProofViewSchema.safeParse(payload.proof).success
+      !legacyProofSchema.safeParse(payload.proof).success
     ) {
       context.addIssue({
         code: "custom",
@@ -1090,6 +1106,7 @@ export const feedRowSchema = z.looseObject({
 export const publicTaskDetailSchema = publicTaskCardSchema.extend({
   ...milestoneShareFields,
   briefFull: z.string(),
+  requireHuman: z.boolean().optional(),
   children: z.array(
     z.looseObject({
       orderId: z.string(),

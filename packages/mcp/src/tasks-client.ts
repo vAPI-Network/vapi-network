@@ -3,6 +3,8 @@ import { createPublicFetch } from "@vapi-network/core";
 import {
   createTasksClient,
   parseTasksRefusal,
+  checkPostedPool,
+  poolPostForWire,
   readTasksHttpError,
   tasksHttpError,
   TasksClientError,
@@ -138,12 +140,15 @@ export function createHostedTasksClient(options: TasksClientOptions): TasksClien
     ...client,
     show: (id, call = {}) =>
       hosted("tasks.show", { workOrderId: id }, taskReadResponseSchema, call),
-    post: (order, call) =>
-      hosted(
+    async post(order, call) {
+      const response = await hosted(
         "tasks.post",
-        { ...order, idempotencyKey: call.idempotencyKey },
+        { ...poolPostForWire(order), idempotencyKey: call.idempotencyKey },
         taskPostResponseSchema,
         call,
-      ),
+      );
+      checkPostedPool(order, "workOrder" in response ? response : response.task);
+      return response;
+    },
   };
 }

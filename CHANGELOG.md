@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Fixed
+
+- Task clients preserve open board filters, signed proof and optional pool human checks. The CLI shows public prices, deadlines and proof. Provider profiles support account-managed identity, and service packages respect the milestone text limit.
+
 ## 0.22.0 - 2026-12-15
 
 Package hiring, a 24-hour window to sign award consent and claim selection for pool payouts reach the CLI, the local MCP server and the SDK.
