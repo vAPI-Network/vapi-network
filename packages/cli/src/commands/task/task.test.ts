@@ -25,6 +25,7 @@ import {
   TaskOperationError,
   TasksClientError,
   createPendingTransactions,
+  POOL_HUMAN_CHECK,
   freezeScopeTerms,
   missingTasksChain,
   prepareDeliveryManifest,
@@ -45,6 +46,8 @@ import { TASK_HELP } from "./task.js";
 
 import { acceptedV2TermsHash } from "../../../../core/src/tasks/v2-plan-guard.js";
 import {
+  fundingFallbackCases,
+  refusedFunding,
   poolPostFunding,
   postedCutoffCases,
 } from "../../../../core/src/tasks/fixtures/pool-post-funding.js";
@@ -6927,6 +6930,51 @@ describe("pool result contract", () => {
       hostedFailure,
     };
   }
+
+  it.each(fundingFallbackCases)(
+    "limits V1 funding fallback after %s with saved pool choice %s",
+    async (code, saved) => {
+      const { fetch, prepareV2 } = refusedFunding(code);
+      const view = order();
+      view.workOrder.terms =
+        saved === undefined
+          ? { shape: "task" }
+          : {
+              shape: "pool",
+              pool: {
+                budgetBaseUnits: "500000",
+                rewardPerClaimBaseUnits: "100000",
+                requireHuman: saved,
+              },
+            };
+      const getOrder = vi
+        .fn(async () => milestoneOrder({ amount: "1000000" }))
+        .mockResolvedValueOnce(view);
+      const { dependencies, home } = await fixture(
+        true,
+        fakeClient({ getOrder, prepareV2, signV2: vi.fn() }),
+      );
+      const chain = fakeChain({ executeV2: vi.fn() });
+      dependencies.tasks!.chain = chain;
+      const pending = createPendingTransactions(home);
+      if (saved !== undefined)
+        await pending.putPreparation(ID, POOL_HUMAN_CHECK, { inputs: saved, idempotencyKey: KEY });
+      const result = await invoke(["fund", ID, "--yes"], dependencies);
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(chain.executeV2).not.toHaveBeenCalled();
+      if (saved === undefined) {
+        expect(result.code).toBe(0);
+        expect(chain.fund).toHaveBeenCalledOnce();
+        return;
+      }
+      expect(result.code).toBe(1);
+      expect(result.value).toMatchObject({ error: { code } });
+      expect(getOrder).toHaveBeenCalledOnce();
+      expect(chain.fund).not.toHaveBeenCalled();
+      expect(await pending.preparation(ID, POOL_HUMAN_CHECK)).toMatchObject({ inputs: saved });
+      expect(await readFile(join(home, "spend-ledger.json"), "utf8").catch(() => null)).toBeNull();
+    },
+  );
 
   it.each(["matching", "dropped", "reshaped"])(
     "checks --require-human against the order before signing and on recovery (%s)",

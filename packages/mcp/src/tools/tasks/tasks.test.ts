@@ -19,6 +19,7 @@ import {
   TasksClientError,
   TaskOperationError,
   createPendingTransactions,
+  POOL_HUMAN_CHECK,
   createTasksClient,
   missingTasksChain,
   safeTasksChainError,
@@ -31,6 +32,8 @@ import { type Hex, verifyMessage } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
 import {
+  fundingFallbackCases,
+  refusedFunding,
   poolPostFunding,
   postedCutoffCases,
 } from "../../../../core/src/tasks/fixtures/pool-post-funding.js";
@@ -3686,6 +3689,54 @@ describe("pool result contract", () => {
       }),
     };
   }
+
+  it.each(fundingFallbackCases)(
+    "limits V1 funding fallback after %s with saved pool choice %s",
+    async (code, saved) => {
+      const { fetch, prepareV2 } = refusedFunding(code);
+      const { client } = poolPostFunding(privateKeyToAccount(PRIVATE_KEY), ID, undefined, saved);
+      const initial = await client.getOrder();
+      if (saved === undefined) initial.workOrder.terms = { shape: "task" };
+      const getOrder = vi
+        .fn()
+        .mockResolvedValueOnce(initial)
+        .mockResolvedValue({
+          workOrder: {
+            version: "work-order-view-v1",
+            id: ID,
+            role: "client",
+            milestones: [
+              { id: ESCROW, workOrderId: ID, amountBaseUnits: "1000000", escrowContract: claimant },
+            ],
+          },
+        });
+      const chain = { ...missingTasksChain, available: true, executeV2: vi.fn(), fund: vi.fn() };
+      const { server, home } = await watchServer({
+        ...clock(),
+        chain,
+        client: { ...client, getOrder, prepareV2 } as unknown as TasksClient,
+      });
+      const pending = createPendingTransactions(home);
+      if (saved !== undefined)
+        await pending.putPreparation(ID, POOL_HUMAN_CHECK, {
+          inputs: saved,
+          idempotencyKey: ESCROW,
+        });
+      const result = await server.callTool({ name: "tasks.fund", arguments: { id: ID } });
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(chain.executeV2).not.toHaveBeenCalled();
+      expect(chain.fund).not.toHaveBeenCalled();
+      if (saved === undefined) {
+        expect(result.structuredContent).toMatchObject({ approval: true });
+        return;
+      }
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(result.content[0]!.text)).toMatchObject({ code });
+      expect(getOrder).toHaveBeenCalledOnce();
+      expect(await pending.preparation(ID, POOL_HUMAN_CHECK)).toMatchObject({ inputs: saved });
+      expect(await readFile(join(home, "spend-ledger.json"), "utf8").catch(() => null)).toBeNull();
+    },
+  );
 
   it.each([true, false])(
     "checks native pool.requireHuman before funding (requested %s)",
