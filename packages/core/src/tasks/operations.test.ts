@@ -1376,6 +1376,19 @@ describe("submission terms for a task without a duration (#143)", () => {
   }));
   afterEach(() => unlock.mockClear());
 
+  it.each([
+    [],
+    [{ kind: "url" as const, value: "https://example.org", label: " " }],
+    [{ kind: "url" as const, value: "https://example.org/" + "a".repeat(24_000) }],
+  ])("rejects invalid bounty evidence before signing %#", async (...proof) => {
+    const { context, submit } = setup(3600);
+    await expect(
+      submitTask(context, { id: ORDER, proof, files: [], unlock }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(unlock).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it("signs the caller's duration when the task has none", async () => {
     const { context, recorded } = setup(null);
     await submitTask(context, {
@@ -1644,6 +1657,31 @@ describe("claimPoolTask", () => {
       verifyMessage({ address: worker.address, message: hostedMessage, signature: body.signature }),
     ).resolves.toBe(true);
   });
+
+  it("keeps the original HTTPS proof bytes through signing and transport", async () => {
+    const f = claimFixture();
+    const value = "https://example.com/bi\trd";
+    await claimPoolTask(f.context, {
+      id: ORDER,
+      proof: [{ preset: "link", value }],
+      unlock: f.unlock,
+    });
+    expect(JSON.parse(f.signMessage.mock.calls[0]![0]).proof[0].value).toBe(value);
+    expect(JSON.parse(f.requests[0]!.body).signedPayload.proof[0].value).toBe(value);
+  });
+
+  it.each(["human_check_required", "human_check_blocked", "human_check_unavailable"])(
+    "preserves the server's %s refusal without retry",
+    async (code) => {
+      const f = claimFixture(() =>
+        Response.json({ error: { code, message: "Human check required" } }, { status: 403 }),
+      );
+      await expect(
+        claimPoolTask(f.context, { id: ORDER, proof, unlock: f.unlock }),
+      ).rejects.toMatchObject({ code });
+      expect(f.fetch).toHaveBeenCalledOnce();
+    },
+  );
 
   it("checks required proof slots before unlocking or signing a pool claim", async () => {
     const receipt = { preset: "link" as const, label: "Receipt" };

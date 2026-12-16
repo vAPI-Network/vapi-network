@@ -32,7 +32,7 @@ import type { UploadFileInput } from "./types.js";
 /** Codes the provider routes answer with HTTP 403 that are not a sign-in problem. */
 const PROVIDER_REFUSALS: Readonly<Record<string, string>> = {
   approved_vendor_required:
-    "This wallet has no live provider profile. Create one with vapi task profile --name <name> --bio <file> --skill <skill>, or call tasks.profile with displayName, bio and skills.",
+    "This wallet has no live provider profile. Create one with vapi task profile --skill <skill>, or call tasks.profile with skills.",
   listing_not_owned: "Only the provider who published this service can change it.",
   vendor_profile_wallet_mismatch:
     "This provider profile belongs to another wallet. Act as the wallet that created it.",
@@ -172,14 +172,29 @@ export async function providerProfileTask(
       movesMoney: false,
     };
 
+  const identityChange =
+    changes.displayName !== undefined ||
+    changes.bio !== undefined ||
+    photo !== undefined ||
+    changes.removePhoto;
+  if (identityChange && read.account !== undefined)
+    throw new TaskOperationError(
+      "account_profile_owned",
+      "Edit your name, bio and photo in Account at /account. Use skills to create a provider profile and languages or location to update it.",
+    );
   if (existing && (changes.displayName !== undefined || skills !== undefined))
     throw new TaskInputError(
-      "vAPI does not change the name or skills of a live provider profile yet. Change the bio, languages, location or photo.",
+      "vAPI does not change the name or skills of a live provider profile yet. Change languages or location.",
     );
   if (!existing) {
+    if (!identityChange && !skills?.length)
+      throw new TaskInputError("A new provider profile needs at least one skill.");
     if (changes.removePhoto)
       throw new TaskInputError("There is no provider profile, so there is no photo to remove.");
-    if (changes.displayName === undefined || changes.bio === undefined || !skills?.length)
+    if (
+      !skills?.length ||
+      (identityChange && (changes.displayName === undefined || changes.bio === undefined))
+    )
       throw new TaskInputError(
         "A new provider profile needs a name, a bio and at least one skill.",
       );
@@ -198,6 +213,30 @@ export async function providerProfileTask(
     const length = changes.location.trim().length;
     if (length < TASK_PROVIDER_LIMITS.locationMin || length > TASK_PROVIDER_LIMITS.locationMax)
       throw new TaskInputError("The location must be 2 to 80 characters.");
+  }
+
+  const professional = {
+    ...(languages === undefined ? {} : { languages }),
+    ...(changes.location === undefined ? {} : { location: changes.location.trim() }),
+  };
+  if (!existing && !identityChange) {
+    const { vendorProfile } = await providerRequest(
+      "profile",
+      "createProviderProfile",
+      context,
+      () =>
+        requireTaskMethod(context.client, "createProviderProfile")(
+          { skills: skills!, ...professional },
+          { idempotencyKey: context.randomUUID() },
+        ),
+    );
+    return {
+      action: "created",
+      profile: publicProfile(vendorProfile),
+      offers,
+      verification: providerVerification(vendorProfile),
+      movesMoney: false,
+    };
   }
 
   let photoFileId: string | undefined;
@@ -229,8 +268,7 @@ export async function providerProfileTask(
 
   const update: ProviderProfileUpdateInput = {
     ...(existing && changes.bio !== undefined ? { bio: changes.bio.trim() } : {}),
-    ...(languages === undefined ? {} : { languages }),
-    ...(changes.location === undefined ? {} : { location: changes.location.trim() }),
+    ...professional,
     ...(existing && photoFileId !== undefined ? { photoFileId } : {}),
     ...(changes.removePhoto ? { photoFileId: null } : {}),
   };

@@ -1410,6 +1410,51 @@ describe("vapi task", () => {
     expect(client.getOrder).not.toHaveBeenCalled();
   });
 
+  it("shows a public pool's per-claim amount, deadline and proof safely and preserves JSON", async () => {
+    const task = {
+      ...card(),
+      shape: "pool" as const,
+      state: "closed" as const,
+      title: "Test\x1b[31m\nInjected",
+      deadlineAt: "2026-12-07T15:45:41.788Z",
+      amount: { ...card().amount, gross: "100000", fee: "5000", net: "95000" },
+      proofKinds: [],
+      proofLines: ["A written note\u202e\nMore", null, 2],
+      receiptUrl: "https://receipts.example/\r\x1b[2J",
+    };
+    const { dependencies } = await fixture(false, fakeClient({ publicTask: async () => task }));
+    const result = await invoke(["show", ID], dependencies, false);
+    expect(result.code).toBe(0);
+    const text = result.stdout.join("\n");
+    expect(text).toContain("Type: pool");
+    expect(text).toContain("Per claim: 0.10 USDC gross · 0.005 fee · 0.095 net");
+    expect(text).toContain("Payout deadline 2026-12-07T15:45:41.788Z");
+    expect(text).toContain("Proof: A written note\\u202e\\nMore");
+    expect(text).toContain("Test\\u001b[31m\\nInjected");
+    expect(text).toContain("https://receipts.example/\\r\\u001b[2J");
+    expect((await invoke(["show", ID], dependencies)).value!.task).toEqual(task);
+  });
+
+  it("shows legacy proof, missing amounts and exact per-winner prices", async () => {
+    for (const amount of [null, { ...card().amount, gross: "1", fee: null, net: null }]) {
+      const task = {
+        ...card(),
+        shape: "open-bounty" as const,
+        amount,
+        deadlineAt: "bad\nline",
+        proofKinds: ["url\u2028text"],
+      };
+      const { dependencies } = await fixture(false, fakeClient({ publicTask: async () => task }));
+      const result = await invoke(["show", ID], dependencies, false);
+      const text = result.stdout.join("\n");
+      expect(text).toContain(
+        amount ? "Per winner: 0.000001 USDC gross" : "Per winner: unavailable",
+      );
+      expect(text).toContain("Proof: url\\u2028text");
+      expect(text).toContain("Deadline: bad\\nline");
+    }
+  });
+
   it("prints the server receipt URL for a settled public task", async () => {
     const { dependencies } = await fixture(
       false,
@@ -5965,6 +6010,19 @@ describe("vapi task profile and offer", () => {
     expect(result.value!.help).not.toMatch(/skill[^.]*headline/iu);
   });
 
+  it("creates the Account-backed provider profile with skills alone", async () => {
+    const client = fakeClient({
+      providerProfile: vi.fn(async () => ({ vendorProfile: null, account: {} })),
+      createProviderProfile: vi.fn(async () => ({ vendorProfile: providerProfile() })),
+    });
+    const { dependencies } = await fixture(true, client);
+    expect((await invoke(["profile", "--skill", "Web design"], dependencies)).code).toBe(0);
+    expect(client.createProviderProfile).toHaveBeenCalledWith(
+      { skills: ["Web design"] },
+      { idempotencyKey: KEY },
+    );
+  });
+
   it("refuses photo files without a matching image signature before uploading", async () => {
     const { home, dependencies, client } = await fixture(true);
     const photo = join(home, "me.png");
@@ -6869,6 +6927,72 @@ describe("pool result contract", () => {
       hostedFailure,
     };
   }
+
+  it.each(["matching", "dropped", "reshaped"])(
+    "checks --require-human against the order before signing and on recovery (%s)",
+    async (scenario) => {
+      const returned = scenario === "matching";
+      const funding = poolPostFunding(scopeProposer, ID, undefined, true);
+      if (!returned) {
+        const view = await poolPostFunding(
+          scopeProposer,
+          ID,
+          undefined,
+          scenario === "reshaped",
+        ).client.getOrder();
+        if (scenario === "reshaped") view.workOrder.terms!.shape = "task";
+        funding.client.getOrder.mockResolvedValue(view);
+      }
+      const f = await fixture(true, fakeClient(funding.client));
+      f.dependencies.readStdin = async () => BRIEF;
+      f.dependencies.tasks!.rpcFor = funding.rpcFor;
+      f.dependencies.tasks!.chain = {
+        ...missingTasksChain,
+        executeV2: funding.executor(f.home, () => NOW),
+      };
+      const result = await invoke(
+        [
+          "post",
+          "--title",
+          "Record a proof",
+          "--brief",
+          "-",
+          "--deadline",
+          "48h",
+          "--shape",
+          "pool",
+          "--reward-per-claim",
+          "0.10",
+          "--budget",
+          "0.50",
+          "--gate",
+          "open",
+          "--open-check",
+          "vapi-id",
+          "--require-human",
+          "--fund",
+          "--yes",
+          "--no-wait",
+        ],
+        f.dependencies,
+      );
+      expect(funding.client.post.mock.calls[0]?.[0].pool?.requireHuman).toBe(true);
+      expect(result.code, JSON.stringify(result.value)).toBe(returned ? 0 : 1);
+      if (!returned)
+        expect(result.value).toMatchObject({
+          error: { code: "v2_plan_mismatch" },
+          funding: { state: "refused" },
+        });
+      if (!returned) {
+        f.dependencies.tasks!.chain.executeV2 = funding.executor(f.home, () => NOW);
+        const retry = await invoke(["fund", ID, "--yes", "--no-wait"], f.dependencies);
+        expect(retry.value).toMatchObject({ error: { code: "v2_plan_mismatch" } });
+      }
+      expect(funding.sign).toHaveBeenCalledTimes(returned ? 1 : 0);
+      expect(funding.send).toHaveBeenCalledTimes(returned ? 1 : 0);
+      expect(funding.signTyped).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(postedCutoffCases)(
     "verifies a %s posted cutoff before funding",

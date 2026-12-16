@@ -66,8 +66,8 @@ vapi task search [--type tasks|offers|all] [--open] [--min <usd>] [--tab trendin
 vapi task show <id> [--account <name>] [--json]
 vapi task pending [--account <name>] [--json]
 vapi task checkin <id> --status on-track|blocked|need-input [--note <text>] [--link <url>] [--account <name>] [--json]
-vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--claims-close <duration|ISO>] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
-vapi task profile [--name <text> --bio <file|-> --skill <text>...] [--language <name>...] [--location <text>] [--photo <path>|--remove-photo] [--account <name>] [--json]
+vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--require-human] [--claims-close <duration|ISO>] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
+vapi task profile [--name <text>] [--bio <file|->] [--skill <text>...] [--language <name>...] [--location <text>] [--photo <path>|--remove-photo] [--account <name>] [--json]
 vapi task offer [<offerId>] [--title <text>] [--description <file|->] [--package <tier>:<usd>:<time>:<summary>...] [--category general-digital|software-api|research-data|design-content] [--skill <tag>...] [--pause|--resume] [--account <name>] [--json]
 vapi task hire <offerId> --package starter|standard|advanced --brief <file|-> [--title <text>] [--category general-digital|software-api|research-data|design-content] [--idempotency-key <uuid>] [--account <name>] [--json]
 vapi task propose <id> --price <usd> --duration <duration> --note <text> [--account <name>] [--json]
@@ -117,9 +117,13 @@ Hosted `tasks.confirm` completes signing intents and advances chain operations. 
 
 Posting a task without `--fund` moves no money. The fee line shows gross · fee · net. On a chain with a local V2 pin, the client reads `feeBp()` and the size limit from the pinned factory. It reads `maxEscrowAmount()` for a task or bounty and `maxPoolBudget()` for a pool. A total above that limit is refused before anything is posted. A bounty counts winners times reward. Without a local pin, or when the read fails, the fee comes from vAPI and an absent fee shows “fee unavailable”; the API and the contract still enforce the limit. The CLI stores amount, deadline, intake and max awards in the order market metadata, then configures an optional webhook through the order webhook endpoint.
 
+SDK `board({ status: "open" })` requests the server's open board before pagination. Public `task show` prints the type, price, deadline and available proof requirements. Use `--json` for the original structured fields.
+
 Search applies `--open` and `--min` to the returned board page, including the pinned task. Tab and limit are sent to the board. Thread `--after` accepts the previous page's `nextBeforeSeq`. The SDK supports backward pagination through `beforeSeq`, so this reads older messages.
 
-Creating a provider profile requires a name, a bio and at least one skill. Use a PNG, JPEG or WebP file no larger than 5 MB for a profile photo. Publishing a service requires a configured Tasks deployment.
+On servers that use Account for identity, create a provider profile with at least one skill (`vapi task profile --skill design`, SDK `createProviderProfile({ skills: ["design"] }, { idempotencyKey })`, or `tasks.profile` with `skills`). You can set languages and location at creation or later. Edit your name, bio and photo in Account. Older servers may require the legacy `--name` and `--bio` options and accept a photo. A linked agent can read its owner's profile. Only the owner can change the profile or its services.
+
+Publishing a service requires a configured Tasks deployment. The package summary and inclusions become the acceptance text of one milestone. Together with the newline between each pair of lines they must fit 2,000 Unicode code points. Older packages remain readable.
 
 Questions and replies are public. Asking, answering and replying use the acting wallet's `tasks:write` bearer. Only the poster can answer, and the poster cannot ask on their own task. Pending actions show when the poster has unanswered questions.
 
@@ -212,6 +216,8 @@ A worker who delivered on time keeps the bond on a voluntary refund. There is no
 vAPI decides which shapes a network accepts. When a network refuses a new pool, `vapi task post --shape pool` prints `shape_unavailable: Pools are not available yet.` and nothing is posted, and funding one prints `shape_unavailable: Pools cannot be funded yet.` A pool that is already funded keeps working, so `claim --claimant` still pays its claims.
 
 A pool closes with `cancel <id> pool`. The poster can close it at any time and anyone can close it once the deadline has passed; either way the whole remaining balance goes back to the poster.
+
+On supporting servers, `--require-human` on a pool adds a human check for the reward recipient before admission. SDK and hosted MCP posts use `pool.requireHuman: true`. Local `tasks.post` also accepts `requireHuman: true` alongside decimal amounts. Omission and false keep the original pool terms and hash. An older server may refuse true. Do not retry without it unless you intend to change eligibility. The recipient completes the check on the website. It does not replace the pool gate.
 
 When posting a reward pool, set `--claims-close <duration|ISO>` to stop new claims before the payout deadline. The cutoff is fixed at publication. It must be in the future and earlier than the payout deadline rounded down to seconds. Absolute times use UTC `Z` with up to three fractional digits. For example, use `--claims-close 48h --deadline 7d` to accept claims for two days and leave the remaining time to review and pay them. `task show` displays **Claims close** and **Payout deadline**. Pools without a cutoff keep their existing behavior, and the poster can still close early.
 
@@ -543,19 +549,37 @@ have plain top-level object schemas. The SDK exposes `prepareV2`, `signV2`,
 `confirmV2Signature`, `operationV2`, `executeTaskV2` and `recoverTaskV2`; custom
 legacy transport and signing adapters can keep the original interface.
 
-V2 signing also requires a **local deployment trust anchor**. The V2 pin map is
-empty until the deployment record is verified. Hosted readiness,
-intent recipients and operation destinations cannot supply that trust. With no
-pin or explicit override the command returns `v2_trust_unavailable` before a
-signature. For staging, configure all six chain-specific variables, for example:
+### Base Sepolia staging
+
+For public reads, use the staging API origin and a separate empty home. These commands do not log in or fund anything.
+
+```sh
+export VAPI_HOME="$(mktemp -d)"
+export VAPI_REGISTRY_URL=https://api-staging.vapinetwork.ai
+vapi task search --type all --json
+vapi task search --open --json
+# Use an ID returned by the staging board.
+vapi task show "$ID" --json
+vapi task status "$ID" --json
+```
+
+With the SDK use `tasks.createTasksClient({ baseUrl: "https://api-staging.vapinetwork.ai" })` from `vapi-network`. Public reads include `deployment()` (`/api/tasks/readiness`), `board()` (`/api/board`), `feed()` (`/api/board/feed`), `earn()` (`/api/earn`) and `publicTask(id)` (`/api/tasks/:id`). A closed pool can still have a public card when `getOrder(id)` returns 404. A receipt lookup can return null.
+
+SDK `listOrders` sends `X-Vapi-Tasks-Capabilities: pool-require-human` on public and private `GET /v1/work-orders` so supporting servers can include pools with a human check in mixed lists. Older servers can ignore it. A cross-origin browser request needs the API to allow both the origin and this header during preflight. The public board uses a separate route with no capability header.
+
+Local stdio (`vapi mcp`) reads the environment of the server process. With an empty wallet store it lists only `docs.search`, `docs.read` and `wallet.status`. Tasks tools require a configured local account. Private calls also need a link to the same API origin with the appropriate Tasks scope. Hosted `/mcp` is a separate service.
+
+Only Base mainnet (8453) has built-in V2 pins. Readiness on Base Sepolia (84532) selects the network. Its `v2FundingShapes` describes website funding, and the API has its own posting and funding gates. Neither readiness nor an operation plan supplies local trust. With no local pin or override a V2 action requiring one fails with `v2_trust_unavailable` before signing.
+
+For CLI or stdio, an operator needs an independently verified deployment record for the exact staging contracts and USDC signing domain. Pass all six values together in the process environment. The placeholders below are intentionally incomplete. Leave them unset until verified. The optional `BASE_SEPOLIA_RPC_URL` selects the RPC (default `https://sepolia.base.org`). Changing the RPC or setting a V1 factory cannot establish V2 trust.
 
 ```sh
 VAPI_TASKS_V2_ESCROW_FACTORY_84532=0x...
 VAPI_TASKS_V2_DISPUTE_RESOLVER_V3_84532=0x...
 VAPI_TASKS_V2_POOL_FACTORY_84532=0x...
 VAPI_TASKS_V2_USDC_84532=0x...
-VAPI_TASKS_V2_USDC_NAME_84532='USD Coin'
-VAPI_TASKS_V2_USDC_VERSION_84532=2
+VAPI_TASKS_V2_USDC_NAME_84532='...'
+VAPI_TASKS_V2_USDC_VERSION_84532='...'
 ```
 
 The guard reads the current contracts: the factory's `paymentToken()`, the clone's
@@ -567,7 +591,10 @@ copy); never edit `packages/core/src/tasks/v2-abi.generated.ts` by hand.
 
 Cloud inputs use the `VAPI_NETWORK_` prefix. Every override is logged to stderr as
 “untrusted override”; SDK callers can supply `trustedV2Deployments` and
-`onV2UntrustedOverride` in the chain options. Factory membership, poster, token,
+`onV2UntrustedOverride` in the chain options. With `createTasksChain`, set
+`trustedV2Deployments[84532]` to the verified `escrowFactoryV2`, `disputeResolverV3`,
+`bountyPoolFactoryV1`, `usdc`, `usdcName` and `usdcVersion`, or use the same environment
+as the CLI. Keep locally verified creation windows aligned with the deployment. Factory membership, poster, token,
 amounts and on-chain terms are checked through the configured RPC. Every
 registered-target action must match the order's accepted terms hash and the
 pinned factory's prediction with that order's salt. The acting wallet must hold
@@ -826,7 +853,7 @@ The hosted canonical read/post adapter is `createHostedTasksClient` from `@vapi-
 | Pending actions                                        | `pending`                                                    | `createTasksClient().pending`                        | `tasks.pending`                                             | OK                                                                                                                                                                                                                                                                                                                                                                               |
 | Worker check-in                                        | `checkin`                                                    | `createTasksClient().checkin`                        | `tasks.checkin`                                             | OK                                                                                                                                                                                                                                                                                                                                                                               |
 | Post task, bounty or pool                              | `post`, optional `--fund`                                    | `postTask`, hosted adapter `post`                    | `tasks.post`                                                | OK for posting. `--fund` needs vAPI to report Tasks as available and stops before posting when it does not.                                                                                                                                                                                                                                                                      |
-| Provider profile, photo and verification status        | `profile`                                                    | `providerProfileTask`                                | `tasks.profile`                                             | OK. The name and skills of a live profile cannot be changed yet                                                                                                                                                                                                                                                                                                                  |
+| Provider profile and verification status               | `profile`                                                    | `providerProfileTask`                                | `tasks.profile`                                             | OK. The name and skills of a live profile cannot be changed yet                                                                                                                                                                                                                                                                                                                  |
 | Create, update or pause a provider's service           | `offer`                                                      | `providerOfferTask`                                  | `tasks.offer`                                               | OK. Portfolio files, FAQ and tags are website only                                                                                                                                                                                                                                                                                                                               |
 | Hire an offer package                                  | `hire`                                                       | `hireTask`                                           | `tasks.hire`                                                | Requires a server with package hiring. Review and fund separately.                                                                                                                                                                                                                                                                                                               |
 | Release share payload                                  | `release`, `show`                                            | Release result and milestone share fields            | `tasks.release`, `tasks.show`                               | Available once vAPI has a public receipt and confirmed settlement.                                                                                                                                                                                                                                                                                                               |

@@ -116,6 +116,27 @@ describe("Tasks v2 post terms", () => {
       ).terms.pool,
     ).toMatchObject({ gate: "open", openCheck: "invite", verifier: "vapi" });
   });
+  it("sends a human check only for an explicit pool opt-in", () => {
+    const pool = { rewardPerClaimBaseUnits: "1", budgetBaseUnits: "2" };
+    const input = { shape: "pool", deadline: "1h", pool } as const;
+    expect(prepareTaskPost(input, now).terms.pool).not.toHaveProperty("requireHuman");
+    expect(prepareTaskPost({ ...input, requireHuman: false }, now).terms.pool).not.toHaveProperty(
+      "requireHuman",
+    );
+    expect(
+      prepareTaskPost({ ...input, pool: { ...pool, requireHuman: true } }, now).terms.pool
+        ?.requireHuman,
+    ).toBe(true);
+    expect(() =>
+      prepareTaskPost(
+        { ...input, requireHuman: false, pool: { ...pool, requireHuman: true } },
+        now,
+      ),
+    ).toThrow(/Conflicting/);
+    expect(() =>
+      prepareTaskPost({ amountUsd: "1", deadline: "4h", requireHuman: true }, now),
+    ).toThrow(/shape pool/);
+  });
   it("accepts the live vAPI ID open check from flags and from pool terms", () => {
     const expected = {
       rewardPerClaimBaseUnits: "10000",

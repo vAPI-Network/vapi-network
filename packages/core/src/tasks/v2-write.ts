@@ -28,10 +28,12 @@ const labelSchema = z
   .string()
   .max(200)
   .refine((value) => value.trim().length > 0 && value === value.trim());
+const httpsUrl = z.url({ protocol: /^https$/ });
+// URL parsing can remove internal tabs and line breaks from signed proof.
 const httpsSchema = z
   .string()
   .refine((value) => value === value.trim())
-  .pipe(z.url({ protocol: /^https$/ }));
+  .refine((value) => httpsUrl.safeParse(value).success);
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 const evmHashSchema = z.string().regex(/^0x[0-9a-fA-F]{64}$/);
 const solanaSignatureSchema = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{87,88}$/);

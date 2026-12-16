@@ -169,6 +169,66 @@ function context(client: Partial<TasksClient>) {
 }
 
 describe("merged server response contracts", () => {
+  it.each([undefined, false, true])(
+    "round trips pool.requireHuman=%s over HTTP",
+    async (requireHuman) => {
+      const pool = { rewardPerClaimBaseUnits: "1", budgetBaseUnits: "2" };
+      const expected = requireHuman ? { ...pool, requireHuman: true } : pool;
+      const terms = { shape: "pool" as const, pool: expected };
+      const fetch = vi.fn<typeof globalThis.fetch>(async (_, init) => {
+        expect(JSON.parse(String(init?.body)).pool).toStrictEqual(expected);
+        return Response.json({ workOrder: { ...privateOrder, terms } });
+      });
+      const client = createTasksClient({ baseUrl: "https://tasks.example", fetch });
+      const response = await client.createOrder(
+        {
+          title: privateOrder.title,
+          description: privateOrder.description,
+          policyFamily: "general-digital",
+          shape: "pool",
+          pool: { ...pool, requireHuman },
+        },
+        { idempotencyKey: KEY },
+      );
+      expect(response.workOrder.terms).toStrictEqual(terms);
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(
+        tasksResponseSchemas.publicTask.parse({
+          ...card,
+          shape: "pool",
+          briefFull: card.brief,
+          children: [],
+          terms,
+          ...(requireHuman ? { requireHuman } : {}),
+        })?.terms,
+      ).toEqual(terms);
+    },
+  );
+
+  it.each(["dropped", "reshaped"])("refuses a %s human check in createOrder", async (change) => {
+    const pool = { rewardPerClaimBaseUnits: "1", budgetBaseUnits: "2", requireHuman: true };
+    const terms = change === "dropped" ? { shape: "pool" } : { shape: "task", pool };
+    const client = createTasksClient({
+      baseUrl: "https://tasks.example",
+      fetch: async () => Response.json({ workOrder: { ...privateOrder, terms } }),
+    });
+    await expect(
+      client.createOrder(
+        {
+          title: privateOrder.title,
+          description: privateOrder.description,
+          policyFamily: "general-digital",
+          shape: "pool",
+          pool,
+        },
+        { idempotencyKey: KEY },
+      ),
+    ).rejects.toMatchObject({
+      code: "v2_plan_mismatch",
+      details: { orderId: privateOrder.id },
+    });
+  });
+
   it("preserves ordinary and submission awards through transport", async () => {
     const awards = [
       { workOrder: privateOrder },
@@ -182,6 +242,37 @@ describe("merged server response contracts", () => {
         await client.acceptProposal(ORDER, { proposalId: MILESTONE }, { idempotencyKey: KEY }),
       ).toEqual(award);
     }
+  });
+
+  it("forwards status=open to the anonymous board before pagination", async () => {
+    const closed = { ...card, shape: "pool", state: "closed" };
+    const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+      const params = new URL(String(url)).searchParams;
+      const headers = new Headers(init?.headers);
+      expect(headers.has("authorization")).toBe(false);
+      expect(headers.has("X-Vapi-Tasks-Capabilities")).toBe(false);
+      return Response.json({
+        pinned: null,
+        numbers,
+        cards: params.get("status") === "open" ? [] : [closed],
+        nextCursor: null,
+      });
+    });
+    const client = createTasksClient({ baseUrl: "https://tasks.example", fetch, token: "example" });
+    expect((await client.board()).cards).toHaveLength(1);
+    expect(
+      (await client.board({ status: "open", tab: "new", limit: 1, cursor: ORDER })).cards,
+    ).toEqual([]);
+    expect(Object.fromEntries(new URL(String(fetch.mock.calls[1]![0])).searchParams)).toEqual({
+      status: "open",
+      tab: "new",
+      limit: "1",
+      cursor: ORDER,
+    });
+    await expect(client.board({ status: "closed" as "open" })).rejects.toMatchObject({
+      code: "invalid_input",
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("parses board and earn without call totals and with nullable monetary fields", async () => {

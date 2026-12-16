@@ -8,6 +8,7 @@ import {
   offerPackageSchema,
   parseOfferDeliveryTime,
   parseOfferPackage,
+  providerProfileCreateInputSchema,
   providerVerification,
   TASK_PROVIDER_VERIFICATION_CHECKS,
   type OfferPackage,
@@ -212,6 +213,84 @@ describe("provider client routes", () => {
     ]);
     expect(sent.every(({ auth }) => auth === "Bearer token-123")).toBe(true);
     expect(sent[4]!.body).toEqual({ paused: true });
+  });
+
+  it("keeps the published profile schema and required identity fields for legacy callers", () => {
+    const input = providerProfileCreateInputSchema.parse({
+      displayName: "Ada",
+      bio: "I build landing pages.",
+      skills: ["Design"],
+    });
+    expect(providerProfileCreateInputSchema.shape.displayName.parse(input.displayName.trim())).toBe(
+      "Ada",
+    );
+    expect(input.bio.trim()).toBe("I build landing pages.");
+  });
+
+  it("saves professional fields together and leaves identity to Account", async () => {
+    const { context: ctx, requests } = context(
+      json({ account: { walletAddress: ADDRESS }, vendorProfile: null }),
+      json({ vendorProfile: profile() }),
+    );
+    await expect(
+      providerProfileTask(ctx, {
+        skills: ["Web design", "web design"],
+        languages: ["english"],
+        location: " Lisbon ",
+      }),
+    ).resolves.toMatchObject({ action: "created" });
+    expect(requests).toHaveLength(2);
+    expect(await summary(requests[1]!)).toMatchObject({
+      method: "POST",
+      key: KEY,
+      body: { skills: ["Web design"], languages: ["English"], location: "Lisbon" },
+    });
+    expect(await requests[1]!.json()).toEqual({
+      skills: ["Web design"],
+      languages: ["English"],
+      location: "Lisbon",
+    });
+  });
+
+  it("refuses Account edits before uploading a photo or partially updating a profile", async () => {
+    const { context: ctx, requests } = context(json({ account: {}, vendorProfile: profile() }));
+    await expect(
+      providerProfileTask(ctx, {
+        languages: ["English"],
+        photo: { fileName: "me.png", bytes: PNG_SIGNATURE },
+      }),
+    ).rejects.toMatchObject({ code: "account_profile_owned" });
+    expect(requests).toHaveLength(1);
+  });
+
+  it("checks the combined milestone text on create and patch, while reading old packages", async () => {
+    // The milestone limit counts Unicode code points and the joining newlines.
+    const exact = {
+      ...pack,
+      summary: "s".repeat(239) + "🙂",
+      inclusions: Array<string>(11).fill("i".repeat(159)),
+    };
+    const over = { ...exact, inclusions: ["i".repeat(160), ...exact.inclusions.slice(1)] };
+    const recorder = recordedFetch(json({ listing: { ...offer, packages: [over] } }));
+    const client = createTasksClient({ baseUrl: BASE, fetch: recorder.fetch });
+    const body = {
+      title: offer.title,
+      description: offer.description,
+      category: "design_content" as const,
+      network: offer.network,
+      asset: "USDC",
+      packages: [over],
+    };
+    expect(() => client.createOffer(body, { idempotencyKey: KEY })).toThrow(/2000/);
+    expect(() =>
+      client.updateOffer(OFFER_ID, { packages: [over] }, { idempotencyKey: KEY }),
+    ).toThrow(/2000/);
+    expect(recorder.requests).toHaveLength(0);
+    const result = await client.createOffer(
+      { ...body, packages: [exact] },
+      { idempotencyKey: KEY },
+    );
+    expect(result.listing.packages).toEqual([over]);
   });
 
   it("rejects malformed provider input before any request", async () => {

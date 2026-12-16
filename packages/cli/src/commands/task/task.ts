@@ -4,6 +4,7 @@ import { getVapiPaths, loadConfig, spendCapsForWallet } from "@vapi-network/core
 import {
   executeTaskV2,
   taskUsesV2,
+  TaskOperationError,
   taskV2PreparedSchema,
   autoReleaseDecision,
   awardTask,
@@ -116,8 +117,8 @@ function taskUsage<S extends string, A extends string>(submit: S, award: A) {
   vapi task show <id> [--account <name>] [--json]
   vapi task pending [--account <name>] [--json]
   vapi task checkin <id> --status on-track|blocked|need-input [--note <text>] [--link <url>] [--account <name>] [--json]
-  vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--claims-close <duration|ISO>] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
-  vapi task profile [--name <text> --bio <file|-> --skill <text>...] [--language <name>...] [--location <text>] [--photo <path>|--remove-photo] [--account <name>] [--json]
+  vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--require-human] [--claims-close <duration|ISO>] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
+  vapi task profile [--name <text>] [--bio <file|->] [--skill <text>...] [--language <name>...] [--location <text>] [--photo <path>|--remove-photo] [--account <name>] [--json]
   vapi task offer [<offerId>] [--title <text>] [--description <file|->] [--package <tier>:<usd>:<time>:<summary>...] [--category general-digital|software-api|research-data|design-content] [--skill <tag>...] [--pause|--resume] [--account <name>] [--json]
   vapi task hire <offerId> --package starter|standard|advanced --brief <file|-> [--title <text>] [--category general-digital|software-api|research-data|design-content] [--idempotency-key <uuid>] [--account <name>] [--json]
   vapi task propose <id> --price <usd> --duration <duration> --note <text> [--account <name>] [--json]
@@ -180,7 +181,8 @@ Posting without --fund moves no money. --fund applies task and daily caps before
 Claim with --claimant pays a stored pool claim as its verifier. Use --claim with the claimId from pool-claims to select the proof. Without --claimant it submits your own claim. Use --proof for HTTPS links, --file for uploads and --note for text, or use --proof-json for a ProofFill array with labels or other presets. Use --invite-code for an invite-only pool. Claim checks the pool's proof requirements and signs locally. Submitting a claim moves no money. vAPI admits one claim per owner account and per payout wallet. A linked agent claims for its owner, and the reward goes to the owner's wallet.
 --set, --file, --add, --remove and --clear replace the whole allowlist. Use --clear to empty it. --add and --remove read the current list before replacing it. Invite codes are bearer codes. Treat them as secrets.
 Base mainnet runs V2 only: the poster asks a worker with a pending offer to sign with award --worker <addr> --action request-consent, which moves no money (only a directly invited worker may sign without it); the worker runs sign --action award-consent, then the poster runs award --worker <addr> while the consent lasts, up to 24 hours and never past the award cutoff. propose sends an offer the poster can read. award <proposalId> and sign without --action are V1 only. Task reads require tasks:read and writes require tasks:write; write access includes reads.
-Provider: profile without options shows your provider profile, its services, and its verification status with the three checks vAPI runs. The first run needs --name, --bio and at least one --skill. Later runs change --bio, --language (up to 5), --location or the photo (--photo takes a PNG, JPEG or WebP image of at most 5 MB). The name and skills of a live profile cannot be changed from here yet. A new profile is live at once and vAPI reviews every unverified provider for the Verified badge on its own, so there is nothing to request.
+Provider: profile without options shows your profile, services and verification status. Creation requires at least one --skill. The owner can set --language (up to 5) and --location. Edit the name, bio and photo in Account. Only older servers accept --name, --bio, --photo and --remove-photo.
+Pool: --require-human requires the reward recipient to pass the website's human check before claiming. Omit it for older servers.
 offer without options lists your services. With --title, --description and one to three --package values it publishes a service on the network vAPI reports; offer <offerId> changes the given fields, and --pause or --resume hides or shows it. A package is tier:usd:delivery time:summary with tier starter, standard or advanced, delivery time from 1h to 90d (90m, 48h, 7d), and a summary of 10 to 160 characters, for example starter:150:3d:One landing page with copy. --category defaults to general-digital. Profile and offer move no money; a buyer funds escrow only when they hire.
 The thread cursor is the previous page's nextBeforeSeq; --after reads older messages using beforeSeq.
 Every command accepts --json. Watch and a partially completed sign may write more than one JSON value. Human diagnostics go to stderr.
@@ -356,7 +358,7 @@ async function taskCommandInner(
       ...(verb === "release" ? ["--finalize"] : []),
       ...(verb === "share" ? ["--public", "--private"] : []),
       ...(["milestone", "cancel", "award", "claim"].includes(verb!) ? ["--yes"] : []),
-      ...(verb === "post" ? ["--fund", "--yes", "--no-wait"] : []),
+      ...(verb === "post" ? ["--fund", "--yes", "--no-wait", "--require-human"] : []),
       ...(verb === "submit" ? ["--withdraw"] : []),
       ...(["sign", "fund", "dispute", "counter-evidence"].includes(verb!) ? ["--yes"] : []),
       ...(["sign", "fund", "deliver", "release", "claim"].includes(verb!) ? ["--no-wait"] : []),
@@ -520,6 +522,7 @@ async function taskCommandInner(
         budget: parsed.one("--budget"),
         gate: enumOption(parsed.one("--gate"), ["open", "proven"], "--gate"),
         verifier: enumOption(parsed.one("--verifier"), ["poster", "vapi"], "--verifier"),
+        requireHuman: parsed.has("--require-human") || undefined,
         openCheck: enumOption(parsed.one("--open-check"), POOL_OPEN_CHECKS, "--open-check"),
         intake: enumOption(parsed.one("--intake"), ["proposals", "submissions"], "--intake"),
       },
@@ -611,6 +614,9 @@ async function taskCommandInner(
             preparationKey: outcome.fundingIdempotencyKey,
             expectedGrossBaseUnits: prepared.escrowAmount,
             expectedClaimsCloseAt: prepared.terms.claimsCloseAt ?? null,
+            expectedRequireHuman: prepared.terms.pool
+              ? prepared.terms.pool.requireHuman === true
+              : undefined,
             policy,
             caps: await spendCapsForWallet(target.store, target.name),
             wallet: target.name,
@@ -621,6 +627,11 @@ async function taskCommandInner(
             },
           });
         } else {
+          if (prepared.terms.pool?.requireHuman)
+            throw new TaskOperationError(
+              "v2_plan_mismatch",
+              "The human check requires a verified V2 pool.",
+            );
           const funding = await fundTaskOperation(context, {
             fundingIntent: outcome.funding,
             expectedGrossBaseUnits: prepared.escrowAmount,
@@ -1009,6 +1020,7 @@ async function taskCommandInner(
             : context.target?.name,
         ),
         ...poolDeadlineLines(terms?.claimsCloseAt, deadlineAt),
+        ...(terms?.pool?.requireHuman ? [HUMAN_CHECK] : []),
         ...taskDetailLines(result.lifecycle, result.nextAction, terms),
         ...receipts.map((receipt) => `Receipt (from escrow): ${receipt.receiptUrl}`),
       ]);
@@ -1069,10 +1081,13 @@ async function taskCommandInner(
         },
         [
           // The public card is the only place an anonymous read learns that a task expired.
-          `${task.title} · ${task.state === "expired" ? task.state : (result.lifecycle?.state ?? task.state)}`,
-          ...poolDeadlineLines(task.claimsCloseAt ?? task.terms?.claimsCloseAt, task.deadlineAt),
+          `${terminalText(task.title, "label")} · ${task.state === "expired" ? task.state : (result.lifecycle?.state ?? task.state)}`,
+          ...(verb === "show" && !json
+            ? publicTaskLines(task)
+            : poolDeadlineLines(task.claimsCloseAt ?? task.terms?.claimsCloseAt, task.deadlineAt)),
+          ...(task.requireHuman || task.terms?.pool?.requireHuman ? [HUMAN_CHECK] : []),
           ...taskDetailLines(result.lifecycle, result.nextAction, task.terms),
-          ...(task.receiptUrl ? [`Receipt (from server): ${task.receiptUrl}`] : []),
+          ...(task.receiptUrl ? [`Receipt (from server): ${terminalText(task.receiptUrl)}`] : []),
         ],
       );
       if (verb === "show" && !json) {
@@ -1758,6 +1773,37 @@ function enumOption<const T extends string>(
   if (!options.includes(value as T)) throw new UsageError(`${flag} must be ${options.join("|")}.`);
   return value as T;
 }
+const HUMAN_CHECK = "The reward recipient must pass the website's human check before claiming.";
+
+function publicTaskLines(task: import("@vapi-network/core/tasks").PublicTaskDetail): string[] {
+  const label =
+    task.shape === "pool" ? "Per claim" : task.shape === "open-bounty" ? "Per winner" : "Price";
+  const decimal = (value: string | null | undefined) =>
+    value && /^\d+$/u.test(value) ? formatBaseUnitsUsd(value) : undefined;
+  const gross = decimal(task.amount?.gross);
+  const fee = decimal(task.amount?.fee);
+  const net = decimal(task.amount?.net);
+  const cutoff = task.claimsCloseAt ?? task.terms?.claimsCloseAt;
+  const lines = Array.isArray(task.proofLines)
+    ? task.proofLines.filter((line): line is string => typeof line === "string" && !!line.trim())
+    : [];
+  const spec = task.terms?.proofSpec;
+  const items = Array.isArray(spec) ? spec : spec?.items;
+  const proof = lines.length
+    ? lines
+    : (items?.map((item) => item.label ?? item.preset) ?? task.proofKinds);
+  return [
+    `Type: ${task.shape}`,
+    `${label}: ${gross ? [`${gross} USDC gross`, fee && `${fee} fee`, net && `${net} net`].filter(Boolean).join(" · ") : "unavailable"}`,
+    ...(cutoff
+      ? poolDeadlineLines(cutoff, task.deadlineAt)
+      : [
+          `${task.shape === "pool" ? "Payout deadline" : "Deadline:"} ${task.deadlineAt ? terminalText(task.deadlineAt) : "unspecified"}`,
+        ]),
+    ...proof.map((line) => `Proof: ${terminalText(line)}`),
+  ];
+}
+
 function poolDeadlineLines(claimsCloseAt: string | undefined, deadlineAt: unknown): string[] {
   if (!claimsCloseAt) return [];
   const payout = typeof deadlineAt === "string" ? Date.parse(deadlineAt) : NaN;
@@ -1794,7 +1840,7 @@ function taskDetailLines(
           "Milestone | Amount (USDC) | Acceptance | Deadline | State",
           ...milestones.map(
             (item) =>
-              `${item.index} | ${formatBaseUnitsUsd(item.amountBaseUnits)} | ${item.acceptance} | ${item.deadlineAt} | ${lifecycle?.shape === "task" ? (lifecycle.milestones[item.index - 1]?.status ?? "pending") : "pending"}`,
+              `${item.index} | ${formatBaseUnitsUsd(item.amountBaseUnits)} | ${terminalText(item.acceptance)} | ${terminalText(item.deadlineAt)} | ${lifecycle?.shape === "task" ? (lifecycle.milestones[item.index - 1]?.status ?? "pending") : "pending"}`,
           ),
         ]
       : []),

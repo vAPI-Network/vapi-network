@@ -38,6 +38,9 @@ export type RetainedSpendReservation = {
   exposed?: boolean;
   invalidated?: boolean;
 };
+// Separate from an expiring funding intent. Retain the poster's choice across retries.
+export const POOL_HUMAN_CHECK = "v2:pool-human-check";
+
 export type PendingPreparation = {
   idempotencyKey: string;
   inputs: unknown;

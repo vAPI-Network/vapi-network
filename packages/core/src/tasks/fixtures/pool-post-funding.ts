@@ -29,6 +29,7 @@ export function poolPostFunding(
   account: PrivateKeyAccount,
   orderId: string,
   claimsCloseAt?: string,
+  requireHuman = false,
 ) {
   const pin = getTrustedTasksV2Deployment(8453);
   const title = "Record a proof";
@@ -39,6 +40,7 @@ export function poolPostFunding(
     ...(claimsCloseAt === undefined ? {} : { claimsCloseAt }),
     pool: {
       ...v2PoolVapiIdTerms.pool,
+      ...(requireHuman ? { requireHuman: true } : {}),
       budgetBaseUnits: String(budget),
       rewardPerClaimBaseUnits: String(reward),
     },

@@ -96,6 +96,33 @@ describe("terms hash parity with vAPI's declared order terms", () => {
     );
   });
 
+  it("matches the server pool hash unless the human check is explicitly enabled", () => {
+    // The legacy digest must survive omission and explicit false.
+    const view = {
+      workOrder: { ...serverPool.workOrder, title: "A reward pool", description: "Submit proof" },
+    };
+    const pool = {
+      ...serverPoolTerms.pool,
+      gate: "open",
+      openCheck: "vapi-id",
+      verifier: "poster",
+    };
+    const digest = (extra: object) =>
+      acceptedV2TermsHash(
+        withTerms(view, {
+          ...serverPoolTerms,
+          pool: { ...pool, ...extra },
+        }),
+        BASE,
+        0n,
+      );
+    const legacy = "0x7ac501d2fed8412c5a4d1d0df7d0c4271bd80d35284cf2750674fd73e41168c4";
+    expect(digest({})).toBe(legacy);
+    expect(digest({ requireHuman: false })).toBe(legacy);
+    expect(digest({ requireHuman: true })).not.toBe(legacy);
+    expect(() => digest({ requireHuman: "true" })).toThrow();
+  });
+
   it("matches the canonical server fixture with its top-level claim cutoff", () => {
     const claimsCloseAt = "2026-12-31T00:00:00Z";
     const wire = { ...serverPoolTerms, claimsCloseAt };

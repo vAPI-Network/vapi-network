@@ -136,7 +136,13 @@ export async function taskV2Command(
             },
           }
         : client;
-    if (!(await taskUsesV2({ client: versionClient, signInHint: context.signInHint }, id, verb)))
+    if (
+      !(await taskUsesV2(
+        { client: versionClient, signInHint: context.signInHint, pending: context.pending },
+        id,
+        verb,
+      ))
+    )
       return null;
   }
   const waitTimeout =
