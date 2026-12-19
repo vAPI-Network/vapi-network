@@ -20,6 +20,7 @@ sentence under it is the summary shown on the
 ### Added
 
 - `vapi task post`, local `tasks.post` and the SDK accept a draft request (`--draft`, `draft`). The CLI and MCP tool also accept a category (`--category`, `category`), the same as hire. A draft cannot be funded or have a webhook. If a server publishes the task instead of saving a draft, the client reports an error with the task ID.
+- `bazaarSource` accepts `maxPages` to read past the first page of a Bazaar catalogue. It defaults to 1, so existing callers still make one request.
 
 ### Changed
 

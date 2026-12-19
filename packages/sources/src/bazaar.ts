@@ -11,52 +11,90 @@ import {
   sourceFetch,
 } from "./common.js";
 
-export type BazaarSourceOptions = GuardedSourceOptions;
+export type BazaarSourceOptions = GuardedSourceOptions &
+  Readonly<{
+    /** Catalogue pages read per lookup. Defaults to 1, the first page only. */
+    maxPages?: number;
+  }>;
 
 export function bazaarSource(facilitatorUrl: string, options: BazaarSourceOptions = {}): Source {
   const endpoint = appendPath(facilitatorUrl, "discovery/resources");
   const fetchImpl = sourceFetch(options);
+  const maxPages = options.maxPages ?? 1;
+  if (!Number.isInteger(maxPages) || maxPages < 1) {
+    throw new Error(`maxPages must be a positive integer, but got ${maxPages}.`);
+  }
 
-  async function listings(): Promise<Listing[]> {
-    const response = await fetchImpl(endpoint, {
-      method: "GET",
-      headers: { accept: "application/json" },
-    });
-    if (!response.ok) {
-      throw new Error(
-        `x402 Bazaar discovery returned HTTP ${response.status} ${response.statusText}.`,
-      );
+  async function* pages(): AsyncGenerator<Listing[]> {
+    let url = endpoint;
+    let previousOffset = -1;
+    for (let page = 0; page < maxPages; page += 1) {
+      const response = await fetchImpl(url, {
+        method: "GET",
+        headers: { accept: "application/json" },
+      });
+      if (!response.ok) {
+        throw new Error(
+          `x402 Bazaar discovery returned HTTP ${response.status} ${response.statusText}.`,
+        );
+      }
+
+      const body = asRecord(await response.json());
+      const items = Array.isArray(body?.items) ? body.items : [];
+      const pagination = asRecord(body?.pagination);
+      const offset = asCount(pagination?.offset);
+      // A server that ignores the offset would repeat a page already read.
+      if (offset !== undefined && offset <= previousOffset) return;
+
+      yield items.flatMap((item) => {
+        const listing = mapBazaarItem(item, endpoint.href);
+        return listing === undefined ? [] : [listing];
+      });
+
+      if (offset === undefined || items.length === 0) return;
+      const nextOffset = offset + items.length;
+      const total = asCount(pagination?.total);
+      if (total !== undefined && nextOffset >= total) return;
+
+      previousOffset = offset;
+      url = new URL(endpoint);
+      url.searchParams.set("offset", String(nextOffset));
+      const limit = asCount(pagination?.limit);
+      if (limit !== undefined && !url.searchParams.has("limit")) {
+        url.searchParams.set("limit", String(limit));
+      }
     }
-
-    const body = asRecord(await response.json());
-    const items = Array.isArray(body?.items) ? body.items : [];
-    return items.flatMap((item) => {
-      const listing = mapBazaarItem(item, endpoint.href);
-      return listing === undefined ? [] : [listing];
-    });
   }
 
   return {
     id: "bazaar",
     async search(query) {
-      return (await listings()).filter((listing) =>
-        queryMatches(
-          query,
-          listing.resource.url,
-          listing.name,
-          listing.description,
-          listing.metadata,
-        ),
-      );
+      const matches: Listing[] = [];
+      for await (const listings of pages()) {
+        matches.push(
+          ...listings.filter((listing) =>
+            queryMatches(
+              query,
+              listing.resource.url,
+              listing.name,
+              listing.description,
+              listing.metadata,
+            ),
+          ),
+        );
+      }
+      return matches;
     },
     async inspect(ref) {
-      return (
-        (await listings()).find(
+      for await (const listings of pages()) {
+        const match = listings.find(
           (listing) =>
             listing.resource.url === ref ||
             listing.provenance.some((provenance) => provenance.ref === ref),
-        ) ?? null
-      );
+        );
+        if (match !== undefined) return match;
+      }
+      return null;
     },
   };
 }
@@ -124,4 +162,8 @@ function hostname(resourceUrl: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function asCount(value: unknown): number | undefined {
+  return Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : undefined;
 }

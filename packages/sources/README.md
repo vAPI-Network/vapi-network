@@ -10,6 +10,9 @@ One entry point, `@vapi-network/sources`, exporting `vapiRegistrySource`,
 `bazaarSource`, `localFileSource` and `x402scanSource`. The x402scan adapter is
 intentionally a stub until x402scan documents a stable public read API.
 
+`bazaarSource` reads only the first page of a catalogue by default, so an empty
+result can be partial. Set `maxPages` to read more pages per lookup.
+
 ## Exports
 
 ### Runtime exports
@@ -30,7 +33,7 @@ intentionally a stub until x402scan documents a stable public read API.
 
 | Name                        | What it is                                                                                                                                                                                                                              | Since                                           |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `BazaarSourceOptions`       | type BazaarSourceOptions = GuardedSourceOptions                                                                                                                                                                                         | 0.5.0 or earlier                                |
+| `BazaarSourceOptions`       | type BazaarSourceOptions = GuardedSourceOptions & { maxPages?: number; }                                                                                                                                                                | 0.5.0 or earlier (`maxPages` since 0.24.0)      |
 | `MarketplaceSearchInput`    | type MarketplaceSearchInput = { query?: string; kinds?: MarketplaceKind[]; network?: string; limit?: number; cursor?: string; includeUnverified?: boolean; includeOutage?: boolean; }                                                   | 0.5.0 or earlier (`includeOutage` since 0.11.0) |
 | `MarketplaceSearchOptions`  | type MarketplaceSearchOptions = Readonly<{ searchesPath?: string; now?: Date; nowMs?: () => number; notice?: (message: string) => void; debug?: (message: string) => void; }>                                                           | 0.5.0 or earlier                                |
 | `VapiRegistryConfig`        | type VapiRegistryConfig = Readonly<{ discoveryUrl: string; marketplaceDiscoveryUrl: string; registryFallbacks?: ReadonlyArray< Readonly<{ discoveryUrl: string; marketplaceDiscoveryUrl: string }> >; allowPrivateNetwork?: boolean; }> | 0.5.0 or earlier                                |
