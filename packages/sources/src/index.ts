@@ -1,6 +1,14 @@
 export { bazaarSource, mapBazaarItem, type BazaarSourceOptions } from "./bazaar.js";
 export { localFileSource } from "./local-file.js";
 export {
+  DEFAULT_NULLCLEAR_BASE_URL,
+  fetchNullClearAgentScore,
+  mapNullClearEndpoint,
+  nullclearSource,
+  type NullClearAgentScore,
+  type NullClearSourceOptions,
+} from "./nullclear.js";
+export {
   findMarketplaceApiByRef,
   resolveServiceEndpoint,
   resolveServiceListing,
