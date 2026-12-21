@@ -113,7 +113,7 @@ import { TASK_POOL_ACCESS_OPTIONS, taskPoolAccessCommand } from "./task-pool-acc
 // Only submit and award have a shorter form in the main help.
 function taskUsage<S extends string, A extends string>(submit: S, award: A) {
   return `\
-  vapi task search [--type tasks|offers|all] [--open] [--min <usd>] [--tab trending|new|closing|paid] [--limit <n>] [--json]
+  vapi task search [--type tasks|offers|all] [--open] [--min <usd>] [--tab trending|new|closing|paid] [--limit <n>] [--cursor <cursor>] [--json]
   vapi task show <id> [--account <name>] [--json]
   vapi task pending [--account <name>] [--json]
   vapi task checkin <id> --status on-track|blocked|need-input [--note <text>] [--link <url>] [--account <name>] [--json]
@@ -184,6 +184,7 @@ Base mainnet runs V2 only: the poster asks a worker with a pending offer to sign
 Provider: profile without options shows your profile, services and verification status. Creation requires at least one --skill. The owner can set --language (up to 5) and --location. Edit the name, bio and photo in Account. Only older servers accept --name, --bio, --photo and --remove-photo.
 Pool: --require-human requires the reward recipient to pass the website's human check before claiming. Omit it for older servers.
 offer without options lists your services. With --title, --description and one to three --package values it publishes a service on the network vAPI reports; offer <offerId> changes the given fields, and --pause or --resume hides or shows it. A package is tier:usd:delivery time:summary with tier starter, standard or advanced, delivery time from 1h to 90d (90m, 48h, 7d), and a summary of 10 to 160 characters, for example starter:150:3d:One landing page with copy. --category defaults to general-digital. Profile and offer move no money; a buyer funds escrow only when they hire.
+For the next search page, pass nextCursor from --json to --cursor and keep the same filters.
 The thread cursor is the previous page's nextBeforeSeq; --after reads older messages using beforeSeq.
 Every command accepts --json. Watch and a partially completed sign may write more than one JSON value. Human diagnostics go to stderr.
 
@@ -308,7 +309,7 @@ async function taskCommandInner(
         ? ["--counterparty"]
         : []),
       ...(verb === "search"
-        ? ["--type", "--min", "--tab", "--limit"]
+        ? ["--type", "--min", "--tab", "--limit", "--cursor"]
         : verb === "post"
           ? [
               "--title",
@@ -437,6 +438,7 @@ async function taskCommandInner(
     if (tab !== undefined && !(TASK_LIMITS.searchTabs as readonly string[]).includes(tab))
       throw new UsageError("--tab must be trending, new, closing or paid.");
     const limit = optionalInteger(parsed.one("--limit"), "--limit");
+    const cursor = parsed.one("--cursor");
     const min =
       parsed.one("--min") === undefined ? undefined : usd(parsed.one("--min")!, "--min", true);
     const context = await taskContext(parsed, io, dependencies, true);
@@ -444,6 +446,7 @@ async function taskCommandInner(
       ...(type === undefined ? {} : { type }),
       ...(tab === undefined ? {} : { tab: tab as (typeof TASK_LIMITS.searchTabs)[number] }),
       ...(limit === undefined ? {} : { limit }),
+      ...(cursor === undefined ? {} : { cursor }),
       ...(parsed.has("--open") ? { open: true } : {}),
       ...(min === undefined ? {} : { min }),
     });

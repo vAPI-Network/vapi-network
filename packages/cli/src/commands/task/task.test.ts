@@ -45,6 +45,7 @@ import { parseTaskDuration, taskContext } from "./task-context.js";
 import { TASK_HELP } from "./task.js";
 
 import { acceptedV2TermsHash } from "../../../../core/src/tasks/v2-plan-guard.js";
+import { searchBoard } from "../../../../core/src/tasks/fixtures/search-board.js";
 import {
   fundingFallbackCases,
   refusedFunding,
@@ -1200,6 +1201,43 @@ describe("vapi task", () => {
     });
   });
 
+  it("searches all open tasks before pagination and leaves the default query unchanged", async () => {
+    const board = searchBoard();
+    const { dependencies } = await fixture(
+      false,
+      createTasksClient({ baseUrl: "https://tasks.example", fetch: board.fetch }),
+    );
+    const result = await invoke(["search", "--open"], dependencies);
+    expect(result.value?.cards).toHaveLength(14);
+    expect(result.value).toMatchObject({ pinned: board.open[0], nextCursor: null });
+    const defaults = await invoke(["search"], dependencies);
+    expect(defaults.value?.cards).toHaveLength(20);
+    expect(board.requests).toEqual([
+      "https://tasks.example/api/board?status=open",
+      "https://tasks.example/api/board",
+    ]);
+  });
+
+  it("continues an open search with the returned cursor and the same filters", async () => {
+    const board = searchBoard();
+    const { dependencies } = await fixture(
+      false,
+      createTasksClient({ baseUrl: "https://tasks.example", fetch: board.fetch }),
+    );
+    const args = ["search", "--open", "--type", "tasks", "--tab", "new", "--limit", "7"];
+    const first = await invoke(args, dependencies);
+    expect(first.value?.nextCursor).toBe(board.cursor);
+    const second = await invoke(
+      [...args, "--cursor", String(first.value?.nextCursor)],
+      dependencies,
+    );
+    expect(second.code).toBe(0);
+    expect(first.value?.cards).toEqual(board.open.slice(0, 7));
+    expect(second.value).toMatchObject({ cards: board.open.slice(7), nextCursor: null });
+    const url = "https://tasks.example/api/board?status=open&type=tasks&tab=new&limit=7";
+    expect(board.requests).toEqual([url, url + "&cursor=page%2F2+%2B%3D"]);
+  });
+
   it("queries the public board and applies exact USD and open filters", async () => {
     const client = fakeClient();
     const board = await client.board();
@@ -1218,7 +1256,7 @@ describe("vapi task", () => {
       dependencies,
     );
     expect(result.code).toBe(0);
-    expect(client.board).toHaveBeenCalledWith({ tab: "closing", limit: 2 });
+    expect(client.board).toHaveBeenCalledWith({ status: "open", tab: "closing", limit: 2 });
     expect(result.value!.cards).toEqual([card()]);
     expect(result.value!.pinned).toBeNull();
   });
