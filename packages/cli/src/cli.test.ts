@@ -12,6 +12,7 @@ import {
   appendReceipt,
   BASE_MAINNET_CAIP2,
   appendSearchEvent,
+  getDefaultConfig,
   getVapiPaths,
   protectVault,
   SpendCapExceededError,
@@ -21,6 +22,8 @@ import {
   WalletStore,
   writeAgentProfile,
 } from "@vapi-network/core";
+
+import { fundedRpc } from "../../core/test/fixtures/funded-rpc.js";
 
 import {
   HELP,
@@ -655,15 +658,22 @@ describe("pay command arguments", () => {
     }).toJSON();
     const json = captureIo();
 
-    expect(await runCli(["pay", "https://127.0.0.1/paid", "--json"], json.io, { fetchImpl })).toBe(
-      1,
-    );
+    expect(
+      await runCli(["pay", "https://127.0.0.1/paid", "--json"], json.io, {
+        // A cap refusal comes first, so no balance is read.
+        fetchImpl,
+      }),
+    ).toBe(1);
     expect(json.stderr).toEqual([]);
     expect(JSON.parse(json.stdout[0]!)).toEqual({ error: expectedError, exitCode: 1 });
     expect(fetchImpl).toHaveBeenCalledOnce();
 
     const human = captureIo();
-    expect(await runCli(["pay", "https://127.0.0.1/paid"], human.io, { fetchImpl })).toBe(1);
+    expect(
+      await runCli(["pay", "https://127.0.0.1/paid"], human.io, {
+        fetchImpl,
+      }),
+    ).toBe(1);
     expect(human.stdout).toEqual([]);
     expect(human.stderr).toEqual([expectedError.message]);
   });
@@ -718,6 +728,44 @@ describe("pay command arguments", () => {
     });
   });
 
+  it("prints insufficient_usdc and exits with code 1 for an unfunded pay --json", async () => {
+    await initializedHome("vapi-cli-payer-funds-");
+    const url = "https://93.184.216.34/paid";
+    const vendor = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      Response.json(
+        {
+          x402Version: 2,
+          resource: { url },
+          accepts: [
+            {
+              scheme: "exact",
+              network: BASE_MAINNET_CAIP2,
+              amount: "2500",
+              asset: getDefaultConfig({}).networks[BASE_MAINNET_CAIP2]!.usdc,
+              payTo: VECTOR_ADDRESS,
+              maxTimeoutSeconds: 60,
+              extra: { name: "USD Coin", version: "2" },
+            },
+          ],
+        },
+        { status: 402 },
+      ),
+    );
+    const captured = captureIo();
+
+    const exitCode = await runCli(["pay", url, "--json"], captured.io, {
+      fetchImpl: fundedRpc(vendor, 2_000n),
+    });
+
+    expect(exitCode).toBe(1);
+    expect(captured.stderr).toEqual([]);
+    expect(JSON.parse(captured.stdout[0]!)).toMatchObject({
+      code: "insufficient_usdc",
+      exitCode: 1,
+    });
+    expect(vendor).toHaveBeenCalledOnce();
+  });
+
   it("does not print payment headers reflected by a paid provider", async () => {
     const home = await initializedHome("vapi-cli-pay-redaction-");
     const configPath = join(home, "config.json");
@@ -767,7 +815,9 @@ describe("pay command arguments", () => {
     const captured = captureIo();
 
     expect(
-      await runCli(["pay", "https://127.0.0.1/paid", "--json"], captured.io, { fetchImpl }),
+      await runCli(["pay", "https://127.0.0.1/paid", "--json"], captured.io, {
+        fetchImpl: fundedRpc(fetchImpl),
+      }),
     ).toBe(0);
 
     const serialized = captured.stdout.join("\n");
@@ -2526,7 +2576,7 @@ describe("import command", () => {
 
     expect(
       await runCli(["import", "--phrase", "--wallet", "main", "--replace"], funded.io, {
-        fetchImpl: fundedRpc(),
+        fetchImpl: fundedRpc(zeroBalanceRpc(), 1_000_000n),
         env: {},
         prompts: fundedPrompts.prompts,
       }),
@@ -2654,19 +2704,6 @@ async function initializedHome(prefix: string): Promise<string> {
   process.env.VAPI_HOME = home;
   expect(await runCli(["init", "--json"], captureIo().io, { fetchImpl: zeroBalanceRpc() })).toBe(0);
   return home;
-}
-
-/** One USDC on Base, so a replace has something to refuse. */
-function fundedRpc() {
-  return vi.fn<typeof fetch>(async (_input, init) => {
-    const request = JSON.parse(String(init?.body)) as { id: number; method: string };
-    return Response.json({
-      jsonrpc: "2.0",
-      id: request.id,
-      result:
-        request.method === "eth_call" ? `0x${(1_000_000).toString(16).padStart(64, "0")}` : "0x0",
-    });
-  });
 }
 
 function zeroBalanceRpc() {

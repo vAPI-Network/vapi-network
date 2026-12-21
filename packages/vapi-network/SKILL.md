@@ -131,7 +131,7 @@ vapi accounts caps <account> --per-call 0.50 --per-day 5
 | `payment_rejected`                                                            | The payment was refused and nothing settled. Check `vapi balance`, then try once more or pick another listing.                                                                   |
 | HTTP 429 or a rate-limit message                                              | Back off. Wait for `Retry-After` when the provider sends it, otherwise 30 seconds, and retry once. Do not loop.                                                                  |
 | `unsupported_network`                                                         | The listing settles on Solana, which the vault does not pay yet. Pick a Base or Arc listing.                                                                                     |
-| Insufficient USDC                                                             | Run `vapi fund` and tell the user the address and amount.                                                                                                                        |
+| `insufficient_usdc`                                                           | Run `vapi fund` and tell the user the address and amount.                                                                                                                        |
 
 Exit codes are `0` for success, `1` for an operational failure and `2` for invalid usage.
 Task commands use `1` for invalid usage, `2` for a policy refusal and `3` when approval

@@ -35,12 +35,14 @@ import {
   type TransferNetwork,
   type TransferResult,
 } from "@vapi-network/core";
+
 import { RouterClientError, routerPurchaseView } from "@vapi-network/core/router-client";
 import { attachedSwarmRunOutputSchema, swarmDelegateOutputSchema } from "../swarm-agent.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
+import { fundedRpc } from "../../../../../core/test/fixtures/funded-rpc.js";
 import { routerChatTool } from "../../router/router.js";
 import { createAgentRunDeps } from "./deps.js";
 import { runSwarm, type MemberRunOptions, type RunSwarmDeps } from "./swarm-run.js";
@@ -753,7 +755,7 @@ describe("runSwarm lead mode", () => {
         spendCaps: { perCallAtomic: "1000000", perDayAtomic: "1000000" },
         chat,
         approve: async () => false,
-        fetchImpl,
+        fetchImpl: fundedRpc(fetchImpl),
         receiptsPath,
         budget: runOpts.budget,
         runId: runOpts.runId,

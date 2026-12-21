@@ -30,6 +30,7 @@ import { agentSecretAccounts } from "@vapi-network/core/agent-link";
 import { STAKE_URL, type StakeStatus } from "@vapi-network/core/router-client";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
+import { fundedRpc } from "../../core/test/fixtures/funded-rpc.js";
 import { createVapiClient, type VapiClient } from "./client.js";
 
 const PRIVATE_KEY = "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -44,6 +45,9 @@ const WALLET_OPTION_WARNING =
   "vapi-network: createVapiClient({ wallet }) is deprecated; pass { account } instead.\n";
 const temporaryDirectories: string[] = [];
 const secretStores = new Map<string, SecretStore>();
+const payerRpc = fundedRpc(async () => {
+  throw new Error("Unexpected RPC request");
+});
 
 afterEach(async () => {
   // A paid call schedules a best-effort ceiling sweep that keeps writing into the
@@ -94,7 +98,12 @@ describe("createVapiClient", () => {
           ? Response.json({ paid: true })
           : paymentRequired(),
       );
-      const client = await createVapiClient({ home, secretStore, env: {}, fetch: fetchImpl });
+      const client = await createVapiClient({
+        home,
+        secretStore,
+        env: {},
+        fetch: fundedRpc(fetchImpl),
+      });
       const input = { url: "https://93.184.216.34/weather", method: "GET" as const };
       await expect(client.call.pay(input)).resolves.toMatchObject({ body: { paid: true } });
       await drainCeilingSweeps();
@@ -185,7 +194,12 @@ describe("createVapiClient", () => {
         ? Response.json({ paid: true })
         : paymentRequired(),
     );
-    const client = await createVapiClient({ home, secretStore, env: {}, fetch: fetchImpl });
+    const client = await createVapiClient({
+      home,
+      secretStore,
+      env: {},
+      fetch: fundedRpc(fetchImpl),
+    });
 
     const result = await client.call.pay({ url: "https://93.184.216.34/weather", method: "GET" });
     await drainCeilingSweeps();
@@ -224,7 +238,7 @@ describe("createVapiClient", () => {
         home,
         secretStore,
         env: {},
-        fetch: fetchImpl,
+        fetch: fundedRpc(fetchImpl),
       });
       const result = await client.call.pay({ url: "https://93.184.216.34/weather", method: "GET" });
       await drainCeilingSweeps();
@@ -390,7 +404,7 @@ describe("createVapiClient", () => {
     const account = await externalAccount(home);
     const sign = vi.spyOn(account, "signTypedData");
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(paymentRequired());
-    const client = await createVapiClient({ account, home, fetch: fetchImpl, env: {} });
+    const client = await createVapiClient({ account, home, fetch: fundedRpc(fetchImpl), env: {} });
     const capsWriter = await WalletStore.open(home);
     await capsWriter.setSpendCaps("main", {
       perCallAtomic: "1000",
@@ -422,7 +436,7 @@ describe("createVapiClient", () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(paymentRequired())
       .mockResolvedValueOnce(Response.json({ paid: true }));
-    const client = await createVapiClient({ account, home, fetch: fetchImpl, env: {} });
+    const client = await createVapiClient({ account, home, fetch: fundedRpc(fetchImpl), env: {} });
 
     const wallet = { name: "main", address: account.address, owner: null };
     expect(client.wallet).toMatchObject(wallet);
@@ -592,9 +606,11 @@ describe("createVapiClient", () => {
     config.allowPrivateNetwork = true;
     await writeFile(getVapiPaths(home).config, `${JSON.stringify(config)}\n`, { mode: 0o600 });
     const balance = { purchasedUsd: 5, spentUsd: 0, remainingUsd: 5 };
+    const rpcOrigin = new URL(config.networks[BASE_MAINNET_CAIP2]!.rpcUrl).origin;
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init);
       const url = new URL(request.url);
+      if (url.origin === rpcOrigin) return payerRpc(input, init);
       if (url.pathname === "/api/router/top-up/5") {
         return request.headers.has("payment-signature")
           ? routerTopupAccepted()
@@ -659,9 +675,11 @@ describe("createVapiClient", () => {
     config.allowPrivateNetwork = true;
     await writeFile(getVapiPaths(home).config, `${JSON.stringify(config)}\n`, { mode: 0o600 });
     const balance = { purchasedUsd: 5, spentUsd: 0, remainingUsd: 5 };
+    const rpcOrigin = new URL(config.networks[BASE_MAINNET_CAIP2]!.rpcUrl).origin;
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init);
       const url = new URL(request.url);
+      if (url.origin === rpcOrigin) return payerRpc(input, init);
       if (url.pathname === "/api/router/top-up/5") {
         return request.headers.has("payment-signature")
           ? routerTopupAccepted()
@@ -738,9 +756,11 @@ describe("createVapiClient", () => {
       [agentSecretAccounts("main").routerBalance]: BALANCE_KEY,
     });
     let topupCalls = 0;
+    const rpcOrigin = new URL(config.networks[BASE_MAINNET_CAIP2]!.rpcUrl).origin;
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init);
       const url = new URL(request.url);
+      if (url.origin === rpcOrigin) return payerRpc(input, init);
       if (url.hostname === "router.example") {
         const authorization = request.headers.get("authorization");
         if (authorization === `Bearer ${ROUTER_KEY}`) {

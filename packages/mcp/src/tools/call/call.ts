@@ -34,6 +34,7 @@ import {
   type VapiConfig,
   type WalletName,
   SpendCapExceededError,
+  X402Error,
   X402PaymentError,
 } from "@vapi-network/core";
 
@@ -83,6 +84,7 @@ export class VapiCallError extends Error {
 
   constructor(
     public readonly code:
+      | "insufficient_usdc"
       | "invalid_request"
       | "unsupported_network"
       | "unsupported_payment"
@@ -1293,6 +1295,9 @@ function mapX402PaymentError(error: unknown, resumeId: string | undefined): unkn
   // Policy refusals happen before authorization. Preserve their typed, actionable
   // details and never reinterpret them as a retryable transport failure.
   if (error instanceof SpendCapExceededError) return error;
+  if (error instanceof X402Error && error.code === "insufficient_usdc") {
+    return new VapiCallError("insufficient_usdc", error.message, undefined, { cause: error.cause });
+  }
   if (!(error instanceof X402PaymentError)) return error;
   if (error.code === "payment_rejected") {
     return new VapiCallError("payment_rejected", error.message, undefined, {

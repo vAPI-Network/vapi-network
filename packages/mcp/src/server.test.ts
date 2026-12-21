@@ -13,11 +13,13 @@ import {
   type MarketplaceDiscoveryPage,
   type MarketplaceHit,
 } from "@vapi-network/core";
+
 import { TaskOperationError } from "@vapi-network/core/tasks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
+import { fundedRpc } from "../../core/test/fixtures/funded-rpc.js";
 import { createVapiServer, toolError, type VapiServerOptions } from "./server.js";
 import { SERVER_ICONS } from "./tool-presentation.js";
 import { MCP_APP_VIEWS, createViewLoader } from "./views.js";
@@ -645,7 +647,7 @@ describe("Agent Cash MCP marketplace tools", () => {
     const server = createVapiServer({
       account,
       config,
-      fetchImpl,
+      fetchImpl: fundedRpc(fetchImpl),
       ledgerPath,
       receiptsPath,
     });
@@ -668,6 +670,61 @@ describe("Agent Cash MCP marketplace tools", () => {
     expect(await readReceipts(receiptsPath)).toMatchObject([
       { outcome: "declined_policy", error: { code: "spend_cap_exceeded" } },
     ]);
+    await server.close();
+  });
+
+  it("keeps the insufficient_usdc code when a Router purchase refuses before signing", () => {
+    const error = Object.assign(new Error("Nothing was signed."), { code: "insufficient_usdc" });
+    expect(JSON.parse(toolError(error).content[0]!.text)).toEqual({
+      error: "Nothing was signed.",
+      code: "insufficient_usdc",
+    });
+  });
+
+  it("returns insufficient_usdc from call.pay when the payer cannot cover the quote", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "vapi-mcp-payer-funds-"));
+    temporaryDirectories.push(directory);
+    const config = getDefaultConfig({});
+    const account = privateKeyToAccount(PRIVATE_KEY);
+    const signTypedData = vi.spyOn(account, "signTypedData");
+    const url = "https://93.184.216.34/paid";
+    const vendor = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      Response.json(
+        {
+          x402Version: 2,
+          resource: { url },
+          accepts: [
+            {
+              scheme: "exact",
+              network: "eip155:8453",
+              amount: "2500",
+              asset: config.networks["eip155:8453"]!.usdc,
+              payTo: "0x1111111111111111111111111111111111111111",
+              maxTimeoutSeconds: 60,
+              extra: { name: "USD Coin", version: "2" },
+            },
+          ],
+        },
+        { status: 402 },
+      ),
+    );
+    const server = createVapiServer({
+      account,
+      config,
+      env: { VAPI_HOME: directory },
+      fetchImpl: fundedRpc(vendor, 2_000n),
+      ledgerPath: join(directory, "ledger.json"),
+      receiptsPath: join(directory, "receipts.jsonl"),
+    });
+
+    const result = await server.callTool({ name: "call.pay", arguments: { url } });
+
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0]?.text ?? "null")).toMatchObject({
+      code: "insufficient_usdc",
+    });
+    expect(vendor).toHaveBeenCalledOnce();
+    expect(signTypedData).not.toHaveBeenCalled();
     await server.close();
   });
 
@@ -1043,7 +1100,7 @@ describe("Agent Cash MCP marketplace tools", () => {
     const server = createVapiServer({
       account: privateKeyToAccount(PRIVATE_KEY),
       config,
-      fetchImpl,
+      fetchImpl: fundedRpc(fetchImpl),
       ledgerPath: join(directory, "ledger.json"),
       receiptsPath: join(directory, "receipts.jsonl"),
     });

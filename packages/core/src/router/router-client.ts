@@ -34,6 +34,7 @@ import type { SecretStore } from "../wallet/secret-store.js";
 import { SpendCapExceededError } from "../pay/spend-cap-exceeded.js";
 import { assertRouterTierWithinCaps } from "./router-tier.js";
 import { SpendCapError } from "../pay/spend-policy.js";
+import { X402Error } from "../pay/x402.js";
 import { swarmParentResolver } from "../wallet/swarm-file.js";
 import {
   ROUTER_TOPUP_TIERS,
@@ -1563,7 +1564,9 @@ function budgetExhaustedError(
 
 function refillDeclinedDetail(error: unknown): string {
   if (error instanceof SpendCapExceededError) return `${error.name}: ${error.cap}`;
-  if (error instanceof SpendCapError) return `${error.name}: ${error.code}`;
+  if (error instanceof SpendCapError || error instanceof X402Error) {
+    return `${error.name}: ${error.code}`;
+  }
   if (isRunBudgetError(error)) {
     return error.code === "spend_cap_exceeded"
       ? "SpendCapExceededError: run_budget"

@@ -58,7 +58,7 @@ export function toolError(error: unknown) {
             null,
             2,
           )
-        : error instanceof DocsError
+        : error instanceof DocsError || isInsufficientUsdc(error)
           ? JSON.stringify({ error: error.message, code: error.code }, null, 2)
           : error instanceof Error
             ? error.message
@@ -67,6 +67,11 @@ export function toolError(error: unknown) {
     isError: true as const,
     content: [{ type: "text" as const, text }],
   };
+}
+
+/** Core's X402Error, matched by code because each published package bundles its own core. */
+function isInsufficientUsdc(error: unknown): error is Error & { code: "insufficient_usdc" } {
+  return error instanceof Error && Reflect.get(error, "code") === "insufficient_usdc";
 }
 
 function serializeSpendCapError(error: unknown): Record<string, unknown> | undefined {

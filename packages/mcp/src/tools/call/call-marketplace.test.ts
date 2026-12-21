@@ -16,6 +16,7 @@ import {
   readReceipts,
 } from "@vapi-network/core";
 
+import { fundedRpc } from "../../../../core/test/fixtures/funded-rpc.js";
 import { VapiCallError, callService } from "./call.js";
 
 const PRIVATE_KEY = "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" as Hex;
@@ -64,7 +65,7 @@ describe("Agent Cash marketplace call boundary", () => {
         },
         account: privateKeyToAccount(PRIVATE_KEY),
         config: getDefaultConfig(),
-        fetchImpl,
+        fetchImpl: fundedRpc(fetchImpl),
         ledgerPath: join(directory, "ledger.json"),
         receiptsPath: join(directory, "receipts.jsonl"),
         ...(internalTimeoutMs === undefined ? {} : { timeoutMs: internalTimeoutMs }),
@@ -763,7 +764,7 @@ describe("Agent Cash marketplace call boundary", () => {
         marketplaceHit: apiHit({ ref: "imported-weather" }),
         account,
         config: getDefaultConfig(),
-        fetchImpl,
+        fetchImpl: fundedRpc(fetchImpl),
         lookup: async () => ["93.184.216.34"],
       }),
     ).rejects.toThrow(/No exact x402 payment option matches/);
@@ -806,7 +807,7 @@ describe("Agent Cash marketplace call boundary", () => {
       marketplaceHit: apiHit({ ref: "imported-weather" }),
       account: privateKeyToAccount(PRIVATE_KEY),
       config: getDefaultConfig(),
-      fetchImpl,
+      fetchImpl: fundedRpc(fetchImpl),
       lookup: async () => ["93.184.216.34"],
       ledgerPath: join(directory, "ledger.json"),
     });
@@ -834,7 +835,7 @@ describe("Agent Cash marketplace call boundary", () => {
       input: { url: "https://93.184.216.34/weather", method: "GET" },
       account,
       config: getDefaultConfig(),
-      fetchImpl,
+      fetchImpl: fundedRpc(fetchImpl),
       receiptsPath,
     });
 
@@ -880,7 +881,7 @@ describe("Agent Cash marketplace call boundary", () => {
       input: { url: "https://93.184.216.34/weather", method: "GET", maxPriceUsd: "0.01" },
       account: privateKeyToAccount(PRIVATE_KEY),
       config: getDefaultConfig(),
-      fetchImpl,
+      fetchImpl: fundedRpc(fetchImpl),
       ledgerPath: join(directory, "ledger.json"),
     });
 
@@ -903,28 +904,29 @@ describe("Agent Cash marketplace call boundary", () => {
     const config = getDefaultConfig({}, { networks: ["base", "solana"] });
     config.networks[SOLANA_MAINNET_CAIP2]!.rpcUrl = "https://rpc.example";
     let resourceAttempts = 0;
+    const rpcFetch = fundedRpc(async (input, init) => {
+      const body = init?.body ?? (input instanceof Request ? await input.clone().text() : "");
+      const rpc = JSON.parse(String(body)) as { id: string | number; method: string };
+      expect(rpc.method).toBe("getAccountInfo");
+      return Response.json({
+        jsonrpc: "2.0",
+        id: rpc.id,
+        result: {
+          context: { slot: 365_123_456 },
+          value: {
+            data: [mintAccountBase64(), "base64"],
+            executable: false,
+            lamports: 1_461_600,
+            owner: TOKEN_PROGRAM_ADDRESS,
+            rentEpoch: 0,
+            space: 82,
+          },
+        },
+      });
+    });
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const url = input instanceof Request ? input.url : String(input);
-      if (new URL(url).hostname === "rpc.example") {
-        const body = init?.body ?? (input instanceof Request ? await input.clone().text() : "");
-        const rpc = JSON.parse(String(body)) as { id: string | number; method: string };
-        expect(rpc.method).toBe("getAccountInfo");
-        return Response.json({
-          jsonrpc: "2.0",
-          id: rpc.id,
-          result: {
-            context: { slot: 365_123_456 },
-            value: {
-              data: [mintAccountBase64(), "base64"],
-              executable: false,
-              lamports: 1_461_600,
-              owner: TOKEN_PROGRAM_ADDRESS,
-              rentEpoch: 0,
-              space: 82,
-            },
-          },
-        });
-      }
+      if (new URL(url).hostname === "rpc.example") return rpcFetch(input, init);
       resourceAttempts += 1;
       if (resourceAttempts === 1) return Response.json(signInRequired(), { status: 402 });
       if (resourceAttempts === 2) return solanaPaymentRequired();
@@ -971,7 +973,7 @@ describe("Agent Cash marketplace call boundary", () => {
         input: { url: "https://93.184.216.34/weather", method: "GET" },
         account,
         config: getDefaultConfig(),
-        fetchImpl,
+        fetchImpl: fundedRpc(fetchImpl),
       }),
     ).rejects.toThrow(/does not match resource host.*Refusing to sign/);
     expect(signMessage).not.toHaveBeenCalled();
@@ -995,7 +997,7 @@ describe("Agent Cash marketplace call boundary", () => {
           marketplaceHit: apiHit({ ref: "imported-weather" }),
           account: privateKeyToAccount(PRIVATE_KEY),
           config: getDefaultConfig(),
-          fetchImpl,
+          fetchImpl: fundedRpc(fetchImpl),
           lookup: async () => ["93.184.216.34"],
           ledgerPath: join(directory, "ledger.json"),
         }),
@@ -1079,7 +1081,7 @@ describe("Agent Cash marketplace call boundary", () => {
       },
       account: privateKeyToAccount(PRIVATE_KEY),
       config: getDefaultConfig(),
-      fetchImpl,
+      fetchImpl: fundedRpc(fetchImpl),
     });
 
     expect((fetchImpl.mock.calls[0]![0] as Request).url).toBe(
