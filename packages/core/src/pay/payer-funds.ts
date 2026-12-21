@@ -25,25 +25,35 @@ export async function assertPayerFunds(args: {
     ? args.account.solana?.address
     : args.account.address;
   if (configured === undefined || address === undefined) return;
+  args.signal.throwIfAborted();
   const allowPrivateNetwork = args.config.allowPrivateNetwork ?? false;
-  const deadline = AbortSignal.any([args.signal, AbortSignal.timeout(BALANCE_READ_TIMEOUT_MS)]);
-  const balance = await Promise.race([
-    readUsdcBalance({
-      network,
-      configured,
-      address,
-      allowPrivateNetwork,
-      fetchImpl: withDeadlineSignal(
-        args.fetchImpl ?? createPublicFetch({ allowPrivateNetwork }),
-        deadline,
-      ),
-    }).catch(() => undefined),
-    // A custom fetch may ignore its signal, so the deadline also ends the wait here.
-    new Promise<undefined>((resolve) => {
-      if (deadline.aborted) resolve(undefined);
-      else deadline.addEventListener("abort", () => resolve(undefined), { once: true });
-    }),
-  ]);
+  const deadline = new AbortController();
+  const stop = () => deadline.abort();
+  args.signal.addEventListener("abort", stop, { once: true });
+  // A plain timer keeps the process alive; AbortSignal.timeout does not.
+  const timer = setTimeout(stop, BALANCE_READ_TIMEOUT_MS);
+  let balance: bigint | undefined;
+  try {
+    balance = await Promise.race([
+      readUsdcBalance({
+        network,
+        configured,
+        address,
+        allowPrivateNetwork,
+        fetchImpl: withDeadlineSignal(
+          args.fetchImpl ?? createPublicFetch({ allowPrivateNetwork }),
+          deadline.signal,
+        ),
+      }).catch(() => undefined),
+      // A custom fetch may ignore its signal, so the deadline also ends the wait here.
+      new Promise<undefined>((resolve) => {
+        deadline.signal.addEventListener("abort", () => resolve(undefined), { once: true });
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    args.signal.removeEventListener("abort", stop);
+  }
   args.signal.throwIfAborted();
   if (balance === undefined || balance >= args.quote.amountAtomic) return;
   throw new X402Error(
