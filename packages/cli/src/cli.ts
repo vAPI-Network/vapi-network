@@ -7,6 +7,7 @@ import {
   SpendCapExceededError,
   SwarmError,
   TransferError,
+  X402Error,
   getVapiPaths,
   writeJsonAtomic,
 } from "@vapi-network/core";
@@ -575,7 +576,10 @@ export async function runCli(
             ...(error instanceof RouterClientError && error.refill !== undefined
               ? { code: error.code, refill: error.toJSON().refill }
               : {}),
-            ...(error instanceof VapiCallError ? { code: error.code } : {}),
+            ...(error instanceof VapiCallError ||
+            (error instanceof X402Error && error.code === "insufficient_usdc")
+              ? { code: error.code }
+              : {}),
             ...(error instanceof DocsError ? { code: error.code } : {}),
             ...(error instanceof OriginClaimError && error.code !== ""
               ? { code: error.code, ...(error.file === undefined ? {} : { file: error.file }) }

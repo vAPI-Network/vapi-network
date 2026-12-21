@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
+import { fundedRpc } from "../../test/fixtures/funded-rpc.js";
 import {
   AGENT_LINK_REVOKED_MESSAGE,
   agentSecretAccounts,
@@ -183,6 +184,11 @@ async function linkedDeps(
   );
   return { secrets, wallets, wallet: "main", fetchImpl };
 }
+
+const baseRpcOrigin = new URL(getDefaultConfig({}).networks[BASE_MAINNET_CAIP2]!.rpcUrl).origin;
+const payerRpc = fundedRpc(async () => {
+  throw new Error("Unexpected RPC request");
+});
 
 function topupRequired(tierUsd: 1 | 5 | 20 | 50 = 5): Response {
   return new Response(
@@ -675,6 +681,7 @@ describe("routerChat", () => {
       const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
         const request = input instanceof Request ? input : new Request(input, init);
         const url = new URL(request.url);
+        if (url.origin === baseRpcOrigin) return payerRpc(input, init);
         if (url.pathname === "/api/router/top-up/5") {
           if (!request.headers.has("payment-signature")) return topupRequired(5);
           paid++;
@@ -770,6 +777,7 @@ describe("routerChat", () => {
       const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
         const request = input instanceof Request ? input : new Request(input, init);
         const url = new URL(request.url);
+        if (url.origin === baseRpcOrigin) return payerRpc(input, init);
         if (url.pathname === "/api/router/top-up/5") {
           if (!request.headers.has("payment-signature")) return topupRequired(5);
           paid++;
@@ -831,6 +839,7 @@ describe("routerChat", () => {
       let failLater = true;
       const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
         const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.origin === baseRpcOrigin) return payerRpc(input, init);
         const headers = input instanceof Request ? input.headers : new Headers(init?.headers);
         if (url.host === "router.example") {
           if (headers.get("authorization") === `Bearer ${ROUTER_KEY}`)
@@ -928,6 +937,7 @@ describe("routerChat", () => {
     let paid = 0;
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.origin === baseRpcOrigin) return payerRpc(input, init);
       const headers = input instanceof Request ? input.headers : new Headers(init?.headers);
       if (url.host === "router.example") {
         if (++chats === 1) return new Response("Budget has been exceeded", { status: 429 });
@@ -1362,6 +1372,7 @@ describe("routerChat", () => {
       let usageCalls = 0;
       const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
         const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.origin === baseRpcOrigin) return payerRpc(input, init);
         const headers = input instanceof Request ? input.headers : new Headers(init?.headers);
         if (url.host === "router.example") {
           routerCalls += 1;
@@ -1408,6 +1419,7 @@ describe("routerChat", () => {
     let routerCalls = 0;
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.origin === baseRpcOrigin) return payerRpc(input, init);
       const headers = input instanceof Request ? input.headers : new Headers(init?.headers);
       if (url.host === "router.example") {
         routerCalls += 1;
@@ -1459,8 +1471,9 @@ describe("routerChat", () => {
   });
 
   it("audits and rethrows a run-budget-declined refill across bundle boundaries", async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.origin === baseRpcOrigin) return payerRpc(input, init);
       if (url.host === "router.example")
         return new Response("Budget has been exceeded", { status: 429 });
       if (url.pathname === "/api/agents/self/router") {
@@ -1522,8 +1535,9 @@ describe("routerChat", () => {
   });
 
   it("stops a refill at the run budget without retrying or keeping a wallet reservation", async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.origin === baseRpcOrigin) return payerRpc(input, init);
       if (url.host === "router.example")
         return new Response("Budget has been exceeded", { status: 429 });
       if (url.pathname === "/api/agents/self/router") {
@@ -1577,6 +1591,7 @@ describe("routerChat", () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init);
       const url = new URL(request.url);
+      if (url.origin === baseRpcOrigin) return payerRpc(input, init);
       if (url.host === "router.example") {
         routerCalls += 1;
         if (routerCalls === 1) return new Response("Budget has been exceeded", { status: 429 });
@@ -1950,6 +1965,7 @@ describe("buyRouterBalance", () => {
     let paid = 0;
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.origin === baseRpcOrigin) return payerRpc(input, init);
       const headers = input instanceof Request ? input.headers : new Headers(init?.headers);
       calls.push({
         url,
@@ -2004,9 +2020,10 @@ describe("buyRouterBalance", () => {
   });
 
   it("keeps a mismatched Router base key out of the secret store after payment", async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const request = input instanceof Request ? input : new Request(input);
       const url = new URL(request.url);
+      if (url.origin === baseRpcOrigin) return payerRpc(input, init);
       if (url.pathname === "/api/router/top-up/1") {
         return request.headers.has("payment-signature") ? topupAccepted(1) : topupRequired(1);
       }
@@ -2039,6 +2056,7 @@ describe("buyRouterBalance", () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init);
       const url = new URL(request.url);
+      if (url.origin === baseRpcOrigin) return payerRpc(input, init);
       if (url.pathname === "/api/router/top-up/1") {
         return request.headers.has("payment-signature") ? topupAccepted(1) : topupRequired(1);
       }
@@ -2092,6 +2110,24 @@ describe("Router purchase state resolution", () => {
     };
   }
 
+  it("clears a purchase refused for insufficient USDC so it can be retried after funding", async () => {
+    const deps = await linkedDeps(vi.fn());
+    const options = { ...deps, ...refillOptions(deps.wallets) };
+    const transport = purchaseTransport(deps.wallets.home, "key-store", ROUTER_BASE);
+
+    await expect(
+      buyRouterBalance({ ...options, fetchImpl: fundedRpc(transport.fetchImpl, 4_749_999n) }, 5),
+    ).rejects.toMatchObject({ code: "insufficient_usdc" });
+    expect(transport.calls.paid).toBe(0);
+    const wallets = await WalletStore.open(deps.wallets.home);
+    expect(wallets.entry("main")?.routerPendingPurchase).toBeUndefined();
+
+    await expect(
+      buyRouterBalance({ ...options, wallets, fetchImpl: transport.fetchImpl }, 5),
+    ).resolves.toMatchObject({ receipt: { settlement: { outcome: "succeeded" } } });
+    expect(transport.calls.paid).toBe(1);
+  });
+
   it("clears a crash after prepared with no receipt on the next run", async () => {
     const deps = await linkedDeps(vi.fn());
     await deps.wallets.setRouterPendingPurchase("main", pending("prepared"));
@@ -2124,12 +2160,15 @@ describe("Router purchase state resolution", () => {
           new URL(request.url).origin ===
           new URL(getDefaultConfig().networks[BASE_MAINNET_CAIP2]!.rpcUrl).origin
         ) {
-          rpcCalls++;
-          const body = (await request.json()) as {
+          const body = (await request.clone().json()) as {
             id: number;
             method: string;
             params: [{ to: string; data: string }];
           };
+          if (body.params[0].data.startsWith("0x70a08231")) {
+            return transport.fetchImpl(input, init);
+          }
+          rpcCalls++;
           expect(body.method).toBe("eth_call");
           expect(body.params[0].to.toLowerCase()).toBe(record.authorization!.token.toLowerCase());
           expect(body.params[0].data).toContain(record.authorization!.nonce.slice(2));
@@ -2332,6 +2371,10 @@ describe("Router purchase state resolution", () => {
       const barrier = new Promise<void>((resolve) => {
         bothDecided = resolve;
       });
+      const zeroBalanceRpc: typeof fetch = async (input, init) => {
+        const { id } = (await new Request(input, init).json()) as { id: number };
+        return Response.json({ jsonrpc: "2.0", id, result: `0x${"0".repeat(64)}` });
+      };
       const fetchImpl: typeof fetch = async (input, init) => {
         const request = input instanceof Request ? input : new Request(input, init);
         const url = new URL(request.url);
@@ -2361,8 +2404,7 @@ describe("Router purchase state resolution", () => {
         }
         if (url.pathname === "/api/agents/self/router-balance-key")
           return Response.json({ router_key: BALANCE_KEY, router_base_url: ROUTER_BASE });
-        const body = (await request.json()) as { id: number };
-        return Response.json({ jsonrpc: "2.0", id: body.id, result: `0x${"0".repeat(64)}` });
+        return (paid === 0 ? payerRpc : zeroBalanceRpc)(input, init);
       };
       const deps = await linkedDeps(fetchImpl, { routerRefill: { belowUsd, tierUsd: 5 } });
       const other = await WalletStore.open(deps.wallets.home);

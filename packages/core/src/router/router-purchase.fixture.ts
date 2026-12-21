@@ -1,6 +1,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 
+import { fundedRpc } from "../../test/fixtures/funded-rpc.js";
 import { BASE_MAINNET_CAIP2, NETWORKS } from "../pay/networks.js";
 
 /** Real x402 challenge/payment transport; only the follow-up failure is injected. */
@@ -11,11 +12,19 @@ export function purchaseTransport(
   options: { creditNeverAppears?: boolean; noSettlementHeader?: boolean } = {},
 ) {
   const calls = { paid: 0, key: 0, balance: 0 };
+  let awaitingPayment = false;
+  const sweepRpc: typeof fetch = async (input, init) => {
+    // A scheduled ceiling sweep sees zero balances and never sends a transfer.
+    const body = (await new Request(input, init).json()) as { id?: number };
+    return Response.json({ jsonrpc: "2.0", id: body.id, result: `0x${"0".repeat(64)}` });
+  };
+  const payerRpc = fundedRpc(sweepRpc);
   const fetchImpl: typeof fetch = async (input, init) => {
     const request = input instanceof Request ? input : new Request(input, init);
     const url = new URL(request.url);
     if (url.pathname === "/api/router/top-up/5") {
       if (!request.headers.has("payment-signature")) {
+        awaitingPayment = true;
         return Response.json(
           {
             x402Version: 2,
@@ -35,6 +44,7 @@ export function purchaseTransport(
           { status: 402 },
         );
       }
+      awaitingPayment = false;
       calls.paid++;
       if (failure === "receipt") await mkdir(join(home, "receipts.jsonl"));
       if (failure === "audit" || failure === "all") {
@@ -85,9 +95,7 @@ export function purchaseTransport(
             },
           });
     }
-    // A scheduled ceiling sweep sees zero balances and never sends a transfer.
-    const body = (await request.json()) as { id?: number };
-    return Response.json({ jsonrpc: "2.0", id: body.id, result: `0x${"0".repeat(64)}` });
+    return (awaitingPayment ? payerRpc : sweepRpc)(request);
   };
   return { fetchImpl, calls };
 }

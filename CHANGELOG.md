@@ -14,6 +14,7 @@ sentence under it is the summary shown on the
 
 ### Fixed
 
+- `vapi pay`, `vapi router buy`, local `call.pay` and `router.buy`, and the SDK check the paying account's USDC balance before signing. An account that holds too little gets `insufficient_usdc` with the price, its balance and its address, and nothing is signed. Before, the same case ended in `settlement_unknown`.
 - `vapi task search --open`, local `tasks.search` and SDK `searchTasks` now request open tasks before pagination. Pass `nextCursor` as `--cursor` in the CLI or `cursor` in MCP and the SDK to read the next page.
 
 ## 0.22.1 - 2026-12-16

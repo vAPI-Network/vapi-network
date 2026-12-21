@@ -460,6 +460,35 @@ describe("runAgent", () => {
     });
   });
 
+  it("tells the model an unfunded payment was refused before signing", async () => {
+    const deps = await agentDeps([
+      toolReply("search", "call_search", { query: "weather", network: null }),
+      toolReply("pay", "call_pay", { ref: "weather", body: null, max_usd: 0.05 }),
+      toolReply("finish", "finish", { answer: "The account needs USDC." }),
+    ]);
+    const chat = vi.spyOn(deps, "chat");
+    deps.search = vi
+      .fn()
+      .mockResolvedValue([
+        { ref: "weather", name: "Weather", priceUsd: 0.01, verification: "verified" },
+      ]);
+    deps.inspect = vi.fn().mockResolvedValue(inspected({ price: "$0.01" }));
+    const reason = "This payment needs $0.01 USDC, but account main holds $0. Nothing was signed.";
+    deps.pay = vi
+      .fn()
+      .mockRejectedValue(
+        Object.assign(new Error(reason), { name: "VapiCallError", code: "insufficient_usdc" }),
+      );
+
+    const result = await runAgent("Get the weather", deps);
+
+    expect(result.answer).toBe("The account needs USDC.");
+    const reply = chat.mock.calls
+      .at(-1)![0]
+      .messages.find((message) => message.role === "tool" && message.tool_call_id === "pay");
+    expect(reply?.content).toContain(JSON.stringify({ status: "insufficient_usdc", reason }));
+  });
+
   it("stops after settlement becomes uncertain and does not attempt the payment again", async () => {
     const events: AgentEvent[] = [];
     const receiptId = "11111111-2222-4333-8444-555555555555";

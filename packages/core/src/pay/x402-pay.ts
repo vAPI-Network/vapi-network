@@ -11,6 +11,7 @@ import { areSamePaymentNetwork, explorerTransactionUrl, formatUsdc } from "./net
 import { appendReceipt, parseReceipt, type Receipt } from "./receipts.js";
 import type { PaymentWarning } from "./payment-warning.js";
 import { RunBudgetError, type RunBudget } from "./run-budget.js";
+import { assertPayerFunds } from "./payer-funds.js";
 import { SpendCapExceededError } from "./spend-cap-exceeded.js";
 import { releaseSpend, reserveSpend, SpendCapError } from "./spend-policy.js";
 import { VAPI_CLIENT_VERSION } from "../support-report.js";
@@ -377,7 +378,7 @@ export async function completeX402Payment<T = undefined>(
         }),
   };
   let reservationId: string | undefined;
-  let reservedOn: string | undefined;
+  let reservedOn: string;
   if (args.runBudget === undefined) {
     try {
       if (args.taskFunding) reservationId = args.paymentId ?? randomUUID();
@@ -424,6 +425,28 @@ export async function completeX402Payment<T = undefined>(
     }
   }
 
+  // A payment this account cannot cover stops here, before any signature. Once
+  // signed, a refused payment can only be reported as settlement_unknown.
+  const fundsStarted = performance.now();
+  try {
+    await assertPayerFunds({
+      account: args.account,
+      quote,
+      config: args.config,
+      signal: args.challenge.request.signal,
+      ...(args.wallet === undefined ? {} : { wallet: args.wallet }),
+      ...(args.fetchImpl === undefined ? {} : { fetchImpl: args.fetchImpl }),
+    });
+  } catch (error) {
+    if (await releaseUnsentReservation(args, quote.amountAtomic, reservationId, reservedOn)) {
+      if (reservationId !== undefined) args.runBudget?.release(reservationId);
+      await args.taskFunding?.onUnsent?.();
+    }
+    throw error;
+  }
+  // The authorization window starts when it is signed, not before the balance read.
+  const fundsMs = performance.now() - fundsStarted;
+
   const signStarted = nowMs();
   let payment: Awaited<ReturnType<typeof buildCompatibleX402Payment>>;
   let authorizationProduced = false;
@@ -447,7 +470,9 @@ export async function completeX402Payment<T = undefined>(
         createPublicFetch({
           allowPrivateNetwork: args.config.allowPrivateNetwork ?? false,
         }),
-      ...(args.now === undefined ? {} : { nowSeconds: Math.floor(args.now.getTime() / 1_000) }),
+      ...(args.now === undefined
+        ? {}
+        : { nowSeconds: Math.floor((args.now.getTime() + fundsMs) / 1_000) }),
       ...(args.allowanceExpiresAt === undefined
         ? {}
         : { maximumValidBeforeSeconds: Math.floor(args.allowanceExpiresAt.getTime() / 1_000) }),
@@ -468,8 +493,7 @@ export async function completeX402Payment<T = undefined>(
     if (
       (args.runBudget !== undefined || args.taskFunding !== undefined) &&
       !authorizationProduced &&
-      reservationId !== undefined &&
-      reservedOn !== undefined
+      reservationId !== undefined
     ) {
       const released = await releaseUnsentReservation(
         args,
@@ -649,7 +673,7 @@ function assertAllowanceCurrent(now: Date, expiresAt: Date | undefined): void {
 async function releaseUnsentReservation(
   args: { ledgerPath?: string; wallet?: WalletName; now?: Date },
   amountAtomic: bigint,
-  reservationId: string,
+  reservationId: string | undefined,
   reservedOn: string,
 ): Promise<boolean> {
   try {
@@ -658,7 +682,7 @@ async function releaseUnsentReservation(
       ledgerPath: args.ledgerPath ?? getVapiPaths().ledger,
       now: args.now,
       ...(args.wallet === undefined ? {} : { wallet: args.wallet }),
-      reservationId,
+      ...(reservationId === undefined ? {} : { reservationId }),
     });
     return true;
   } catch {

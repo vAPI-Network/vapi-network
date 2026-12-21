@@ -667,6 +667,15 @@ export async function runAgent(task: string, deps: RunAgentDeps): Promise<RunAge
             ? { ...outcome, fatalDetail: spendBudgetReason }
             : outcome;
         }
+        // Nothing was signed. Tell the model why, so it does not retry an empty account.
+        if (
+          hasErrorCode(error.paymentError, "insufficient_usdc") &&
+          error.paymentError instanceof Error
+        ) {
+          return {
+            output: { status: "insufficient_usdc", reason: error.paymentError.message },
+          };
+        }
         return { output: shortToolError(call.name, error.paymentError) };
       }
       return { output: shortToolError(call.name, error) };

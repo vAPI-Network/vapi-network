@@ -87,6 +87,10 @@ Pay JSON results include zero to four `hints`. A successful response points to
 the saved receipt; a non-2xx result can suggest inspecting the request contract.
 These hints do not appear in the human payment output.
 
+When the paying account holds less USDC than the price, `vapi pay` exits `1` with
+code `insufficient_usdc` before signing. The message names the price, the balance
+and the address to fund. If the balance cannot be read, the payment goes on.
+
 Spend-cap refusals exit `1` with code `spend_cap_exceeded` before signing.
 JSON output includes the cap, attempted amount, limit and guidance for raising
 the limit when available. Amounts are decimal USD strings; `spentUsd` and

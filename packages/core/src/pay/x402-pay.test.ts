@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
+import { fundedRpc } from "../../test/fixtures/funded-rpc.js";
 import { readAuditLog } from "../audit.js";
 import { drainCeilingSweeps } from "./ceiling.js";
 import { getDefaultConfig } from "../config.js";
@@ -53,6 +54,22 @@ function exactOffer(network: string, amount = "2500") {
       network === ARC_TESTNET_CAIP2
         ? { name: "USDC", version: "2" }
         : { name: "USD Coin", version: "2" },
+  };
+}
+
+function solanaExactOffer() {
+  return {
+    scheme: "exact",
+    network: X402_SOLANA_MAINNET_CAIP2,
+    amount: "2500",
+    asset: SOLANA_MAINNET_USDC,
+    payTo: "11111111111111111111111111111111",
+    maxTimeoutSeconds: 60,
+    extra: {
+      feePayer: "SysvarRent111111111111111111111111111111111",
+      recentBlockhash: "11111111111111111111111111111111",
+      lastValidBlockHeight: "365123999",
+    },
   };
 }
 
@@ -112,6 +129,7 @@ describe("payment and task pre-sign journals", () => {
         waitFor: async <T>(operation: Promise<T>) => await operation,
       }));
       const result = completeX402Payment({
+        fetchImpl: fundedRpc(vi.fn<typeof fetch>()),
         challenge: {
           request: new Request("https://vendor.example/paid"),
           response: paymentRequired(),
@@ -170,6 +188,139 @@ describe("payment and task pre-sign journals", () => {
 });
 
 describe("payRequest", () => {
+  it.each(["Base", "Solana"])("refuses insufficient USDC on %s before signing", async (network) => {
+    const localPaths = await paths();
+    const config = getDefaultConfig({});
+    const evm = privateKeyToAccount(PRIVATE_KEY);
+    const solana =
+      network === "Solana"
+        ? await createKeyPairSignerFromPrivateKeyBytes(new Uint8Array(32).fill(7))
+        : undefined;
+    if (solana) {
+      config.networks[SOLANA_MAINNET_CAIP2] = {
+        rpcUrl: "https://rpc.example",
+        usdc: SOLANA_MAINNET_USDC,
+      };
+    }
+    const signTransactions = solana && vi.fn(solana.signTransactions);
+    const account =
+      solana && signTransactions
+        ? Object.assign(evm, { solana: { ...solana, signTransactions } })
+        : evm;
+    const signTypedData = vi.spyOn(account, "signTypedData");
+    const vendor = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(paymentRequired(solana ? [solanaExactOffer()] : undefined));
+    const error = payRequest({
+      url: "https://vendor.example/paid",
+      init: { method: "GET" },
+      account,
+      wallet: "main",
+      caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
+      config,
+      fetchImpl: fundedRpc(vendor, 2_000n),
+      paths: localPaths,
+      now: NOW,
+      lookup: async () => ["93.184.216.34"],
+    });
+
+    await expect(error).rejects.toMatchObject({ code: "insufficient_usdc" });
+    await expect(error).rejects.toThrow("$0.0025 USDC");
+    await expect(error).rejects.toThrow("holds $0.002");
+    await expect(error).rejects.toThrow(solana?.address ?? account.address);
+    expect(signTypedData).not.toHaveBeenCalled();
+    if (signTransactions) expect(signTransactions).not.toHaveBeenCalled();
+    expect(vendor).toHaveBeenCalledOnce();
+    expect((vendor.mock.calls[0]![0] as Request).headers.has("payment-signature")).toBe(false);
+    await expect(readSpendLedger(localPaths.ledgerPath, NOW, "main")).resolves.toMatchObject({
+      spentAtomic: "0",
+    });
+    const receipts = await readReceipts(localPaths.receiptsPath);
+    expect(receipts).toMatchObject([
+      { outcome: "failed_request", error: { code: "insufficient_usdc" } },
+    ]);
+    expect(receipts[0]).not.toHaveProperty("payer");
+    expect(receipts[0]).not.toHaveProperty("authorization");
+  });
+
+  it.each(["exact balance", "RPC error", "RPC that never answers"])(
+    "pays with %s",
+    async (scenario) => {
+      const localPaths = await paths();
+      const config = getDefaultConfig({});
+      const rpcUrl = config.networks[BASE_MAINNET_CAIP2]!.rpcUrl;
+      const vendor = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(paymentRequired())
+        .mockResolvedValueOnce(paidResponse());
+      const rpc = vi.fn<typeof fetch>(async (input, init) => {
+        const request = input instanceof Request ? input.clone() : new Request(input, init);
+        const { id } = (await request.json()) as { id: number };
+        return Response.json({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32601, message: "RPC method unavailable" },
+        });
+      });
+      const fetchImpl: typeof fetch =
+        scenario === "exact balance"
+          ? fundedRpc(vendor, 2_500n)
+          : (input, init) => {
+              const url = input instanceof Request ? input.url : String(input);
+              if (new URL(url).href !== new URL(rpcUrl).href) return vendor(input, init);
+              // This transport ignores its abort signal, so only the deadline can end the wait.
+              return scenario === "RPC error" ? rpc(input, init) : new Promise<Response>(() => {});
+            };
+
+      await expect(
+        payRequest({
+          url: "https://vendor.example/paid",
+          init: { method: "GET" },
+          account: privateKeyToAccount(PRIVATE_KEY),
+          wallet: "main",
+          caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
+          config,
+          fetchImpl,
+          paths: localPaths,
+          now: NOW,
+          lookup: async () => ["93.184.216.34"],
+        }),
+      ).resolves.toMatchObject({ receipt: { outcome: "paid" } });
+
+      expect(vendor).toHaveBeenCalledTimes(2);
+      expect((vendor.mock.calls[1]![0] as Request).headers.has("payment-signature")).toBe(true);
+      if (scenario === "RPC error") {
+        expect(rpc).toHaveBeenCalledOnce();
+        const [input, init] = rpc.mock.calls[0]!;
+        await expect(new Request(input, init).json()).resolves.toMatchObject({
+          method: "eth_call",
+          params: [{ data: expect.stringMatching(/^0x70a08231/) }, "latest"],
+        });
+      }
+    },
+  );
+
+  it("reports the spend cap, not the balance, when both would refuse", async () => {
+    const localPaths = await paths();
+    const vendor = vi.fn<typeof fetch>().mockResolvedValueOnce(paymentRequired());
+    // Without fundedRpc a balance read would reach this mock and be counted.
+    await expect(
+      payRequest({
+        url: "https://vendor.example/paid",
+        init: { method: "GET" },
+        account: privateKeyToAccount(PRIVATE_KEY),
+        wallet: "main",
+        caps: { perCallAtomic: "1000", perDayAtomic: "10000" },
+        config: getDefaultConfig({}),
+        fetchImpl: vendor,
+        paths: localPaths,
+        now: NOW,
+        lookup: async () => ["93.184.216.34"],
+      }),
+    ).rejects.toMatchObject({ code: "spend_cap_exceeded", cap: "per_call" });
+    expect(vendor).toHaveBeenCalledOnce();
+  });
+
   it("reports an expired allowance in runtime-neutral terms before sending a request", async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     await expect(
@@ -180,7 +331,7 @@ describe("payRequest", () => {
         wallet: "main",
         caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
         config: getDefaultConfig({}),
-        fetchImpl,
+        fetchImpl: fundedRpc(fetchImpl),
         now: NOW,
         allowanceExpiresAt: NOW,
       }),
@@ -210,7 +361,7 @@ describe("payRequest", () => {
       wallet: "main",
       caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
       config: getDefaultConfig(),
-      fetchImpl,
+      fetchImpl: fundedRpc(fetchImpl),
       paths: localPaths,
       now: NOW,
       nowMs: () => {
@@ -248,7 +399,7 @@ describe("payRequest", () => {
       wallet: "main",
       caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
       config: getDefaultConfig(),
-      fetchImpl,
+      fetchImpl: fundedRpc(fetchImpl),
       paths: localPaths,
       now: NOW,
       nowMs: () => {
@@ -282,7 +433,7 @@ describe("payRequest", () => {
         source: "",
         caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
         config: getDefaultConfig(),
-        fetchImpl,
+        fetchImpl: fundedRpc(fetchImpl),
         paths: localPaths,
         now: NOW,
         lookup: async () => ["93.184.216.34"],
@@ -307,7 +458,7 @@ describe("payRequest", () => {
       wallet: "main",
       caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
       config: getDefaultConfig(),
-      fetchImpl,
+      fetchImpl: fundedRpc(fetchImpl),
       paths: localPaths,
       now: NOW,
       nowMs: () => (settled ? NaN : 0),
@@ -340,7 +491,7 @@ describe("payRequest", () => {
       wallet: "main",
       caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
       config: getDefaultConfig(),
-      fetchImpl,
+      fetchImpl: fundedRpc(fetchImpl),
       paths: localPaths,
       now: NOW,
       lookup: async () => ["93.184.216.34"],
@@ -369,7 +520,7 @@ describe("payRequest", () => {
         wallet: "main",
         caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
         config: getDefaultConfig(),
-        fetchImpl,
+        fetchImpl: fundedRpc(fetchImpl),
         paths: localPaths,
         now: NOW,
         lookup: async () => ["93.184.216.34"],
@@ -393,6 +544,7 @@ describe("payRequest", () => {
     const paid = paidResponse();
 
     const result = await completeX402Payment({
+      fetchImpl: fundedRpc(vi.fn<typeof fetch>()),
       challenge: {
         response: paymentRequired(),
         request: challengeRequest,
@@ -432,6 +584,7 @@ describe("payRequest", () => {
     let signature = "";
 
     const result = await completeX402Payment({
+      fetchImpl: fundedRpc(vi.fn<typeof fetch>()),
       challenge: {
         response: paymentRequired(),
         request: new Request("https://vendor.example/paid"),
@@ -504,7 +657,7 @@ describe("payRequest", () => {
         wallet: "main",
         caps: { perCallAtomic: "2499", perDayAtomic: "10000" },
         config,
-        fetchImpl,
+        fetchImpl: fundedRpc(fetchImpl),
         paths: localPaths,
         now: NOW,
         lookup: async () => ["93.184.216.34"],
@@ -556,7 +709,7 @@ describe("payRequest", () => {
         wallet: "main",
         caps,
         config: getDefaultConfig(),
-        fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(paymentRequired()),
+        fetchImpl: fundedRpc(vi.fn<typeof fetch>().mockResolvedValue(paymentRequired())),
         paths: localPaths,
         now: NOW,
         lookup: async () => ["93.184.216.34"],
@@ -596,7 +749,7 @@ describe("payRequest", () => {
       wallet: "main",
       caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
       config: getDefaultConfig(),
-      fetchImpl,
+      fetchImpl: fundedRpc(fetchImpl),
       paths: localPaths,
       now: NOW,
       lookup: async () => ["93.184.216.34"],
@@ -635,7 +788,7 @@ describe("payRequest", () => {
       wallet: "main",
       caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
       config: getDefaultConfig(),
-      fetchImpl,
+      fetchImpl: fundedRpc(fetchImpl),
       paths: localPaths,
       now: NOW,
       lookup: async () => ["93.184.216.34"],
@@ -684,7 +837,7 @@ describe("payRequest", () => {
       wallet: "main",
       caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
       config: getDefaultConfig(),
-      fetchImpl,
+      fetchImpl: fundedRpc(fetchImpl),
       paths: localPaths,
       now: NOW,
       lookup: async () => ["93.184.216.34"],
@@ -716,7 +869,7 @@ describe("payRequest", () => {
         wallet: "main",
         caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
         config: getDefaultConfig(),
-        fetchImpl,
+        fetchImpl: fundedRpc(fetchImpl),
         paths: localPaths,
         maxAtomic: 2499n,
         now: NOW,
@@ -748,6 +901,7 @@ describe("payRequest", () => {
 
     await expect(
       completeX402Payment({
+        fetchImpl: fundedRpc(vi.fn<typeof fetch>()),
         challenge: {
           response: paymentRequired(),
           request: new Request("https://vendor.example/paid"),
@@ -863,6 +1017,7 @@ describe("payRequest", () => {
 
     await expect(
       completeX402Payment({
+        fetchImpl: fundedRpc(vi.fn<typeof fetch>()),
         challenge: {
           response: paymentRequired(),
           request: new Request("https://vendor.example/paid"),
@@ -923,7 +1078,7 @@ describe("payRequest", () => {
       wallet: "main",
       caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
       config,
-      fetchImpl,
+      fetchImpl: fundedRpc(fetchImpl),
       paths: localPaths,
       preferNetworks: [ARC_TESTNET_CAIP2, BASE_MAINNET_CAIP2],
       now: NOW,
@@ -958,7 +1113,7 @@ describe("payRequest", () => {
       wallet: "main",
       caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
       config: getDefaultConfig(),
-      fetchImpl,
+      fetchImpl: fundedRpc(fetchImpl),
       paths: localPaths,
       now: NOW,
       lookup: async () => ["93.184.216.34"],
@@ -988,7 +1143,7 @@ describe("payRequest", () => {
       wallet: "main",
       caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
       config: getDefaultConfig(),
-      fetchImpl: settlementFetch,
+      fetchImpl: fundedRpc(settlementFetch),
       paths: settlementPaths,
       now: NOW,
       lookup: async () => ["93.184.216.34"],
@@ -1017,7 +1172,7 @@ describe("payRequest", () => {
         wallet: "main",
         caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
         config: getDefaultConfig(),
-        fetchImpl,
+        fetchImpl: fundedRpc(fetchImpl),
         paths: localPaths,
         now: NOW,
         lookup: async () => ["93.184.216.34"],
@@ -1047,7 +1202,7 @@ describe("payRequest", () => {
         wallet: "main",
         caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
         config: getDefaultConfig(),
-        fetchImpl,
+        fetchImpl: fundedRpc(fetchImpl),
         paths: localPaths,
         now: NOW,
         lookup: async () => ["93.184.216.34"],
@@ -1086,7 +1241,7 @@ describe("payRequest", () => {
         wallet: "main",
         caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
         config: getDefaultConfig(),
-        fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(paymentRequired()),
+        fetchImpl: fundedRpc(vi.fn<typeof fetch>().mockResolvedValue(paymentRequired())),
         paths: localPaths,
         now: NOW,
         lookup: async () => ["93.184.216.34"],
@@ -1134,7 +1289,7 @@ describe("payRequest", () => {
         wallet: "main",
         caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
         config: getDefaultConfig(),
-        fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(paymentRequired()),
+        fetchImpl: fundedRpc(vi.fn<typeof fetch>().mockResolvedValue(paymentRequired())),
         paths: localPaths,
         now: NOW,
         lookup: async () => ["93.184.216.34"],
@@ -1182,7 +1337,7 @@ describe("payRequest", () => {
         wallet: "main",
         caps: { perCallAtomic: "2499", perDayAtomic: "10000" },
         config: getDefaultConfig(),
-        fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(paymentRequired()),
+        fetchImpl: fundedRpc(vi.fn<typeof fetch>().mockResolvedValue(paymentRequired())),
         paths: localPaths,
         now: NOW,
         lookup: async () => ["93.184.216.34"],
@@ -1223,7 +1378,7 @@ describe("payRequest", () => {
         wallet: "main",
         caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
         config,
-        fetchImpl,
+        fetchImpl: fundedRpc(fetchImpl),
         paths: localPaths,
         now: NOW,
         lookup: async () => ["93.184.216.34"],
@@ -1251,20 +1406,27 @@ describe("payRequest", () => {
       rpcUrl: "https://rpc.example",
       usdc: SOLANA_MAINNET_USDC,
     };
-    const solanaOffer = {
-      scheme: "exact",
-      network: X402_SOLANA_MAINNET_CAIP2,
-      amount: "2500",
-      asset: SOLANA_MAINNET_USDC,
-      payTo: "11111111111111111111111111111111",
-      maxTimeoutSeconds: 60,
-      extra: {
-        feePayer: "SysvarRent111111111111111111111111111111111",
-        recentBlockhash: "11111111111111111111111111111111",
-        lastValidBlockHeight: "365123999",
-      },
-    };
+    const solanaOffer = solanaExactOffer();
     let signedTransaction = "";
+    const rpcFetch = fundedRpc(async (input, init) => {
+      const request = new Request(input, init);
+      const rpc = (await request.clone().json()) as { id: string | number };
+      return Response.json({
+        jsonrpc: "2.0",
+        id: rpc.id,
+        result: {
+          context: { apiVersion: "3.0.6", slot: 365_123_456 },
+          value: {
+            data: [solanaMintAccountBase64(), "base64"],
+            executable: false,
+            lamports: 1_461_600,
+            owner: TOKEN_PROGRAM_ADDRESS,
+            rentEpoch: 0,
+            space: 82,
+          },
+        },
+      });
+    });
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init);
       if (
@@ -1273,24 +1435,7 @@ describe("payRequest", () => {
       ) {
         return paymentRequired([solanaOffer]);
       }
-      if (request.url === "https://rpc.example/") {
-        const rpc = (await request.clone().json()) as { id: string | number };
-        return Response.json({
-          jsonrpc: "2.0",
-          id: rpc.id,
-          result: {
-            context: { apiVersion: "3.0.6", slot: 365_123_456 },
-            value: {
-              data: [solanaMintAccountBase64(), "base64"],
-              executable: false,
-              lamports: 1_461_600,
-              owner: TOKEN_PROGRAM_ADDRESS,
-              rentEpoch: 0,
-              space: 82,
-            },
-          },
-        });
-      }
+      if (request.url === "https://rpc.example/") return rpcFetch(input, init);
       const envelope = JSON.parse(
         Buffer.from(request.headers.get("payment-signature")!, "base64").toString("utf8"),
       ) as { payload: { transaction: string } };
@@ -1345,7 +1490,7 @@ describe("payRequest", () => {
         wallet: "main",
         caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
         config: getDefaultConfig(),
-        fetchImpl,
+        fetchImpl: fundedRpc(fetchImpl),
         paths: localPaths,
         now: NOW,
         lookup: async () => ["93.184.216.34"],
@@ -1371,7 +1516,7 @@ describe("payRequest", () => {
       wallet: "main",
       caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
       config: getDefaultConfig(),
-      fetchImpl,
+      fetchImpl: fundedRpc(fetchImpl),
       paths: localPaths,
       now: NOW,
       lookup: async () => ["93.184.216.34"],
@@ -1400,7 +1545,7 @@ describe("payRequest", () => {
       wallet: "main",
       caps: { perCallAtomic: "10000", perDayAtomic: "10000" },
       config: getDefaultConfig(),
-      fetchImpl: successFetch,
+      fetchImpl: fundedRpc(successFetch),
       paths: successPaths,
       now: NOW,
       lookup: async () => ["93.184.216.34"],
@@ -1417,7 +1562,7 @@ describe("payRequest", () => {
         wallet: "main",
         caps: { perCallAtomic: "2499", perDayAtomic: "10000" },
         config: getDefaultConfig(),
-        fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(paymentRequired()),
+        fetchImpl: fundedRpc(vi.fn<typeof fetch>().mockResolvedValue(paymentRequired())),
         paths: errorPaths,
         now: NOW,
         lookup: async () => ["93.184.216.34"],

@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { privateKeyToAccount } from "viem/accounts";
+
+import { fundedRpc } from "../../test/fixtures/funded-rpc.js";
 import { getDefaultConfig } from "../config.js";
 import { readSpendLedger, reserveSpend } from "../pay/spend-policy.js";
 import { EIP3009_AUTHORIZATION_TYPES } from "../pay/x402.js";
@@ -133,7 +135,7 @@ async function fixture(
     config,
     now: () => NOW,
     unlock: vi.fn(async () => account),
-    fetchImpl,
+    fetchImpl: fundedRpc(fetchImpl),
     lookup: async () => ["93.184.216.34"],
   };
   const legacyInput = {

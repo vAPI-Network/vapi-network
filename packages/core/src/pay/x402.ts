@@ -175,7 +175,8 @@ export type X402SettlementOutcome = "succeeded" | "rejected" | "unknown";
 
 export class X402Error extends Error {
   constructor(
-    public readonly code: "invalid_challenge" | "unsupported_challenge" | "max_price_exceeded",
+    public readonly code:
+      "invalid_challenge" | "unsupported_challenge" | "max_price_exceeded" | "insufficient_usdc",
     message: string,
     options?: ErrorOptions,
   ) {
