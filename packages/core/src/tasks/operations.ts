@@ -107,16 +107,18 @@ import type { SpendCaps } from "../config.js";
 import type { WalletName } from "../wallet/wallet-name.js";
 export async function searchTasks(
   context: TaskOperationContext,
-  input: Pick<BoardQuery, "type" | "tab" | "limit"> & { open?: boolean; min?: bigint },
+  input: Pick<BoardQuery, "type" | "tab" | "limit" | "cursor"> & { open?: boolean; min?: bigint },
 ) {
   const board = await taskRequest(
     "search",
     "board",
     () =>
       context.client.board({
+        ...(input.open ? { status: "open" } : {}),
         ...(input.type === undefined ? {} : { type: input.type }),
         ...(input.tab ? { tab: input.tab } : {}),
         ...(input.limit === undefined ? {} : { limit: input.limit }),
+        ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
       }),
     context,
   );

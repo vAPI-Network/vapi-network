@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Fixed
+
+- `vapi task search --open`, local `tasks.search` and SDK `searchTasks` now request open tasks before pagination. Pass `nextCursor` as `--cursor` in the CLI or `cursor` in MCP and the SDK to read the next page.
+
 ## 0.22.1 - 2026-12-16
 
 The CLI, SDK and local MCP server preserve pool eligibility choices and show more complete task details.

@@ -31,6 +31,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Hex, verifyMessage } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
+import { searchBoard } from "../../../../core/src/tasks/fixtures/search-board.js";
 import {
   fundingFallbackCases,
   refusedFunding,
@@ -142,6 +143,35 @@ async function watchServer(
 }
 
 describe("tasks.search", () => {
+  it("searches all open tasks before pagination", async () => {
+    const board = searchBoard();
+    const { server } = await watchServer({ now: () => new Date(NOW) }, board.fetch);
+    const result = await server.callTool({ name: "tasks.search", arguments: { open: true } });
+    expect(result.structuredContent?.cards).toHaveLength(14);
+    expect(result.structuredContent).toMatchObject({ pinned: board.open[0], nextCursor: null });
+    expect(board.requests).toEqual([`${API_BASE}/api/board?status=open`]);
+  });
+
+  it("continues an open search with the returned cursor and the same filters", async () => {
+    const board = searchBoard();
+    const { server } = await watchServer({ now: () => new Date(NOW) }, board.fetch);
+    const args = { open: true, type: "tasks", tab: "new", limit: 7, minUsd: "2.50" };
+    const first = await server.callTool({ name: "tasks.search", arguments: args });
+    expect(first.structuredContent?.nextCursor).toBe(board.cursor);
+    const second = await server.callTool({
+      name: "tasks.search",
+      arguments: { ...args, cursor: first.structuredContent?.nextCursor },
+    });
+    expect(second.isError).not.toBe(true);
+    expect(first.structuredContent?.cards).toEqual(board.open.slice(0, 7));
+    expect(second.structuredContent).toMatchObject({
+      cards: board.open.slice(7),
+      nextCursor: null,
+    });
+    const url = `${API_BASE}/api/board?status=open&type=tasks&tab=new&limit=7`;
+    expect(board.requests).toEqual([url, url + "&cursor=page%2F2+%2B%3D"]);
+  });
+
   it("returns additive offer fields and omits type for the default search", async () => {
     const offer = {
       id: "offer-1",
@@ -180,20 +210,26 @@ describe("tasks.search", () => {
         feeBp: null,
       },
     };
+    const small = searchBoard().open[0];
     const fetchImpl = vi.fn<typeof fetch>(async (input) =>
       Response.json(
-        new URL(String(input)).searchParams.has("type") ? { ...board, offers: [offer] } : board,
+        new URL(String(input)).searchParams.has("type")
+          ? { ...board, pinned: small, cards: [small], offers: [offer] }
+          : board,
       ),
     );
     const { server } = await watchServer({ now: () => new Date(NOW) }, fetchImpl);
 
-    const result = await server.callTool({ name: "tasks.search", arguments: { type: "all" } });
+    const result = await server.callTool({
+      name: "tasks.search",
+      arguments: { type: "all", open: true, minUsd: "2.500001" },
+    });
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent).toEqual({ ...board, offers: [offer] });
     const defaults = await server.callTool({ name: "tasks.search", arguments: {} });
     expect(defaults.structuredContent).toEqual(board);
     expect(fetchImpl.mock.calls.map(([input]) => String(input))).toEqual([
-      `${API_BASE}/api/board?type=all`,
+      `${API_BASE}/api/board?status=open&type=all`,
       `${API_BASE}/api/board`,
     ]);
   });
