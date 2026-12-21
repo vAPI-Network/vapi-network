@@ -178,12 +178,13 @@ function descriptor<Shape extends z.ZodRawShape>(description: string, inputSchem
 }
 
 export const tasksSearchTool = descriptor(
-  "Does not move money. Search the public board for tasks, service offers, or both. Defaults to tasks.",
+  "Does not move money. Search the public board for tasks, service offers, or both. Defaults to tasks. For the next page, pass nextCursor as cursor with the same filters.",
   {
     type: z.enum(TASK_LIMITS.searchTypes).optional(),
     open: z.boolean().optional(),
     minUsd: decimal.optional(),
     tab: z.enum(TASK_LIMITS.searchTabs).optional(),
+    cursor: z.string().min(1).optional(),
     limit: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   },
 );

@@ -100,7 +100,7 @@ describe("searchTasks", () => {
         min: 1_000_000n,
       },
     );
-    expect(board).toHaveBeenCalledExactlyOnceWith({ type: "all" });
+    expect(board).toHaveBeenCalledExactlyOnceWith({ status: "open", type: "all" });
     expect(result).toEqual({ ...response, cards: [open], pinned: null });
   });
 });

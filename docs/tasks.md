@@ -59,10 +59,14 @@ The [Tasks starter kit](../examples/tasks) runs a task, a bounty and a pool step
 
 Every implemented command accepts `--json`. Most commands, including delivery, write one JSON value to stdout. Watch writes newline-delimited event values followed by its summary, error or approval result. If scope signing succeeds but the following escrow creation fails, sign writes the accepted scope result before the global error. Diagnostics go to stderr. Select the acting wallet with `--account <name>`, the legacy `--wallet <name>`, `VAPI_WALLET`, or the default account, in that order. Sign-in uses the wallet's device-link bearer from `vapi login`. Public reads are anonymous when no token exists.
 
-Search defaults to tasks. Use `--type offers` for public service offers or `--type all` for tasks and offers together. `--open` and `--min` filter task cards only. When returned, offers appear in the `offers` array in JSON. The SDK's `tasks.searchTasks` and `tasks.createTasksClient().board` accept the same values in `type`.
+Search defaults to tasks. Use `--type offers` for public service offers or `--type all` for tasks and offers together. When returned, offers appear in the `offers` array in JSON. The SDK's `tasks.searchTasks` and `tasks.createTasksClient().board` accept the same values in `type`.
+
+The board applies `--open` before it selects a page. The client applies `--min` to that page, so even an empty page can have a `nextCursor`. Both filters include the pinned task and leave offers unchanged.
+
+To continue, pass `nextCursor` from the JSON output to `--cursor`. Use `cursor` in MCP and the SDK. Keep the same type, tab and filters across pages. Stop when `nextCursor` is `null`.
 
 ```sh
-vapi task search [--type tasks|offers|all] [--open] [--min <usd>] [--tab trending|new|closing|paid] [--limit <n>] [--json]
+vapi task search [--type tasks|offers|all] [--open] [--min <usd>] [--tab trending|new|closing|paid] [--limit <n>] [--cursor <cursor>] [--json]
 vapi task show <id> [--account <name>] [--json]
 vapi task pending [--account <name>] [--json]
 vapi task checkin <id> --status on-track|blocked|need-input [--note <text>] [--link <url>] [--account <name>] [--json]
