@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+## 0.22.2 - 2026-12-21
+
+The CLI, SDK and local MCP server refuse a payment the account cannot cover before signing, and open task searches return complete pages.
+
 ### Fixed
 
 - `vapi pay`, `vapi router buy`, local `call.pay` and `router.buy`, and the SDK check the paying account's USDC balance before signing. An account that holds too little gets `insufficient_usdc` with the price, its balance and its address, and nothing is signed. Before, the same case ended in `settlement_unknown`.
