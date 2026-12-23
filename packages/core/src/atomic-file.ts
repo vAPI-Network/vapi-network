@@ -104,7 +104,7 @@ export async function withFileLock<T>(
       ...options,
       lockedMessage:
         options.lockedMessage ??
-        `Timed out waiting for the file lock at ${lockPath}. Remove it only when no vAPI command is running.`,
+        `Timed out waiting for the file lock at ${lockPath}. Remove it and its .stale.* files only when no vAPI command is running.`,
     },
   };
   const { legacyStaleAfterMs } = options;
@@ -125,14 +125,18 @@ export async function withFileLock<T>(
       await atomicFileTestHooks?.beforeLockAttempt?.(lockPath);
       try {
         const candidate = await open(lockPath, "wx", 0o600);
+        let discarding = false;
         try {
           await candidate.writeFile(owner, "utf8");
           await candidate.sync();
           await atomicFileTestHooks?.afterLockCreate?.(lockPath);
           // A legacy takeover can displace an empty candidate before its owner is written.
-          if ((await lockTakeoverInProgress(lockPath)) || (await candidate.stat()).nlink === 0) {
+          const takeover = await lockTakeoverInProgress(lockPath);
+          const displaced = (await candidate.stat()).nlink === 0;
+          if (takeover || displaced) {
+            discarding = true;
+            if (!displaced) await removeOwnedLock(lockPath, [owner], attempt);
             await candidate.close();
-            await removeOwnedLock(lockPath, [owner], attempt);
             await removeAbandonedLockTombs(lockPath, legacyStaleAfterMs);
             if (Date.now() >= deadline) {
               throw new FileLockedError(attempt.options.lockedMessage);
@@ -142,8 +146,13 @@ export async function withFileLock<T>(
           }
           handle = candidate;
         } catch (error) {
+          // A failed read can restore our candidate at the original path. Mark only
+          // this inode, even if another contender has moved or replaced it.
+          await markLockReleased(candidate, releasedOwner).catch(() => undefined);
           await candidate.close().catch(() => undefined);
-          await removeOwnedLock(lockPath, [owner], attempt).catch(() => undefined);
+          if (!discarding) {
+            await removeOwnedLock(lockPath, [owner, releasedOwner], attempt).catch(() => undefined);
+          }
           throw error;
         }
       } catch (error) {
@@ -158,7 +167,7 @@ export async function withFileLock<T>(
   } catch (error) {
     // A failed attempt leaves no tomb with its own record: a live process's
     // unreleased tomb blocks every later caller.
-    await removeOwnedTombs(lockPath, [owner]).catch(() => undefined);
+    await removeOwnedTombs(lockPath, [owner, releasedOwner]).catch(() => undefined);
     throw error;
   }
 
@@ -182,7 +191,10 @@ export async function withFileLock<T>(
           await ownedHandle.close();
           await atomicFileTestHooks?.afterLockHandleClose?.(lockPath);
         } finally {
-          await removeOwnedLock(lockPath, [owner, releasedOwner], attempt);
+          await removeOwnedLock(lockPath, [owner, releasedOwner], {
+            ...attempt,
+            deadline: Date.now() + (options.timeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS),
+          });
         }
       }
     } catch {

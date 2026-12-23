@@ -132,6 +132,79 @@ describe("writeJsonAtomic", () => {
 });
 
 describe("withFileLock", () => {
+  it.each(["discard", "acquisition error"])(
+    "keeps a failed candidate reapable after repeated tomb read errors during %s",
+    async (mode) => {
+      const directory = await temporaryDirectory();
+      const path = join(directory, "state.lock");
+      const failure = Object.assign(new Error("too many open files"), { code: "EMFILE" });
+      if (mode === "discard") {
+        await writeFile(path + ".stale.old", JSON.stringify({ released: true }));
+      } else {
+        __setAtomicFileTestHooks({
+          afterLockCreate: () => {
+            throw failure;
+          },
+        });
+      }
+      const read = vi.spyOn(fs, "readFile").mockImplementation(async (file, options) => {
+        if (String(file).includes(".stale.")) throw failure;
+        return await realReadFile(file, options);
+      });
+      try {
+        await expect(withFileLock(path, async () => "unexpected")).rejects.toBe(failure);
+      } finally {
+        read.mockRestore();
+        __setAtomicFileTestHooks(undefined);
+      }
+      await expect(withFileLock(path, async () => "next", { timeoutMs: 500 })).resolves.toBe(
+        "next",
+      );
+      expect(await readdir(directory)).toEqual([]);
+    },
+  );
+
+  it("does not rename the replacement of an unlinked candidate", async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, "state.lock");
+    const replacement = JSON.stringify({ pid: process.pid, token: "replacement" });
+    const afterLockRename = vi.fn();
+    __setAtomicFileTestHooks({
+      afterLockCreate: async () => {
+        await unlink(path);
+        await writeFile(path, replacement);
+      },
+      afterLockRename,
+    });
+    await expect(
+      withFileLock(path, async () => "unexpected", { timeoutMs: 0 }),
+    ).rejects.toBeInstanceOf(FileLockedError);
+    expect(afterLockRename).not.toHaveBeenCalled();
+    expect(await readFile(path, "utf8")).toBe(replacement);
+  });
+
+  it("refreshes a 30 second lock after 10 seconds", async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, "state.lock");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await withFileLock(
+        path,
+        async () => {
+          const past = new Date(Date.now() - 29_000);
+          await utimes(path, past, past);
+          await vi.advanceTimersByTimeAsync(10_000);
+          await expect
+            .poll(async () => (await stat(path)).mtimeMs)
+            .toBeGreaterThan(past.getTime() + 20_000);
+        },
+        { legacyStaleAfterMs: 30_000 },
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("retries a candidate discard when its mismatched tomb disappears before the second read", async () => {
     const directory = await temporaryDirectory();
     const lockPath = join(directory, "state.lock");
@@ -311,8 +384,8 @@ describe("withFileLock", () => {
   it("keeps a refreshed owner's tomb while a second stale waiter tries to take over", async () => {
     const directory = await temporaryDirectory();
     const lockPath = join(directory, "state.lock");
-    const owner = JSON.stringify({ pid: 999_999_999, token: "unseen" });
-    await writeFile(lockPath, owner);
+    const holder = await startHolder(directory);
+    const owner = await readFile(lockPath, "utf8");
     const past = new Date(Date.now() - 31_000);
     await utimes(lockPath, past, past);
     const firstBreak = pausePoint();
@@ -356,6 +429,7 @@ describe("withFileLock", () => {
       secondBreak.resume();
       firstRename.resume();
       await Promise.allSettled([first, second]);
+      await holder.release();
     }
   });
 
