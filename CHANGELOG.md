@@ -12,8 +12,22 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Breaking
+
+- `vapi sweep` now requires a person in a terminal to send USDC or ETH to an address other than the account's linked owner. Scripts, CI and agent sessions can omit the address or pass the linked owner's address. Run sweeps to any other address yourself in a terminal.
+
+### Added
+
+- `vapi balance`, local `wallet.balance` and `wallet.list` show gas alongside USDC on networks the client recognises. Arc pays gas in USDC.
+
 ### Fixed
 
+- `--help` and `-h` show usage for every CLI command and verb without running it. A standalone `-h` now opens help even where a command accepts free text. `vapi claude --help` and `vapi codex --help` show the launcher's usage; a help flag after the tool's own arguments is still forwarded to the tool.
+- `vapi report --send`, `vapi task fund` and local `tasks.fund` honor `allowPrivateNetwork` when uploading a report or funding Tasks escrow with x402. Previously, a proxy DNS answer could block those requests even with the setting enabled.
+- Local MCP `docs.search` and `docs.read`, and the SDK's documentation, Router and linked-account requests now use the configured network policy. Previously, their fallback transport still blocked private DNS answers.
+- `vapi pay` and `vapi agent run` use `allowPrivateNetwork` for linked-account requests during automatic balance ceiling sweeps. `vapi pay` also uses it for the agent-link check. Previously, those background requests could fail behind a proxy.
+- `vapi report --send` and local `support.report` refuse messages over 2,000 characters after trimming, before writing or uploading the report. Previously, the client could save the file and only discover the limit from an HTTP 400 response.
+- `vapi report` labels the GitHub link as public and explains that the message goes in the issue title. With `--send`, it reports whether vAPI accepted the private upload, including the HTTP status on refusal.
 - Messages that point to the first-run command name `vapi setup`, for example `No wallet yet. Run vapi setup.` They named `vapi init`, the earlier name, which still works and prints a notice. The CLI README, the configuration and SDK guides and the direct-URL example use the current command names too.
 
 ## 0.22.2 - 2026-12-21

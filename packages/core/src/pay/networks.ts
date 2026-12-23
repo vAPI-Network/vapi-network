@@ -17,6 +17,7 @@ import {
   type HttpTransport,
   type PublicClient,
 } from "viem";
+import { arc, arcTestnet } from "viem/chains";
 
 import { createPublicFetch, type LookupFn } from "./net-guard.js";
 
@@ -28,7 +29,10 @@ export {
   SOLANA_MAINNET_USDC,
   X402_SOLANA_MAINNET_CAIP2,
 };
+const ETH_DECIMALS = 18;
+const SOL_DECIMALS = 9;
 export const USDC_DECIMALS = 6;
+export const NETWORK_RPC_TIMEOUT_MS = 10_000;
 export const DEFAULT_ARC_GAS_HEADROOM_ATOMIC = 50_000n;
 
 export type NetworkDefinition = {
@@ -37,6 +41,7 @@ export type NetworkDefinition = {
   name: string;
   usdc: string;
   gasToken: "ETH" | "USDC" | "SOL";
+  gasTokenDecimals: number;
   rpcEnv: string;
   publicRpcUrl?: string;
   explorerUrl?: string;
@@ -60,6 +65,7 @@ export const NETWORKS = {
     name: "Base mainnet",
     usdc: CANONICAL_X402_USDC_NETWORKS[BASE_MAINNET_CAIP2].usdc,
     gasToken: "ETH",
+    gasTokenDecimals: ETH_DECIMALS,
     rpcEnv: "BASE_RPC_URL",
     publicRpcUrl: "https://mainnet.base.org",
     explorerUrl: "https://basescan.org",
@@ -70,6 +76,7 @@ export const NETWORKS = {
     name: "Arc mainnet",
     usdc: CANONICAL_X402_USDC_NETWORKS[ARC_MAINNET_CAIP2].usdc,
     gasToken: "USDC",
+    gasTokenDecimals: arc.nativeCurrency.decimals,
     rpcEnv: "ARC_RPC_URL",
     publicRpcUrl: "https://rpc.mainnet.arc.io",
     explorerUrl: "https://explorer.arc.io",
@@ -80,6 +87,7 @@ export const NETWORKS = {
     name: "Arc testnet",
     usdc: CANONICAL_X402_USDC_NETWORKS[ARC_TESTNET_CAIP2].usdc,
     gasToken: "USDC",
+    gasTokenDecimals: arcTestnet.nativeCurrency.decimals,
     rpcEnv: "ARC_TESTNET_RPC_URL",
   },
   [SOLANA_MAINNET_CAIP2]: {
@@ -87,6 +95,7 @@ export const NETWORKS = {
     name: "Solana mainnet",
     usdc: SOLANA_MAINNET_USDC,
     gasToken: "SOL",
+    gasTokenDecimals: SOL_DECIMALS,
     rpcEnv: "SOLANA_RPC_URL",
     publicRpcUrl: "https://api.mainnet-beta.solana.com",
   },
@@ -95,6 +104,7 @@ export const NETWORKS = {
     name: "Solana mainnet",
     usdc: SOLANA_MAINNET_USDC,
     gasToken: "SOL",
+    gasTokenDecimals: SOL_DECIMALS,
     rpcEnv: "SOLANA_RPC_URL",
     publicRpcUrl: "https://api.mainnet-beta.solana.com",
   },
@@ -167,8 +177,13 @@ export function configuredNetworkFor(
   return undefined;
 }
 
+/** Look up network metadata without synthesizing a definition for a custom EVM chain. */
+export function getRegisteredNetworkDefinition(network: string): NetworkDefinition | undefined {
+  return Object.hasOwn(NETWORKS, network) ? NETWORKS[network as keyof typeof NETWORKS] : undefined;
+}
+
 export function getNetworkDefinition(network: string): NetworkDefinition {
-  const known = NETWORKS[network as keyof typeof NETWORKS];
+  const known = getRegisteredNetworkDefinition(network);
   if (known) {
     return known;
   }
@@ -179,6 +194,7 @@ export function getNetworkDefinition(network: string): NetworkDefinition {
     name: network,
     usdc: getAddress("0x0000000000000000000000000000000000000000"),
     gasToken: "ETH",
+    gasTokenDecimals: ETH_DECIMALS,
     rpcEnv: "",
   };
 }
@@ -206,10 +222,11 @@ export function createChain(network: string, rpcUrl: string): Chain {
   return defineChain({
     id: definition.chainId,
     name: definition.name,
-    nativeCurrency:
-      definition.gasToken === "USDC"
-        ? { name: "USDC", symbol: "USDC", decimals: USDC_DECIMALS }
-        : { name: "Ether", symbol: "ETH", decimals: 18 },
+    nativeCurrency: {
+      name: definition.gasToken === "ETH" ? "Ether" : definition.gasToken,
+      symbol: definition.gasToken,
+      decimals: definition.gasTokenDecimals,
+    },
     rpcUrls: {
       default: { http: [rpcUrl] },
     },
@@ -246,7 +263,11 @@ export function createNetworkHttpTransport(
       allowPrivateNetwork: options.allowPrivateNetwork ?? false,
       ...(options.lookup ? { lookup: options.lookup } : {}),
     });
-  return http(rpcUrl, { fetchFn, fetchOptions: { redirect: "manual" } });
+  return http(rpcUrl, {
+    fetchFn,
+    fetchOptions: { redirect: "manual" },
+    timeout: NETWORK_RPC_TIMEOUT_MS,
+  });
 }
 
 export function formatUsdc(amountAtomic: bigint): string {

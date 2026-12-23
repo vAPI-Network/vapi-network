@@ -245,6 +245,8 @@ type WalletRemoveOptions = {
 };
 
 export type WalletStoreOptions = {
+  /** Skip migration and account repair during open, for a metadata-only lookup. */
+  migrate?: false;
   /** Injected clock, so `createdAt` is deterministic in tests. */
   now?: () => Date;
   /** OS secret store holding the device vault key and optional legacy passphrases. */
@@ -328,6 +330,10 @@ export class WalletStore {
     options: WalletStoreOptions = {},
   ): Promise<WalletStore> {
     const store = new WalletStore(home, options, emptyRegistry());
+    if (options.migrate === false) {
+      store.registry = await store.readRegistry({ metadataOnly: true });
+      return store;
+    }
     await store.migrateLegacyLayout();
     await store.reload();
     const storedVault = await store.readVaultUnlocked();
@@ -1476,7 +1482,7 @@ export class WalletStore {
     });
   }
 
-  private async readRegistry(): Promise<WalletRegistry> {
+  private async readRegistry({ metadataOnly = false } = {}): Promise<WalletRegistry> {
     let raw: string;
     try {
       raw = await readFile(this.registryPath, "utf8");
@@ -1486,6 +1492,7 @@ export class WalletStore {
     }
     try {
       const registry = walletRegistrySchema.parse(JSON.parse(raw));
+      if (metadataOnly) return registry;
       for (const [name, entry] of Object.entries(registry.wallets)) {
         const legacy = entry.routerPendingPurchase;
         // Older prepared records may already have signed; they have no signing journal.

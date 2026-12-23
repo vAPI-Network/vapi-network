@@ -8,8 +8,10 @@ import {
   VAULT_SESSION_ACCOUNT,
   FILE_SECRET_STORE_PASSWORD_ENV,
   WalletStore,
+  assertPublicUrl,
   createFileSecretStore,
   createKeystoreFromPrivateKey,
+  createPublicFetch,
   drainCeilingSweeps,
   fileSecretStore,
   getDefaultConfig,
@@ -32,6 +34,11 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import { fundedRpc } from "../../core/test/fixtures/funded-rpc.js";
 import { createVapiClient, type VapiClient } from "./client.js";
+
+vi.mock("@vapi-network/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@vapi-network/core")>();
+  return { ...actual, createPublicFetch: vi.fn(actual.createPublicFetch) };
+});
 
 const PRIVATE_KEY = "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const PASSPHRASE = "test-only-passphrase";
@@ -141,6 +148,39 @@ describe("createVapiClient", () => {
       sources: [{ title: "Quickstart", url: "https://docs.vapinetwork.ai/quickstart" }],
     });
     expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("uses the configured network policy for SDK documentation and Router models", async () => {
+    const home = await temporaryHome();
+    const secretStore = secretsFor(home);
+    const store = await WalletStore.open(home, { secrets: secretStore, env: {} });
+    await store.create("main");
+    await store.setLink("main", agentLink());
+    const env = {
+      VAPI_DOCS_URL: "https://198.18.0.1",
+      VAPI_REGISTRY_URL: "https://198.18.0.1",
+    };
+    await writeFile(
+      getVapiPaths(home).config,
+      JSON.stringify({ ...getDefaultConfig(env), allowPrivateNetwork: true }),
+    );
+    vi.mocked(createPublicFetch).mockImplementationOnce((guard) => async (input) => {
+      const url = new URL(String(input));
+      await assertPublicUrl(url, guard);
+      if (url.pathname === "/api/router/models") return Response.json({ models: [] });
+      expect(url.pathname).toBe("/quickstart.md");
+      return new Response("# Quickstart");
+    });
+
+    try {
+      const client = await createVapiClient({ home, secretStore, env });
+      await expect(client.docs.read("/quickstart")).resolves.toMatchObject({
+        markdown: "# Quickstart",
+      });
+      await expect(client.router.models()).resolves.toEqual([]);
+    } finally {
+      vi.mocked(createPublicFetch).mockReset();
+    }
   });
 
   it("reads fresh wallet status while preserving name, address and owner snapshots", async () => {

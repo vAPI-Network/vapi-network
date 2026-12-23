@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -115,6 +115,73 @@ describe("support reports", () => {
     expect(existedWhenFetched).toBe(true);
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect(result.responseCode).toBe(404);
+  });
+
+  it("refuses a 2,001-character upload before posting or creating the report directory", async () => {
+    const directory = await temporaryDirectory();
+    const reportsDirectory = join(directory, "reports");
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+
+    const result = await createSupportReport({
+      message: "x".repeat(2_001),
+      send: true,
+      reportsDirectory,
+      receiptsPath: join(directory, "receipts.jsonl"),
+      fetchImpl,
+    }).catch((error: unknown) => error);
+
+    expect.soft(result).toBeInstanceOf(Error);
+    if (result instanceof Error) expect(result.message).toMatch(/2,000.*2,001.*in parts/i);
+    expect.soft(fetchImpl).not.toHaveBeenCalled();
+    await expect(readdir(directory)).resolves.toEqual([]);
+  });
+
+  it("refuses a 2,001-character upload before reading receipts", async () => {
+    const directory = await temporaryDirectory();
+    const receiptsPath = join(directory, "receipts.jsonl");
+    await writeFile(receiptsPath, "invalid JSON");
+
+    await expect(
+      createSupportReport({
+        message: "x".repeat(2_001),
+        send: true,
+        reportsDirectory: join(directory, "reports"),
+        receiptsPath,
+        fetchImpl: vi.fn<typeof fetch>(),
+      }),
+    ).rejects.toThrow(/2,000.*2,001.*in parts/i);
+  });
+
+  it.each(["", " \n "])("sends exactly 2,000 characters with padding %j", async (padding) => {
+    const directory = await temporaryDirectory();
+    const message = "x".repeat(2_000);
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const result = await createSupportReport({
+      message: padding + message + padding,
+      send: true,
+      reportsDirectory: join(directory, "reports"),
+      receiptsPath: join(directory, "receipts.jsonl"),
+      fetchImpl,
+    });
+
+    expect(result.responseCode).toBe(204);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]![1]?.body)).message).toBe(message);
+  });
+
+  it("still writes a 2,001-character report locally", async () => {
+    const directory = await temporaryDirectory();
+    const message = "x".repeat(2_001);
+    const fetchImpl = vi.fn<typeof fetch>();
+    const result = await createSupportReport({
+      message,
+      reportsDirectory: join(directory, "reports"),
+      receiptsPath: join(directory, "receipts.jsonl"),
+      fetchImpl,
+    });
+
+    expect(JSON.parse(await readFile(result.path, "utf8")).message).toBe(message);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it("uses the guarded sender by default and refuses a private registry target", async () => {
