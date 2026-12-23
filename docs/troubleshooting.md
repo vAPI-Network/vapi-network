@@ -39,11 +39,13 @@ Inspecting or paying a Solana listing returns `unsupported_network`. Solana list
 
 `URL hostname "<host>" is not allowed; private or internal destinations require allowPrivateNetwork true in the vAPI config.` DNS answers with private or proxy addresses (for example `198.18.0.0/15`) behind a local proxy or container egress gateway, so the public-URL guard blocks even vAPI's own hosts (`api.vapinetwork.ai`, `docs.vapinetwork.ai`, `mainnet.base.org`). Fix DNS so the host resolves to its public addresses, or, only on a machine you trust, set `"allowPrivateNetwork": true` in the existing `~/.vapi/config.json`. See [Configuration](./configuration.md).
 
-If you sent ETH to an agent account by mistake, the account still holds it on Base. Send it back minus the Base network fee:
+If you sent ETH to a linked agent account by mistake, send it back to the linked owner minus the Base network fee.
 
 ```sh
-vapi sweep <your-address> --asset eth
+vapi sweep --asset eth
 ```
+
+If the account is unlinked or you need another destination, run `vapi sweep <address> --asset eth` yourself in a terminal.
 
 ## Report a bug
 

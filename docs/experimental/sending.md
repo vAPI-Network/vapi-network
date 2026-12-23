@@ -4,6 +4,8 @@
 
 This page is experimental. `vapi help experimental` lists `vapi send`, `vapi sweep` and `vapi accounts distribute`. Sending to your owner wallet from a single wallet is described in [Wallet](../wallet.md#move-usdc-to-your-owner-wallet).
 
+For a manual CLI sweep, scripts, CI and agent sessions can use `vapi sweep` or give the linked owner's address. A sweep to any other address or from an unlinked account needs a person in a terminal.
+
 ## Send from the terminal
 
 Name the amount, sending account, and recipient. Base is the default network. Use `--network arc` to send on Arc.

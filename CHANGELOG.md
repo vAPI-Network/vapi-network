@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Breaking
+
+- `vapi sweep` now requires a person in a terminal to send USDC or ETH to an address other than the account's linked owner. Scripts, CI and agent sessions can omit the address or pass the linked owner's address. Run sweeps to any other address yourself in a terminal.
+
 ### Added
 
 - `vapi balance`, local `wallet.balance` and `wallet.list` show gas alongside USDC on networks the client recognises. Arc pays gas in USDC.
