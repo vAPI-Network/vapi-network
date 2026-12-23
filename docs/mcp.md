@@ -237,7 +237,7 @@ Search results include section headings and anchors when the site provides them.
 
 Spend caps default to $0.10 per call and $1.00 per day.
 
-The automatic Base USDC ceiling defaults to 5. `accounts.caps` may lower `ceilingUsd`. Raising it or passing `off` returns the terminal command to run and leaves `wallets.json` unchanged.
+The automatic Base USDC ceiling defaults to 5. `accounts.caps` can lower spend caps and the ceiling. A request to raise them or turn the ceiling off returns the terminal command and leaves `wallets.json` unchanged. The CLI requires a person with a terminal on standard input and no agent session marker to raise the per-call cap, per-day cap, configured ceiling, per-task limit or approval threshold of an existing account, or to turn its ceiling off. The same rule applies when removing a profile would raise the effective task limits.
 
 ```sh
 vapi accounts caps <name> --ceiling <usd>

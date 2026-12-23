@@ -22,6 +22,8 @@ sentence under it is the summary shown on the
 
 ### Fixed
 
+- The CLI requires a person at a terminal outside an agent session to raise any spend cap, ceiling or task limit on an existing account, turn its ceiling off, or remove a profile that would leave it with higher task limits. A refused command leaves every limit unchanged.
+- A linked rename keeps cap reductions made during a keychain prompt. Agent setup checks which account it created before publishing initial limits.
 - Account removal refuses a replacement made during confirmation and keeps the key and saved limits together if registration changes fail.
 - Interrupted account creation, import and restore keep the requested limits. A slow vault operation leaves other accounts free to save link approvals.
 - A command waiting for a file lock now keeps the lock in place if it cannot verify who holds it. Recovery stops at the wait deadline.

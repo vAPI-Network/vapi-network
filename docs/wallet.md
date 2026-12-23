@@ -318,7 +318,9 @@ vapi accounts caps <name>
 vapi accounts caps <name> --max-per-task <usd> --approve-above <usd> --yes
 ```
 
-The first command prints the current values and where they come from. Raising either value is a decision for a person at a terminal: the command asks you to type `yes`, or takes `--yes`. `--yes` only answers that question. A raise is refused, even with `--yes`, when standard input is not a terminal or when the command runs inside an agent session, which the client detects through a variable such as `CLAUDECODE`. The message names the reason and the command to run yourself, and nothing changes. Lowering needs no confirmation and works everywhere, including from an agent's shell.
+The first command prints the current values and where they come from. Raising the per-call cap, per-day cap, configured ceiling, per-task limit or approval threshold of an existing account requires a person with a terminal on standard input and no agent session marker. Turning the ceiling off and removing an agent profile that would leave the account with higher task limits follow the same rule. The CLI reports why it refused and gives the command to run in a terminal.
+
+A task-limit raise through `vapi accounts caps` asks you to type `yes` or pass `--yes`. The spend caps and ceiling need no separate confirmation. The terminal rule applies with `--yes` and `--json`. Lowering a limit, setting a ceiling that was off, or passing the current value works from any session. An account created by `vapi agent create` can receive its initial limits from any session.
 
 Every option of one command is checked before anything is stored, so a command with one invalid option changes nothing, and every stored change is written to `audit.log`. A limit above 1,000,000 USD is refused. A `--max-per-task` above the live size limit of the Tasks contract on Base (5,000 USDC today) is stored, with a note that it has no effect above that limit; the note is skipped when the limit cannot be read.
 
@@ -346,7 +348,7 @@ When you remove an account, the client checks that its address and creation time
 
 A trusted device is one the owner approved by selecting the trust checkbox on the consent page and setting an allowance. On that device, `vapi login`, `vapi accounts add`, and the MCP tool `accounts.add` link a new account without another approval when the request stays within the trusted scopes and allowance. Any other device receives the link code and waits for the owner to approve it.
 
-MCP uses `accounts.add` to create an account and `accounts.caps` to change caps. A chat can lower spend caps and the ceiling. Only the terminal can raise them or turn the ceiling off.
+MCP uses `accounts.add` to create an account and `accounts.caps` to lower spend caps and the ceiling. Raising them or turning the ceiling off requires a person at a terminal outside an agent session.
 
 ```sh
 vapi accounts
@@ -362,6 +364,8 @@ vapi accounts caps <name> [--per-call <usd>] [--per-day <usd>] [--ceiling <usd|o
 ```
 
 Rename and remove wait for active capital work on every affected account name. If that work stays busy, the command changes nothing and tells you which rename or remove command to retry.
+
+A rename that would leave the account with higher task limits also requires a person at a terminal outside an agent session.
 
 Add, import, restore, and rename also serialize changes to each affected account name. If another account change stays busy, the command tells you what to retry.
 

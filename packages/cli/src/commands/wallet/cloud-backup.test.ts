@@ -709,6 +709,8 @@ describe("automatic cloud backup", () => {
         captured.io,
         {
           ...dependencies(fixture),
+          env: {},
+          interactive: true,
           cloudBackup: { ...dependencies(fixture).cloudBackup, uploadTimeoutMs: 20 },
         },
       ),
@@ -798,7 +800,7 @@ describe("automatic cloud backup", () => {
       await runCli(
         ["accounts", "caps", "main", "--per-call", "0.01", "--per-day", "1"],
         captureIo().io,
-        dependencies(fixture, uploadFetch(puts)),
+        { ...dependencies(fixture, uploadFetch(puts)), env: {}, interactive: true },
       ),
     ).toBe(0);
 

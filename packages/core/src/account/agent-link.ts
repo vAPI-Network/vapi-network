@@ -14,7 +14,7 @@ import { DEVICE_NAME_PATTERN } from "../wallet/device.js";
 import { decryptWithKey, encryptWithKey } from "../wallet/keystore.js";
 import { createPublicFetch, describeNetworkFailure } from "../pay/net-guard.js";
 import type { SecretStore } from "../wallet/secret-store.js";
-import type { AgentLink, WalletName, WalletStore } from "../wallet/wallet-store.js";
+import type { AgentLink, WalletEntry, WalletName, WalletStore } from "../wallet/wallet-store.js";
 
 export const AGENT_LINK_STATEMENT = "Link this wallet to a vAPI account as an agent.";
 export const AGENT_LINK_REVOKED_MESSAGE =
@@ -393,9 +393,11 @@ export async function renameAgentLinkWallet(args: {
   wallets: WalletStore;
   from: string;
   to: string;
+  beforeRename?: (entry: Readonly<WalletEntry>) => void | Promise<void>;
 }) {
   return await args.wallets.rename(args.from, args.to, {
     secrets: args.secrets,
+    ...(args.beforeRename === undefined ? {} : { beforeRename: args.beforeRename }),
     serialize: async (operation) => {
       const clientId = args.wallets.entry(args.from)?.link?.clientId;
       return clientId === undefined

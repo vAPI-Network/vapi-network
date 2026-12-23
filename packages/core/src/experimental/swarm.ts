@@ -11,6 +11,7 @@ import {
 import {
   accountTaskLimitsUnderProfile,
   DEFAULT_AGENT_TOOLS,
+  withTaskPolicyLock,
   writeAgentProfile,
   type AgentGrant,
 } from "./agent-profile.js";
@@ -369,7 +370,8 @@ async function provisionSwarm(
       });
     }
     if (member !== undefined) {
-      if (!(await profileExists(home, member.account))) {
+      await withTaskPolicyLock(home, async () => {
+        if (await profileExists(home, member.account)) return;
         // The profile holds the member's task limits from here on; see `vapi agent create`.
         // Limits the owner set below the defaults stay on the account and go into the profile.
         const stricter = (
@@ -392,7 +394,7 @@ async function provisionSwarm(
           paused: false,
           createdAt: (opts.now?.() ?? new Date()).toISOString(),
         });
-      }
+      });
       member.steps.profiled = true;
       await writeSwarm(home, swarm);
     }

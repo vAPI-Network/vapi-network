@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
+import { readAgentProfile } from "../experimental/agent-profile.js";
 import { holdInChild } from "../child-process.fixture.js";
 import { readAuditLog } from "../audit.js";
 import { __setAtomicFileTestHooks } from "../atomic-file.js";
@@ -151,6 +152,94 @@ function holdRegistry(home: string) {
   `,
   );
 }
+
+describe.each(["rename", "profile"] as const)("concurrent %s publication", (operation) => {
+  const cases = [1_000, 31_000].flatMap((age) => [
+    { age, suspended: false },
+    ...(process.platform === "win32" ? [] : [{ age, suspended: true }]),
+  ]);
+  it.each(cases)(
+    "protects a $age ms registry lock (suspended: $suspended)",
+    async ({ age, suspended }) => {
+      const home = await makeHome();
+      await secretsFor(home).set(VAULT_KEY_ACCOUNT, Buffer.alloc(32, 7).toString("base64"));
+      const store = await openStore(home);
+      const spendCaps = { perCallAtomic: "100000", perDayAtomic: "2000000" };
+      const { account } = await store.create("main", { phrase: TEST_PHRASE, spendCaps });
+      if (operation === "rename") {
+        await store.setLink("main", {
+          apiBase: "https://api.example.com",
+          clientId: "agent_0xabc",
+          label: "main",
+          owner: "0x1234",
+          scopes: ["mcp:call"],
+          linkedAt: "2026-09-23T10:00:00.000Z",
+        });
+      }
+      const holder = await holdInChild(
+        home,
+        import.meta.dirname,
+        `
+      import { once } from "node:events";
+      import { WalletStore } from "./wallet-store.ts";
+      import { VAULT_KEY_ACCOUNT } from "./vault-key.ts";
+      import { writeAgentProfile } from "../experimental/agent-profile.ts";
+      const secrets = {
+        available: true,
+        get: async name => name === VAULT_KEY_ACCOUNT ? Buffer.alloc(32,7).toString("base64") : undefined,
+        set: async () => {},
+        remove: async () => true,
+      };
+      const home = process.cwd();
+      const store = await WalletStore.open(home,{secrets});
+      const wait = async () => {
+        const done = once(process,"disconnect");
+        process.send("locked");
+        await done;
+      };
+      if(${JSON.stringify(operation)} === "rename"){
+        await store.rename("main","analyst",{secrets,beforeRename:wait});
+      }else{
+        await store.updateAccountLimits("main",()=>({}),async()=>{
+          await wait();
+          await writeAgentProfile(home,{
+            version:1,name:"main",wallet:"main",model:"test",instructions:"",
+            createdAt:new Date().toISOString(),maxPerTaskUsd:200,
+          });
+        });
+      }
+    `,
+      );
+      try {
+        if (suspended) holder.child.kill("SIGSTOP");
+        const past = new Date(Date.now() - age);
+        await fs.utimes(store.registryPath + ".lock", past, past);
+        const replace = async () => {
+          await store.remove("main", { force: true, allowDefault: true });
+          await store.create("main");
+        };
+        const change =
+          operation === "rename"
+            ? store.setSpendCaps("main", { ...spendCaps, perDayAtomic: "1000000" })
+            : replace();
+        await expect(change).rejects.toThrow("wallets.json.lock");
+      } finally {
+        if (suspended) holder.child.kill("SIGCONT");
+        await holder.release();
+      }
+      await store.reload();
+      const name = operation === "rename" ? "analyst" : "main";
+      expect(await store.readAddress(name)).toBe(account.address);
+      expect(store.entry(name)?.spendCaps).toEqual(spendCaps);
+      if (operation === "profile")
+        expect(await readAgentProfile(home, "main")).toMatchObject({
+          wallet: name,
+          maxPerTaskUsd: 200,
+        });
+    },
+    15_000,
+  );
+});
 
 describe("account registration", () => {
   const spendCaps = { perCallAtomic: "1", perDayAtomic: "2" };
@@ -683,6 +772,89 @@ describe("safe account removal", () => {
     expect(await readdir(join(home, "wallets", ".pending"))).toEqual([]);
     expect(await reopened.listTrash()).toHaveLength(1);
     expect(await readAuditLog(home)).toEqual([]);
+  });
+});
+
+describe("account limit publication", () => {
+  it("does not publish an agent profile after removal has reserved the account", async () => {
+    const home = await makeHome();
+    const store = await openStore(home);
+    await store.create("main", { phrase: TEST_PHRASE });
+    const other = await openStore(home);
+    const publish = vi.fn(async () => {});
+    let probes = 0;
+    await store.remove("main", {
+      allowDefault: true,
+      balanceReader: async () => {
+        if (++probes === 2)
+          await expect(other.updateAccountLimits("main", () => ({}), publish)).rejects.toThrow(
+            "unfinished change",
+          );
+        return 0n;
+      },
+    });
+    expect(probes).toBe(2);
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("rolls rename back if the account policy changes during vault access", async () => {
+    const home = await makeHome();
+    const store = await openStore(home);
+    const { account } = await store.create("main", { phrase: TEST_PHRASE });
+    const other = await openStore(home);
+    let checked = false;
+    using rename = vi.spyOn(fs, "rename").mockImplementation(async (source, target) => {
+      if (checked && target === join(home, "vault.json")) {
+        checked = false;
+        await other.updateTaskPolicy("main", () => ({ maxPerTaskUsd: 1 }));
+      }
+      await realRename(source, target);
+    });
+    await expect(
+      store.rename("main", "analyst", {
+        beforeRename: () => {
+          checked = true;
+        },
+      }),
+    ).rejects.toThrow("Task policy changed");
+    expect(rename).toHaveBeenCalled();
+    await store.reload();
+    expect(await store.readAddress("main")).toBe(account.address);
+    expect(store.entry("main")?.taskPolicy?.maxPerTaskUsd).toBe(1);
+    expect(store.has("analyst")).toBe(false);
+  });
+
+  it("reports the limits still stored after the profile and rollback writes fail", async () => {
+    const home = await makeHome();
+    const caps = { perCallAtomic: "17", perDayAtomic: "42" };
+    const writeFailure = new Error("registry write failed");
+    const store = await openStore(home);
+    await store.create("main", { phrase: TEST_PHRASE });
+    const taskPolicy = { maxPerTaskUsd: 2, approveAboveUsd: 1 };
+    let publishingFailed = false;
+    using rename = vi.spyOn(fs, "rename").mockImplementation(async (source, target) => {
+      if (target === store.registryPath && publishingFailed) throw writeFailure;
+      await realRename(source, target);
+    });
+    await expect(
+      store.updateAccountLimits(
+        "main",
+        () => ({ spendCaps: caps, ceilingAtomic: 77n, taskPolicy }),
+        async () => {
+          publishingFailed = true;
+          throw new Error("profile write failed");
+        },
+      ),
+    ).rejects.toThrow(
+      /profile write failed.*main.*17 atomic USDC per call.*42 atomic USDC per day.*77 atomic USDC ceiling.*2 USD per task.*approval above 1 USD/isu,
+    );
+    expect((await openStore(home)).entry("main")).toMatchObject({
+      spendCaps: caps,
+      ceilingAtomic: "77",
+      taskPolicy,
+    });
+    expect(store.entry("main")).toEqual((await openStore(home)).entry("main"));
+    expect(rename).toHaveBeenCalled();
   });
 });
 
