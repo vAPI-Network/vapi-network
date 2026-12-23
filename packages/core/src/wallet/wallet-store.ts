@@ -1242,7 +1242,10 @@ export class WalletStore {
       options.expectedAccount.address !== address
     )
       throw changedAccount(account);
-    if (address === undefined) throw changedAccount(account);
+    if (address === undefined)
+      throw new KeystoreError(
+        `Cannot read the address for wallet ${account}. Check ${wallet.path} before removing it.`,
+      );
     if (options.force !== true && options.balanceReader) {
       const balance = await options.balanceReader(address);
       if (balance > 0n) {
@@ -1280,7 +1283,7 @@ export class WalletStore {
       }
       await writeJsonAtomic(pending, removalSchema.parse(intent));
       try {
-        await writeJsonFile(sidecar, entry);
+        await writeJsonAtomic(sidecar, entry);
       } catch (error) {
         await unlink(pending);
         throw error;
@@ -1297,7 +1300,7 @@ export class WalletStore {
         if (!metadata.isSymbolicLink()) await chmod(legacy, 0o600);
       }
       if (stored) {
-        await writeJsonFile(trash, stored);
+        await writeJsonAtomic(trash, stored);
         await this.withVault(
           { create: false, missingMessage: `No key for wallet ${account} in the vault.` },
           async ({ vault }) => {
@@ -1327,7 +1330,14 @@ export class WalletStore {
           if (await pathExists(wallet.path)) throw changedAccount(account);
           await rename(legacy, wallet.path);
         }
-        if (stored) await removeIfPresent(trash);
+        if (stored) {
+          const current = (await this.readVaultUnlocked())?.accounts.find(
+            (a) => a.name === account,
+          );
+          if (current?.address !== stored.address || current.createdAt !== stored.createdAt)
+            throw changedAccount(account);
+          await removeIfPresent(trash);
+        }
         await removeIfPresent(sidecar);
         await unlink(pending);
       } catch (undoError) {
@@ -1357,7 +1367,7 @@ export class WalletStore {
         throw changedAccount(intent.name);
       // A limit or link can change while the vault is busy. Restore must see
       // the last committed settings, never the copy from before confirmation.
-      await writeJsonFile(entrySidecarPath(trash), entry);
+      await writeJsonAtomic(entrySidecarPath(trash), entry);
       delete registry.wallets[intent.name];
       const wasDefault = registry.default === intent.name;
       if (wasDefault) registry.default = Object.keys(registry.wallets)[0];

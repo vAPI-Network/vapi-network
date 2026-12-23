@@ -631,9 +631,17 @@ export async function importCommand(
     previousKeystore = trashed.path;
     fallbackDefault = trashed.fallbackDefault;
   }
-  const imported = fromPhrase
-    ? await store.create(name, { phrase: secret })
-    : await store.importKey(name, secret);
+  const imported = await (
+    fromPhrase ? store.create(name, { phrase: secret }) : store.importKey(name, secret)
+  ).catch(async (error: unknown) => {
+    if (!fallbackDefault) throw error;
+    const { default: current } = await store.reload();
+    if (!current) throw error;
+    throw new KeystoreError(
+      `Replacing ${name} failed. Your default wallet is now ${current}. Check vapi accounts list before spending. To change it, run vapi accounts use <name>.`,
+      { cause: error },
+    );
+  });
   if (fallbackDefault) await store.setDefault(name, fallbackDefault);
   await recordAudit(dependencies, "wallet.import", { wallet: imported.name });
   const account = imported.account;

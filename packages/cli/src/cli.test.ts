@@ -2575,6 +2575,27 @@ describe("import command", () => {
     expect(onArgv.stderr[0]).toContain("reads the secret from a prompt");
   });
 
+  it("names the new default if importing the replacement fails", async () => {
+    const home = await initializedHome("vapi-cli-import-failed-");
+    const store = await WalletStore.open(home, { secrets: sharedSecretStore(home) });
+    await store.create("other");
+    using create = vi
+      .spyOn(WalletStore.prototype, "create")
+      .mockRejectedValueOnce(new Error("vault unavailable"));
+    const captured = captureIo();
+    expect(
+      await runCli(["import", "--phrase", "--wallet", "main", "--replace"], captured.io, {
+        fetchImpl: zeroBalanceRpc(),
+        env: {},
+        prompts: scriptedPrompts({ "Recovery phrase: ": VECTOR_PHRASE }).prompts,
+      }),
+    ).toBe(1);
+    expect(create).toHaveBeenCalledOnce();
+    expect(captured.stderr.join("\n")).toContain("default wallet is now other");
+    await store.reload();
+    expect(store.defaultName).toBe("other");
+  });
+
   it("retains the selected default when replacing one of several accounts", async () => {
     const home = await initializedHome("vapi-cli-import-default-");
     const store = await WalletStore.open(home, { secrets: sharedSecretStore(home) });

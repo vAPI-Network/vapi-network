@@ -474,6 +474,88 @@ describe("safe account removal", () => {
     expect((await reopened.unlock("agent", "")).address).toBe(LEGACY_ADDRESS);
   }, 15_000);
 
+  it.skipIf(process.platform === "win32")(
+    "flushes the encrypted backup before dropping the key",
+    async () => {
+      const home = await makeHome();
+      const store = await openStore(home);
+      await store.create("main", { phrase: TEST_PHRASE });
+      await store.importKey("agent", PRIVATE_KEY);
+      __setAtomicFileTestHooks({
+        beforeDirectorySync: async (directory) => {
+          if (directory === store.trashDirectory && (await store.listTrash()).length)
+            throw writeFailure;
+        },
+      });
+      await expect(store.remove("agent", { force: true })).rejects.toBe(writeFailure);
+      expect((await store.unlock("agent", "")).address).toBe(LEGACY_ADDRESS);
+      expect(await store.listTrash()).toEqual([]);
+    },
+  );
+
+  it("rolls back when another process takes the registry before publication", async () => {
+    const home = await makeHome();
+    const store = await openStore(home);
+    await store.create("main", { phrase: TEST_PHRASE });
+    await store.importKey("agent", PRIVATE_KEY, { spendCaps: caps });
+    let holder: Awaited<ReturnType<typeof holdRegistry>> | undefined;
+    let probes = 0;
+    try {
+      await expect(
+        store.remove("agent", {
+          balanceReader: async () => {
+            if (++probes === 2) holder = await holdRegistry(home);
+            return 0n;
+          },
+        }),
+      ).rejects.toThrow("wallets.json.lock");
+    } finally {
+      await holder?.release();
+    }
+    expect((await store.unlock("agent", "")).address).toBe(LEGACY_ADDRESS);
+    expect(await store.listTrash()).toEqual([]);
+    expect((await openStore(home)).entry("agent")?.spendCaps).toEqual(caps);
+  }, 15000);
+
+  it("keeps an account selected during the balance check", async () => {
+    const home = await makeHome();
+    const store = await openStore(home);
+    await store.create("main", { phrase: TEST_PHRASE });
+    await store.importKey("agent", PRIVATE_KEY);
+    const other = await openStore(home);
+    await expect(
+      store.remove("agent", {
+        balanceReader: async () => {
+          await other.setDefault("agent");
+          return 0n;
+        },
+      }),
+    ).rejects.toThrow("default wallet");
+    expect((await store.unlock("agent", "")).address).toBe(LEGACY_ADDRESS);
+    expect((await openStore(home)).defaultName).toBe("agent");
+  });
+
+  it(
+    "puts the legacy keystore back when publication fails",
+    async () => {
+      const { home } = await legacyHome({ spendCaps: caps });
+      const store = await openStore(home, { resolvePassphrase: async () => undefined });
+      using failed = vi.spyOn(fs, "rename").mockImplementation(async (source, target) => {
+        if (target === store.registryPath) throw writeFailure;
+        await realRename(source, target);
+      });
+      await expect(store.remove("main", { force: true, allowDefault: true })).rejects.toBe(
+        writeFailure,
+      );
+      failed.mockRestore();
+      expect((await unlockKeystore(PASSPHRASE, store.pathFor("main"))).address).toBe(
+        LEGACY_ADDRESS,
+      );
+      expect(await store.listTrash()).toEqual([]);
+    },
+    SLOW,
+  );
+
   it("restores the key and removes staged trash after a registry write fails", async () => {
     const home = await makeHome();
     const store = await openStore(home);
