@@ -2575,6 +2575,24 @@ describe("import command", () => {
     expect(onArgv.stderr[0]).toContain("reads the secret from a prompt");
   });
 
+  it("retains the selected default when replacing one of several accounts", async () => {
+    const home = await initializedHome("vapi-cli-import-default-");
+    const store = await WalletStore.open(home, { secrets: sharedSecretStore(home) });
+    await store.create("other");
+    const captured = captureIo();
+    expect(
+      await runCli(["import", "--phrase", "--wallet", "main", "--replace"], captured.io, {
+        fetchImpl: zeroBalanceRpc(),
+        env: {},
+        prompts: scriptedPrompts({ "Recovery phrase: ": VECTOR_PHRASE }).prompts,
+      }),
+    ).toBe(0);
+    await store.reload();
+    expect(store.defaultName).toBe("main");
+    expect(store.has("other")).toBe(true);
+    expect(await store.readAddress("main")).toBe(VECTOR_ADDRESS);
+  });
+
   it("replaces an empty vault account and keeps a funded one", async () => {
     const home = await initializedHome("vapi-cli-import-replace-");
     const previousAddress = await accountAddress(home);

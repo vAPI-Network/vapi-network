@@ -602,6 +602,13 @@ export async function importCommand(
     );
   }
 
+  let fallbackDefault: string | undefined;
+  const expectedAccount = existed
+    ? {
+        createdAt: store.resolve({ name }).entry.createdAt,
+        address: await store.readAddress(name),
+      }
+    : undefined;
   const prompts = getPrompts(dependencies);
   const secret = fromPhrase
     ? validateRecoveryPhrase(await prompts.secret("Recovery phrase: "))
@@ -614,6 +621,7 @@ export async function importCommand(
     const trashed = await store.remove(name, {
       force: parsed.has("--force"),
       balanceReader: baseUsdcBalanceReader(config, dependencies),
+      expectedAccount,
       allowDefault: true,
     });
     await recordAudit(dependencies, "wallet.remove", {
@@ -621,10 +629,12 @@ export async function importCommand(
       detail: "replaced by vapi import",
     });
     previousKeystore = trashed.path;
+    fallbackDefault = trashed.fallbackDefault;
   }
   const imported = fromPhrase
     ? await store.create(name, { phrase: secret })
     : await store.importKey(name, secret);
+  if (fallbackDefault) await store.setDefault(name, fallbackDefault);
   await recordAudit(dependencies, "wallet.import", { wallet: imported.name });
   const account = imported.account;
 
