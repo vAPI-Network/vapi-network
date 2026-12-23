@@ -1,7 +1,7 @@
 import { createSupportReport, getVapiPaths } from "@vapi-network/core";
 
 import { parseArguments, requiredPositional } from "../../args.js";
-import { output, type CliDependencies, type CliIo } from "../../cli-context.js";
+import { loadCommandFetch, output, type CliDependencies, type CliIo } from "../../cli-context.js";
 
 export async function reportCommand(
   argv: string[],
@@ -17,23 +17,33 @@ export async function reportCommand(
   const message = requiredPositional(
     parsed.positionals[0],
     '"<what happened>"',
-    'Usage: vapi report "<what happened>" [--include-addresses] [--send]',
+    'Usage: vapi report "<what happened>" [--include-addresses] [--send] [--json]\n' +
+      "--send sends the report privately to vAPI, and the GitHub link opens a public issue with the message in its title.",
   );
   const paths = getVapiPaths();
+  const send = parsed.has("--send");
   const result = await createSupportReport({
     message,
     includeAddresses: parsed.has("--include-addresses"),
-    send: parsed.has("--send"),
+    send,
     receiptsPath: paths.receipts,
-    ...(dependencies.fetchImpl ? { fetchImpl: dependencies.fetchImpl } : {}),
+    ...(send ? { fetchImpl: await loadCommandFetch(dependencies) } : {}),
   });
   output(io, json, result, formatSupportReport(result));
 }
 
 function formatSupportReport(result: Awaited<ReturnType<typeof createSupportReport>>): string {
-  return [
+  const lines = [
     `Report: ${result.path}`,
-    `GitHub: ${result.issueUrl}`,
-    ...(result.responseCode === undefined ? [] : [`Send response: HTTP ${result.responseCode}`]),
-  ].join("\n");
+    `Public GitHub issue link (message in the title): ${result.issueUrl}`,
+  ];
+  const status = result.responseCode;
+  if (status !== undefined) {
+    lines.push(
+      status >= 200 && status < 300
+        ? "Report sent to vAPI."
+        : `vAPI did not accept the report (HTTP ${status}).`,
+    );
+  }
+  return lines.join("\n");
 }

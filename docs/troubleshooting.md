@@ -39,15 +39,17 @@ Inspecting or paying a Solana listing returns `unsupported_network`. Solana list
 
 `URL hostname "<host>" is not allowed; private or internal destinations require allowPrivateNetwork true in the vAPI config.` DNS answers with private or proxy addresses (for example `198.18.0.0/15`) behind a local proxy or container egress gateway, so the public-URL guard blocks even vAPI's own hosts (`api.vapinetwork.ai`, `docs.vapinetwork.ai`, `mainnet.base.org`). Fix DNS so the host resolves to its public addresses, or, only on a machine you trust, set `"allowPrivateNetwork": true` in the existing `~/.vapi/config.json`. See [Configuration](./configuration.md).
 
-If you sent ETH to an agent account by mistake, the account still holds it on Base. Send it back minus the Base network fee:
+If you sent ETH to a linked agent account by mistake, send it back to the linked owner minus the Base network fee.
 
 ```sh
-vapi sweep <your-address> --asset eth
+vapi sweep --asset eth
 ```
+
+If the account is unlinked or you need another destination, run `vapi sweep <address> --asset eth` yourself in a terminal.
 
 ## Report a bug
 
-`vapi report "<what happened>"` writes a report file and prints a prefilled GitHub issue link. The report holds the message, the client version, OS and Node information and the newest five receipt ids. Addresses are included only with `--include-addresses`, and nothing is uploaded unless you add `--send`.
+`vapi report "<what happened>"` writes a local report file. `--send` sends the report privately to vAPI, and the GitHub link opens a public issue with the message in its title. The report holds the message, the client version, OS and Node information and the newest five receipt ids. Addresses are included only with `--include-addresses`.
 
 Never paste a recovery phrase, a private key, a vault password or a Router key into an issue. Questions about an account, points or a quest are answered on [Discord](https://discord.gg/vapinetwork) and [Telegram](https://t.me/vapinetwork), because maintainers cannot look up an account from a public issue.
 

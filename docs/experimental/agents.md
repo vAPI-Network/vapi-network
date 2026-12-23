@@ -106,6 +106,8 @@ and remove the link there if it still appears.
 
 ```bash
 vapi agent pause researcher
-vapi sweep 0xYOUR_OWNER_ADDRESS --account researcher
+vapi sweep --account researcher
 vapi agent revoke researcher
 ```
+
+Scripts, CI and agent sessions can sweep to the linked owner. To sweep after revoking the link or to another address, run `vapi sweep <address> --account researcher` yourself in a terminal.

@@ -86,7 +86,7 @@ Losing a device should cost as little as possible. Three layers cover it, cheape
 
 | Layer                        | What it protects                                                                                                                                                                                            | Where                                     |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| Small balances               | Each account defaults to a 5 USDC ceiling on Base, with best-effort sweeps to the owner or swarm treasury. A lost account loses its working balance only.                                                   | [Spend caps](#spend-caps)                 |
+| Small balances               | Each account defaults to a 5 USDC ceiling on Base, with best-effort sweeps to the owner or swarm treasury. Manual CLI sweeps to another address require a person in a terminal.                             | [Spend caps](#spend-caps)                 |
 | One phrase                   | One 12-word recovery phrase rebuilds every derived account in the vault. `vapi backup` prints it and `vapi restore` reads it.                                                                               | [Backup and restore](#backup-and-restore) |
 | Owner-encrypted cloud backup | The device encrypts the vault with a key derived from an owner-wallet signature or recovery password and stores the ciphertext with vAPI. A new device restores it after the owner approves in the browser. | [Cloud backup](#cloud-backup)             |
 
@@ -196,6 +196,7 @@ vapi accounts caps <name>
 vapi accounts distribute <amount> --from <account>
 vapi accounts distribute --resume <id>
 
+# Older names of the account commands, still accepted
 vapi wallet create <name>
 vapi wallet add <name>
 vapi wallet import <name>
@@ -323,12 +324,16 @@ Every option of one command is checked before anything is stored, so a command w
 
 An account keeps a small working balance. After a settled paid call and whenever the status screen opens, the client attempts an automatic ceiling sweep to the linked owner, or to the treasury for a swarm member. When the sweep would return funds to the account's own wallet, the client skips it. Excess below 0.10 USDC is not swept. The per-day spend cap is the floor, so a 5 USDC ceiling with an 8 USDC daily cap sweeps down to 8 USDC.
 
-The ceiling is 5 USDC for new and existing accounts unless the terminal sets another value. `--ceiling off` disables automatic sweeps. An automatic ceiling sweep returns funds to the linked owner, or to the treasury for a swarm member, and never lowers the account below its per-day cap. Spend caps do not limit a sweep. It is signed without a per-call or per-day check, so one sweep can move more than the per-call cap. Automatic ceiling enforcement and `vapi sweep` refuse to sign while an open movement leg from that account may still settle. Resume the movement first. If it cannot resume, wait for any signed authorization to expire and cancel it from the terminal.
+The ceiling is 5 USDC for new and existing accounts unless the terminal sets another value. `--ceiling off` disables automatic sweeps.
+
+A manual CLI sweep can move more than the per-call or per-day spend cap. Scripts, CI and agent sessions can sweep USDC or ETH to the linked owner with `vapi sweep` or by supplying the owner's address. Any other destination needs a person in a terminal. If the account is unlinked, run `vapi sweep <address>` yourself in a terminal.
+
+Automatic ceiling enforcement and `vapi sweep` refuse to sign while an open movement leg from that account may still settle. Resume the movement first. If it cannot resume, wait for any signed authorization to expire and cancel it from the terminal.
 
 Sent ETH by mistake? The wallet keeps the ETH you sent on Base. Send it back minus the Base network fee; a tiny amount may stay behind.
 
 ```sh
-vapi sweep <your-address> --asset eth
+vapi sweep --asset eth
 ```
 
 ## Accounts

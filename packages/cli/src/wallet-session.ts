@@ -24,6 +24,7 @@ import {
   type VapiPaymentAccount,
   type WalletEntry,
   type WalletName,
+  type WalletStoreOptions,
 } from "@vapi-network/core";
 
 import { WALLET_OPTION } from "./args.js";
@@ -42,8 +43,10 @@ export type WalletTarget = {
 export async function openWalletStore(
   dependencies: CliDependencies,
   home = getVapiPaths().directory,
+  options?: Pick<WalletStoreOptions, "migrate">,
 ): Promise<WalletStore> {
   return await WalletStore.open(home, {
+    ...options,
     secrets: getSecretStore(dependencies, home),
     env: getEnvironment(dependencies),
     ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
@@ -73,8 +76,13 @@ export async function targetWallet(
   parsed: { one(name: string): string | undefined },
   dependencies: CliDependencies,
   home = getVapiPaths().directory,
+  options?: Pick<WalletStoreOptions, "migrate">,
 ): Promise<WalletTarget> {
-  return await selectWallet(await openWalletStore(dependencies, home), parsed, dependencies);
+  return await selectWallet(
+    await openWalletStore(dependencies, home, options),
+    parsed,
+    dependencies,
+  );
 }
 
 /** The home-backed secret store this run uses, or the one a caller injects. */

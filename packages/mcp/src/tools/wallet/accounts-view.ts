@@ -21,6 +21,9 @@ const balanceSchema = z.object({
   name: z.string(),
   usdcAtomic: z.string().nullable(),
   usdc: z.string().nullable(),
+  gasSymbol: z.string().nullable(),
+  gasAtomic: z.string().nullable(),
+  gas: z.string().nullable(),
   error: z.string().optional(),
 });
 
@@ -94,7 +97,7 @@ export const walletAddressTool = {
 };
 
 export const walletBalanceTool = {
-  description: "Show a local account's address and USDC balances on configured networks.",
+  description: "Show a local account's address and USDC and gas balances on configured networks.",
   inputSchema: { ...walletArgument },
   outputSchema: walletToolResultSchema,
 };
@@ -108,7 +111,7 @@ export const walletAccountsTool = {
 
 export const walletListTool = {
   description:
-    "List every account on this machine with its address, spend caps and USDC balances, and say which one this session pays from. Read-only and never needs a passphrase or an unlocked vault.",
+    "List every account on this machine with its address, spend caps, USDC and gas balances, and say which one this session pays from. Read-only and never needs a passphrase or an unlocked vault.",
   inputSchema: {},
   outputSchema: walletListToolResultSchema,
 };

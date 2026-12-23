@@ -133,7 +133,7 @@ async function solanaAccountAdapter(
     usdcBalance: atomicBalance(usdcAtomic, formatUsdc),
     gasTokenBalance: {
       symbol: definition.gasToken,
-      ...atomicBalance(gasAtomic, (amount) => formatUnits(amount, 9)),
+      ...atomicBalance(gasAtomic, (amount) => formatUnits(amount, definition.gasTokenDecimals)),
     },
     ...depositDetails(context.caip2, configured, context.defaultAddress),
   };
@@ -167,7 +167,7 @@ async function eip155AccountAdapter(
     const gasAtomic = await client.getBalance({ address });
     gasTokenBalance = {
       symbol: definition.gasToken,
-      ...atomicBalance(gasAtomic, (amount) => formatUnits(amount, 18)),
+      ...atomicBalance(gasAtomic, (amount) => formatUnits(amount, definition.gasTokenDecimals)),
     };
   }
 

@@ -18,12 +18,25 @@ import {
   withAccountMovementLock,
 } from "@vapi-network/core";
 import { getWallet } from "@vapi-network/mcp";
-import { formatEther } from "viem";
+import { formatEther, getAddress, isAddress } from "viem";
 
-import { UsageError, WALLET_OPTION, optionalUsdAmount, parseArguments } from "../../args.js";
+import {
+  ACCOUNT_OPTION,
+  UsageError,
+  WALLET_OPTION,
+  optionalUsdAmount,
+  parseArguments,
+} from "../../args.js";
 import { readConfig, type CliDependencies, type CliIo } from "../../cli-context.js";
+import { personAtTerminal } from "../../person-gate.js";
 import { openInBrowser } from "../../platform.js";
-import { outputForWallet, targetWallet, unlockTarget } from "../../wallet-session.js";
+import {
+  openWalletStore,
+  outputForWallet,
+  targetWallet,
+  unlockTarget,
+  type WalletTarget,
+} from "../../wallet-session.js";
 
 /**
  * Hand out the hosted funding page. No registry call: the page itself mints the
@@ -88,24 +101,72 @@ export async function sweepCommand(
     );
   }
   const requestedNetwork = parsed.one("--network");
-  const target = await targetWallet(parsed, dependencies);
   const explicitDestination = parsed.positionals[0];
-  const ownerDestination = explicitDestination === undefined ? target.entry.link?.owner : undefined;
-  const destination = explicitDestination ?? ownerDestination;
-  if (destination === undefined) {
-    throw new UsageError(
-      `Usage: vapi sweep [<address>] [--network <caip2>]\nNo address was provided and wallet ${target.name} is not linked. Run vapi login first.`,
-    );
+  const person = explicitDestination === undefined ? undefined : personAtTerminal(dependencies);
+
+  function resolveDestination({ name, entry }: WalletTarget) {
+    const linkedOwner = entry.link?.owner;
+    const ownerDestination =
+      explicitDestination === undefined ||
+      (linkedOwner !== undefined &&
+        isAddress(linkedOwner, { strict: false }) &&
+        isAddress(explicitDestination, { strict: false }) &&
+        getAddress(linkedOwner) === getAddress(explicitDestination))
+        ? linkedOwner
+        : undefined;
+    const destination = ownerDestination ?? explicitDestination;
+    if (destination === undefined) {
+      throw new UsageError(
+        `Usage: vapi sweep [<address>] [--network <caip2>]\nNo address was provided and wallet ${name} is not linked. Run vapi login first.`,
+      );
+    }
+    if (ownerDestination === undefined && person?.allowed === false) {
+      const retryArgs =
+        parsed.one(WALLET_OPTION) === undefined ? [...argv, ACCOUNT_OPTION, name] : argv;
+      const command = ["vapi", "sweep", ...retryArgs.map(shellQuote)].join(" ");
+      const ownerHint =
+        linkedOwner === undefined
+          ? ""
+          : "\nRun vapi sweep without an address to return the balance to your owner's wallet from any session.";
+      throw new UsageError(
+        `Sweeping to a destination other than the linked owner is a decision for a person. No money moved. ${person.reason}\nRun it yourself in a terminal: ${command}${ownerHint}`,
+      );
+    }
+    return { destination, ownerDestination };
   }
+
+  // Opening a legacy home can unlock the vault for migration. Defer that work
+  // while checking whether the destination is allowed in this session.
+  const selected = await targetWallet(
+    parsed,
+    dependencies,
+    undefined,
+    person?.allowed === false ? { migrate: false } : undefined,
+  );
+  resolveDestination(selected);
+  const store =
+    person?.allowed === false
+      ? await openWalletStore(dependencies, selected.store.home)
+      : selected.store;
   const paths = getVapiPaths();
   const config = await readConfig(paths.config, io);
   if (requestedNetwork && !isNetworkConfigured(config.networks, requestedNetwork)) {
     throw new Error(`Network ${requestedNetwork} is not configured.`);
   }
-  await withAccountMovementLock(target.store.home, target.name, undefined, async () => {
-    await target.store.reload();
+  await withAccountMovementLock(store.home, selected.name, undefined, async () => {
+    await store.reload();
+    const current = store.resolve({ name: selected.name });
+    const address = await store.readAddress(current.name);
+    if (
+      current.entry.createdAt !== selected.entry.createdAt ||
+      (selected.address !== undefined && address?.toLowerCase() !== selected.address.toLowerCase())
+    ) {
+      throw new UsageError(`Account ${selected.name} changed before the sweep. No money moved.`);
+    }
+    const target = { ...current, store, ...(address === undefined ? {} : { address }) };
+    const { destination, ownerDestination } = resolveDestination(target);
     const [unfinished] = await listUnfinishedMovements({
-      home: target.store.home,
+      home: store.home,
       from: target.name,
     });
     if (unfinished !== undefined) {
@@ -113,7 +174,7 @@ export async function sweepCommand(
         `Account ${target.name} has unfinished movement ${unfinished.id}. Resume it with vapi accounts distribute --resume ${unfinished.id} before sweeping.`,
       );
     }
-    if (target.store.ceilingSweepPending(target.name) !== undefined) {
+    if (store.ceilingSweepPending(target.name) !== undefined) {
       throw new Error(
         `Account ${target.name} has an unresolved automatic ceiling sweep. Run vapi status to reconcile it before sweeping.`,
       );
@@ -177,16 +238,27 @@ export async function sweepCommand(
   });
 }
 
+function shellQuote(value: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
 function formatWallet(wallet: Awaited<ReturnType<typeof getWallet>>): string {
   return [`Address: ${wallet.address}`, ...formatBalanceLines(wallet)].join("\n");
 }
 
 function formatBalanceLines(wallet: Awaited<ReturnType<typeof getWallet>>): string[] {
-  return wallet.balances.map((entry) =>
-    entry.error
-      ? `${entry.name} (${entry.network}): unavailable — ${entry.error}`
-      : `${entry.name} (${entry.network}): ${entry.usdc} USDC (${entry.usdcAtomic} atomic)`,
-  );
+  return wallet.balances.map((entry) => {
+    const network = `${entry.name} (${entry.network})`;
+    if (entry.error) return `${network}: unavailable — ${entry.error}`;
+    const usdc = `${entry.usdc} USDC (${entry.usdcAtomic} atomic)`;
+    if (entry.gasSymbol === null) return `${network}: ${usdc}`;
+    const gas = usesUsdcGas(entry.network)
+      ? `gas paid in ${entry.gasSymbol}`
+      : entry.gas === null
+        ? `${entry.gasSymbol} balance could not be read`
+        : `${entry.gas} ${entry.gasSymbol} (${entry.gasAtomic} atomic)`;
+    return `${network}: ${usdc}, ${gas}`;
+  });
 }
 
 function formatFund(address: string, url: string, opened: boolean): string {

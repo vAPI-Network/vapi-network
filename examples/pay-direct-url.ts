@@ -6,7 +6,7 @@
  *
  * Prerequisites:
  *   vapi setup                  # initialize local non-custodial wallet
- *   vapi wallet status          # confirm USDC balance on Base (>= $0.05)
+ *   vapi balance                # confirm USDC balance on Base (>= $0.05)
  *
  * Run:
  *   pnpm build && node --experimental-strip-types examples/pay-direct-url.ts

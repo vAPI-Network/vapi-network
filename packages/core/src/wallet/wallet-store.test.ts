@@ -577,8 +577,8 @@ describe("wallet selection", () => {
   it("asks for vapi init when there is no wallet at all", async () => {
     const home = await makeHome();
     const store = await openStore(home);
-    expect(() => store.resolve()).toThrow("No wallet yet. Run vapi init.");
-    expect(() => store.resolve({ name: "main" })).toThrow("No wallet yet. Run vapi init.");
+    expect(() => store.resolve()).toThrow("No wallet yet. Run vapi setup.");
+    expect(() => store.resolve({ name: "main" })).toThrow("No wallet yet. Run vapi setup.");
   });
 });
 

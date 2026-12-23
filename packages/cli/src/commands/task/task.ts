@@ -247,11 +247,6 @@ async function taskCommandInner(
   dependencies: CliDependencies,
 ): Promise<number | undefined> {
   const verb = argv[0];
-  if (verb === "--help" || verb === "help") {
-    if (argv.length !== 1) throw new UsageError("Usage: vapi task --help.");
-    io.stdout(json ? JSON.stringify({ command: "task help", help: TASK_HELP }) : TASK_HELP);
-    return;
-  }
   if (!IMPLEMENTED_VERBS.includes(verb as (typeof IMPLEMENTED_VERBS)[number]))
     throw new UsageError(USAGE);
   const now = dependencies.now?.() ?? new Date();

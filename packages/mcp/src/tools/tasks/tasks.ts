@@ -602,6 +602,7 @@ type TasksToolsOptions = TasksOverrides & {
   session: WalletSession;
   secrets: SecretStore;
   wallets?: WalletStore | undefined;
+  allowPrivateNetwork: boolean;
   fetchImpl: typeof fetch;
   apiBase: string;
   ledgerPath?: string | undefined;
@@ -1298,7 +1299,10 @@ export function createTasksTools(options: TasksToolsOptions) {
         caps: await spendCapsForWallet(options.wallets!, ctx.selected.name),
         wallet: ctx.selected.name,
         ledgerPath: options.ledgerPath ?? getVapiPaths(home).ledger,
-        config: await loadConfig(getVapiPaths(home).config),
+        config: {
+          ...(await loadConfig(getVapiPaths(home).config)),
+          allowPrivateNetwork: options.allowPrivateNetwork,
+        },
         now,
         unlock: async () => (await options.session.payment(ctx.selected.name)).account,
         fetchImpl: options.fetchImpl,

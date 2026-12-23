@@ -167,7 +167,7 @@ export async function taskContext(
   } catch (error) {
     if (!(
       error instanceof KeystoreError &&
-      error.message === "No wallet yet. Run vapi init." &&
+      error.message === "No wallet yet. Run vapi setup." &&
       parsed.one("--wallet") === undefined &&
       !env.VAPI_WALLET?.trim()
     ))
