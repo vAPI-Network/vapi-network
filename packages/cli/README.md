@@ -9,7 +9,7 @@ locally.
 The `vapi docs`, `vapi docs search` and `vapi docs read` commands access the
 public documentation without a wallet, account or payment.
 
-`vapi init`, `vapi wallet create <name>` and `vapi mcp install <app>`
+`vapi setup`, `vapi accounts add <name>` and `vapi mcp install <app>`
 offer to link the wallet to your vAPI dashboard in an interactive terminal.
 Use `--no-link` to skip the prompt. Non-interactive and JSON runs return a login
 hint, and a failed link leaves wallet creation or MCP installation successful.

@@ -110,7 +110,7 @@ to its human.
 The x402 reference packages shorten the Solana CAIP-2 reference to
 `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`; vAPI accepts that identifier as an
 alias while persisting the full genesis hash above. Enable Arc mainnet with
-`vapi init --networks base,arc` (or the same `--networks` value on `vapi import`), `vapi accounts --enable arc`, or `ARC_RPC_URL`. Its
+`vapi setup --networks base,arc` (or the same `--networks` value on `vapi import`), `vapi accounts --enable arc`, or `ARC_RPC_URL`. Its
 explorer is `https://explorer.arc.io`.
 
 The legacy `vapi accounts --account <name>` and `vapi accounts --enable <network>` forms list one deposit account per configured network: its CAIP-2 ID,
@@ -132,7 +132,7 @@ for gas by default. Set `VAPI_ARC_GAS_HEADROOM_USDC` to a non-negative USDC
 amount with at most 6 decimals to override that reserve; if the account balance
 does not exceed the reserve, the sweep refuses.
 
-Solana listings remain searchable, but the device vault does not support Solana keys yet. Inspecting or paying a Solana listing returns `unsupported_network`. Solana setup through `vapi init --networks base,solana` or `vapi accounts --enable solana` is refused. The network table describes protocol metadata, not released vault payment support.
+Solana listings remain searchable, but the device vault does not support Solana keys yet. Inspecting or paying a Solana listing returns `unsupported_network`. Solana setup through `vapi setup --networks base,solana` or `vapi accounts --enable solana` is refused. The network table describes protocol metadata, not released vault payment support.
 
 ## Sign-in with X
 

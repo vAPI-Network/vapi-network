@@ -91,7 +91,7 @@ console.log(wallet.address, wallet.linked, wallet.owner);
 ```
 
 The `docs` namespace needs no wallet, account, credential or payment. It is
-available before `vapi init` or `vapi setup`:
+available before `vapi setup`:
 
 ```ts
 import { createVapiClient } from "vapi-network";
