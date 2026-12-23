@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Fixed
+
+- Automatic ceiling sweeps skip accounts whose sweep destination is their own wallet.
+
 ## 0.22.2 - 2026-12-21
 
 The CLI, SDK and local MCP server refuse a payment the account cannot cover before signing, and open task searches return complete pages.
