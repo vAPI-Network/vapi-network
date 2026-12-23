@@ -7,8 +7,8 @@ import {
   DEFAULT_MAX_PER_TASK_USD,
   SWARM_NAME_PATTERN,
   accountTaskLimitsUnderProfile,
-  activeAgentMarker,
   assertWalletName,
+  ceilingCapsJson,
   createRunBudget,
   createRunId,
   formatUsdc,
@@ -20,6 +20,7 @@ import {
   readAgentProfile,
   readSpendLedgerRows,
   readSwarm,
+  readVaultFileUnlocked,
   removeAgentProfile,
   spendCapsForWallet,
   utcDateKey,
@@ -29,6 +30,7 @@ import {
 } from "@vapi-network/core";
 import { forgetAgentLink, UNCONFIRMED_REVOCATION_MESSAGE } from "@vapi-network/core/agent-link";
 import { routerUsage } from "@vapi-network/core/router-client";
+import { taskPolicyForWallet } from "@vapi-network/core/tasks";
 import {
   agentToolNames,
   getWallet,
@@ -42,11 +44,16 @@ import { UsageError, parseArguments } from "../../args.js";
 import {
   commandFetch,
   getEnvironment,
-  isStdinInteractive,
   loadCommandFetch,
   type CliDependencies,
   type CliIo,
 } from "../../cli-context.js";
+import {
+  checkLimitRaises,
+  checkTaskPolicyTransition,
+  taskLimitsWithoutProfile,
+  withTaskPolicyLock,
+} from "../../limit-raise.js";
 import {
   buildAgentRunDeps,
   explicitWallet,
@@ -58,10 +65,16 @@ import {
   visibleLine,
 } from "./agent-run.js";
 import { runLoginFlow } from "../login/index.js";
-import { accountsCapsCommand, walletCreateCommand } from "../wallet/index.js";
+import { formatCaps, formatTaskLimits, walletCreateCommand } from "../wallet/accounts.js";
 import { redactDetachedRunText } from "./run-redaction.js";
 import { parseRuntimeKind, resolveRuntime } from "./runtime-local.js";
-import { getSecretStore, openWalletStore, targetWallet } from "../../wallet-session.js";
+import {
+  getSecretStore,
+  openWalletStore,
+  recordAudit,
+  targetWallet,
+  walletHeader,
+} from "../../wallet-session.js";
 
 const AGENT_USAGE = "Usage: vapi agent create|run|list|show|pause|resume|revoke";
 const CREATE_USAGE =
@@ -146,6 +159,9 @@ async function createCommand(
   }
   const callBudget = usdOption(parsed.one("--call-budget") ?? "1", "--call-budget", true);
   const maxPerCall = usdOption(parsed.one("--max-per-call") ?? "0.05", "--max-per-call");
+  if (BigInt(maxPerCall.atomic) > BigInt(callBudget.atomic)) {
+    throw new UsageError("The per-call cap cannot be larger than the per-day cap.");
+  }
   const routerBudget = usdOption(parsed.one("--router-budget") ?? "1", "--router-budget", true);
   // An account that already exists keeps what its owner set. A task limit set below the
   // default goes into the profile unless an option names another value.
@@ -180,37 +196,8 @@ async function createCommand(
         String(DEFAULT_AUTO_RELEASE_BELOW_USD)),
     "--auto-release-below",
   );
-  // Raising a task limit or the per-day cap of an account that already exists is a decision
-  // for a person, as it is in `vapi accounts caps`. `--yes` does not stand in for the person.
-  if (owned !== undefined) {
-    const raised = [
-      ...(maxPerTask.number > (owned.taskPolicy?.maxPerTaskUsd ?? DEFAULT_MAX_PER_TASK_USD)
-        ? [`--max-per-task ${maxPerTask.text}`]
-        : []),
-      ...(approveAbove.number > (owned.taskPolicy?.approveAboveUsd ?? 0.5)
-        ? [`--approve-above ${approveAbove.text}`]
-        : []),
-      ...(BigInt(callBudget.atomic) > BigInt(owned.spendCaps.perDayAtomic)
-        ? [`--call-budget ${callBudget.text}`]
-        : []),
-    ];
-    const marker = activeAgentMarker(getEnvironment(dependencies));
-    if (raised.length > 0 && (marker !== undefined || !isStdinInteractive(dependencies)))
-      throw new UsageError(
-        `Account ${name} already exists, and ${raised.join(", ")} would raise what it has now: ${owned.taskPolicy?.maxPerTaskUsd ?? DEFAULT_MAX_PER_TASK_USD} USD per task, approval above ${owned.taskPolicy?.approveAboveUsd ?? 0.5} USD, ${formatUsdc(BigInt(owned.spendCaps.perDayAtomic))} USD per day. Raising a limit is a decision for a person. Nothing was changed. ${marker === undefined ? "Standard input is not a terminal." : `${marker} is set, so this is an agent session.`} Run the command yourself in a terminal, or leave these values at or below the account's.`,
-      );
-  }
+  const spendCaps = { perCallAtomic: maxPerCall.atomic, perDayAtomic: callBudget.atomic };
   const commandIo = json ? { stdout: () => undefined, stderr: io.stderr } : io;
-  if (owned === undefined) {
-    await walletCreateCommand([name, "--label", name], json, commandIo, dependencies);
-  }
-  await accountsCapsCommand(
-    [name, "--per-call", maxPerCall.text, "--per-day", callBudget.text],
-    json,
-    commandIo,
-    dependencies,
-  );
-
   const profile: AgentProfile = {
     version: 1,
     name,
@@ -227,18 +214,122 @@ async function createCommand(
     paused: false,
     createdAt: (dependencies.now?.() ?? new Date()).toISOString(),
   };
-  // From here the profile holds this wallet's task limits. A limit raised earlier on the
-  // account itself is cleared first: left in place, it would apply again, unnoticed, the day
-  // the profile is removed. A limit the owner set below the default stays, so that day never
-  // leaves the account with a laxer limit than its owner chose.
   let clearedAccountTaskLimits = false;
-  const keptAccountTaskLimits = (
-    await initialStore.updateTaskPolicy(name, (current) => {
-      const kept = accountTaskLimitsUnderProfile(current);
-      clearedAccountTaskLimits = JSON.stringify(kept) !== JSON.stringify(current);
-      return kept;
-    })
-  ).taskPolicy;
+  const keptAccountTaskLimits = await withTaskPolicyLock(initialStore.home, async () => {
+    if (await profileFileExists(paths.agentsDir, name)) {
+      throw new Error(`Agent ${name} already exists.`);
+    }
+    await initialStore.reload();
+    const newAccount = !initialStore.has(name);
+    const taskPolicy = newAccount
+      ? undefined
+      : await taskPolicyForWallet({
+          directory: initialStore.home,
+          wallet: name,
+          schema: registeredAgentProfileSchema,
+          warn: io.stderr,
+        });
+    let created: Awaited<ReturnType<typeof walletCreateCommand>> | undefined;
+    if (newAccount) {
+      const profiles = await listAgentProfiles(initialStore.home, {
+        ...agentProfileOptions,
+        warn: io.stderr,
+      });
+      if (profiles.some((profile) => profile.wallet === name))
+        throw new UsageError(`Account name ${name} is already used by an agent profile.`);
+      // Only a successful creation can install the initial caps without a person.
+      created = await walletCreateCommand(
+        [name, "--label", name],
+        json,
+        commandIo,
+        dependencies,
+        spendCaps,
+      );
+    }
+    const options = {
+      maxPerTaskUsd: `--max-per-task ${maxPerTask.text}`,
+      approveAboveUsd: `--approve-above ${approveAbove.text}`,
+      perCallAtomic: `--max-per-call ${maxPerCall.text}`,
+      perDayAtomic: `--call-budget ${callBudget.text}`,
+      ceilingAtomic: "--ceiling",
+    };
+    const retry = [...argv, ...(json ? ["--json"] : [])]
+      .map((arg) => (/^[a-zA-Z0-9_./-]+$/u.test(arg) ? arg : `'${arg.replace(/'/gu, "'\\''")}'`))
+      .join(" ");
+    const writeProfile = dependencies.agent?.writeAgentProfile ?? writeAgentProfile;
+    let previousTaskLimits: Parameters<typeof formatTaskLimits>[0] | undefined;
+    const entry = await initialStore.updateAccountLimits(
+      name,
+      async (current) => {
+        // The vault never reuses a derivation index. Importing the same key is a separate account.
+        const isCreatedAccount =
+          created !== undefined &&
+          created.createdAt === current.createdAt &&
+          (await readVaultFileUnlocked(join(initialStore.home, "vault.json"))).accounts.some(
+            (account) =>
+              account.name === name &&
+              account.kind === "derived" &&
+              account.address === created.address,
+          );
+        const currentTaskPolicy =
+          taskPolicy?.source === "agent-profile"
+            ? taskPolicy
+            : taskLimitsWithoutProfile(current.taskPolicy);
+        if (!isCreatedAccount || current.taskPolicy !== undefined) {
+          checkLimitRaises(
+            { ...current.spendCaps, ...currentTaskPolicy },
+            { ...(isCreatedAccount ? {} : spendCaps), ...profile },
+            dependencies,
+            `vapi agent create ${retry}`,
+            (raised) => {
+              const perCall = raised.includes("perCallAtomic")
+                ? `${formatUsdc(BigInt(current.spendCaps.perCallAtomic))} USD per call, `
+                : "";
+              return `Account ${name} already exists, and ${raised.map((limit) => options[limit]).join(", ")} would raise what it has now: ${currentTaskPolicy.maxPerTaskUsd} USD per task, approval above ${currentTaskPolicy.approveAboveUsd} USD, ${perCall}${formatUsdc(BigInt(current.spendCaps.perDayAtomic))} USD per day. Raising a limit is a decision for a person.`;
+            },
+          );
+        }
+        if (taskPolicy?.source === "agent-profile")
+          throw new UsageError(`Account ${name} already has an agent profile.`);
+        if (!isCreatedAccount) {
+          previousTaskLimits = taskPolicy ?? {
+            ...currentTaskPolicy,
+            source: current.taskPolicy === undefined ? "defaults" : "account",
+          };
+        }
+
+        // Keep limits that were tighter than the defaults for when the profile is removed.
+        const kept = accountTaskLimitsUnderProfile(current.taskPolicy);
+        clearedAccountTaskLimits = JSON.stringify(kept) !== JSON.stringify(current.taskPolicy);
+        return {
+          ...(isCreatedAccount ? {} : { spendCaps }),
+          ...(clearedAccountTaskLimits ? { taskPolicy: kept ?? null } : {}),
+        };
+      },
+      () => writeProfile(paths.directory, profile, agentProfileOptions),
+    );
+    if (previousTaskLimits !== undefined) {
+      const { ceilingUsd } = ceilingCapsJson(initialStore.ceilingCaps(name));
+      const ceiling = ceilingUsd === "off" ? "off" : `${ceilingUsd} USDC`;
+      await recordAudit(dependencies, "wallet.caps", {
+        wallet: name,
+        detail: `${formatCaps(entry.spendCaps)}, ceiling ${ceiling}`,
+      });
+      if (!json) {
+        const address = await initialStore.readAddress(name);
+        io.stdout(walletHeader({ name, ...(address === undefined ? {} : { address }) }));
+        io.stdout(
+          [
+            `Spend caps updated for ${name}.`,
+            `Spend caps: ${formatCaps(entry.spendCaps)}`,
+            `Ceiling: ${ceiling}`,
+            `Task limits: ${formatTaskLimits(previousTaskLimits)}`,
+          ].join("\n"),
+        );
+      }
+    }
+    return entry.taskPolicy;
+  });
   if (keptAccountTaskLimits)
     io.stderr(
       `Account ${name} keeps the task limits its owner set below the defaults. When the agent profile is removed it returns to ${keptAccountTaskLimits.maxPerTaskUsd ?? DEFAULT_MAX_PER_TASK_USD} USD per task and approval above ${keptAccountTaskLimits.approveAboveUsd ?? 0.5} USD. The agent profile holds the limits now: ${profile.maxPerTaskUsd} USD per task, approval above ${profile.approveAboveUsd} USD.`,
@@ -247,8 +338,6 @@ async function createCommand(
     io.stderr(
       `The task limits set for account ${name} with vapi accounts caps were cleared. The agent profile holds them now: ${profile.maxPerTaskUsd} USD per task, approval above ${profile.approveAboveUsd} USD.`,
     );
-  const writeProfile = dependencies.agent?.writeAgentProfile ?? writeAgentProfile;
-  await writeProfile(paths.directory, profile, agentProfileOptions);
   await runLoginFlow(["--account", name, "--label", name], json, commandIo, dependencies, {
     routerAllowanceUsd: routerBudget.number,
   });
@@ -603,8 +692,10 @@ async function setPausedCommand(
   const paths = getVapiPaths();
   const readProfile = dependencies.agent?.readAgentProfile ?? readAgentProfile;
   const writeProfile = dependencies.agent?.writeAgentProfile ?? writeAgentProfile;
-  const profile = await readProfile(paths.directory, name, agentProfileOptions);
-  await writeProfile(paths.directory, { ...profile, paused }, agentProfileOptions);
+  await withTaskPolicyLock(paths.directory, async () => {
+    const profile = await readProfile(paths.directory, name, agentProfileOptions);
+    await writeProfile(paths.directory, { ...profile, paused }, agentProfileOptions);
+  });
   const state = paused ? "paused" : "resumed";
   io.stdout(json ? JSON.stringify({ name, paused }) : `Agent ${name} ${state}.`);
 }
@@ -622,43 +713,66 @@ async function revokeCommand(
   const paths = getVapiPaths();
   const readProfile = dependencies.agent?.readAgentProfile ?? readAgentProfile;
   const removeProfile = dependencies.agent?.removeAgentProfile ?? removeAgentProfile;
-  const profile = await readProfile(paths.directory, name, agentProfileOptions);
-  const target = await targetWallet(explicitWallet(profile.wallet), dependencies);
-  const owner = target.entry.link?.owner;
+  const readTarget = async () => {
+    const profile = await readProfile(paths.directory, name, agentProfileOptions);
+    const target = await targetWallet(explicitWallet(profile.wallet), dependencies);
+    const profiles = (
+      await listAgentProfiles(paths.directory, { ...agentProfileOptions, warn: io.stderr })
+    ).filter((candidate) => candidate.wallet === profile.wallet);
+    const remaining = profiles.slice();
+    const index = remaining.findIndex(
+      (candidate) => JSON.stringify(candidate) === JSON.stringify(profile),
+    );
+    if (index !== -1) remaining.splice(index, 1);
+    checkTaskPolicyTransition(
+      profiles,
+      remaining,
+      target.entry.taskPolicy,
+      dependencies,
+      `vapi agent revoke ${name}`,
+    );
+    return target;
+  };
+  const initial = await readTarget();
   let balance: string | undefined;
   let config: Awaited<ReturnType<typeof loadConfig>> | undefined;
   try {
     config = await loadConfig(paths.config, process.env, { notice: io.stderr });
-    balance = await baseBalance(target.address, config, dependencies);
+    balance = await baseBalance(initial.address, config, dependencies);
   } catch {
     // Revocation and local credential removal must not depend on a balance read.
   }
   const forget = dependencies.agentLink?.forgetAgentLink ?? forgetAgentLink;
-  let revoked: boolean;
-  try {
-    revoked =
-      (await forget({
-        secrets: getSecretStore(dependencies),
-        wallets: target.store,
-        wallet: target.name,
-        // An unreadable config keeps the address check on rather than block revocation.
-        fetchImpl: commandFetch(dependencies, config ?? {}),
-        home: paths.directory,
-      })) === true;
-  } finally {
-    await removeProfile(paths.directory, name);
-  }
-  const sweep = `vapi sweep ${owner ?? "<address>"} --account ${profile.wallet}`;
+  const { target, revoked } = await withTaskPolicyLock(paths.directory, async () => {
+    const target = await readTarget();
+    try {
+      const revoked =
+        (await forget({
+          secrets: getSecretStore(dependencies),
+          wallets: target.store,
+          wallet: target.name,
+          // An unreadable config keeps the address check on rather than block revocation.
+          fetchImpl: commandFetch(dependencies, config ?? {}),
+          home: paths.directory,
+        })) === true;
+      return { target, revoked };
+    } finally {
+      await removeProfile(paths.directory, name);
+    }
+  });
+  const owner = target.entry.link?.owner;
+  if (target.address !== initial.address) balance = undefined;
+  const sweep = `vapi sweep ${owner ?? "<address>"} --account ${target.name}`;
   if (!json && !revoked) io.stdout(UNCONFIRMED_REVOCATION_MESSAGE);
   const message =
     balance === undefined
-      ? `The wallet ${profile.wallet} still holds funds. Send it back with ${sweep}.`
-      : `The wallet ${profile.wallet} still holds $${balance}. Send it back with ${sweep}.`;
+      ? `The wallet ${target.name} still holds funds. Send it back with ${sweep}.`
+      : `The wallet ${target.name} still holds $${balance}. Send it back with ${sweep}.`;
   io.stdout(
     json
       ? JSON.stringify({
           name,
-          wallet: profile.wallet,
+          wallet: target.name,
           revoked,
           walletKept: true,
           ...(balance === undefined ? {} : { balanceUsd: balance }),

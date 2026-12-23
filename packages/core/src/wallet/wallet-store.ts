@@ -21,6 +21,7 @@ import { FileLockedError, withFileLock, writeJsonAtomic } from "../atomic-file.j
 import { appendAudit, type AuditRecord } from "../audit.js";
 import {
   DEFAULT_CEILING_ATOMIC,
+  DEFAULT_MAX_PER_TASK_USD,
   DEFAULT_SPEND_CAPS,
   getVapiPaths,
   spendCapsSchema,
@@ -29,6 +30,7 @@ import {
   type WalletTaskPolicy,
 } from "../config.js";
 import { isMissingFile } from "../errno.js";
+import { DEFAULT_APPROVE_ABOVE_USD } from "./agent-profiles.js";
 import { deriveEvmPrivateKey, phraseToSeed } from "./hd.js";
 import {
   KeystoreError,
@@ -284,6 +286,13 @@ export type WalletBalanceReader = (address: string) => Promise<bigint>;
 type WalletRenameOptions = {
   secrets?: SecretStore;
   serialize?: <T>(operation: () => Promise<T>) => Promise<T>;
+  beforeRename?: (entry: Readonly<WalletEntry>) => void | Promise<void>;
+};
+
+type AccountLimitUpdate = {
+  spendCaps?: SpendCaps;
+  ceilingAtomic?: bigint | null;
+  taskPolicy?: WalletTaskPolicy | null;
 };
 
 type WalletRemoveOptions = {
@@ -752,6 +761,73 @@ export class WalletStore {
     return await this.updateCeiling(name, () => ceilingAtomic);
   }
 
+  /**
+   * Applies related limits under the registry write lock. An optional publication runs after
+   * the registry write and must be atomic, so a failed publication can restore the old limits.
+   */
+  async updateAccountLimits(
+    name: string,
+    update: (
+      entry: Readonly<WalletEntry>,
+      ceilingAtomic: bigint | null,
+    ) => AccountLimitUpdate | Promise<AccountLimitUpdate>,
+    publish?: () => Promise<void>,
+  ): Promise<WalletEntry> {
+    const walletName = assertWalletName(name);
+    return await withRegistryLock(this.registryPath, async () => {
+      // A removal can have passed preflight and released the registry to
+      // change the vault. Do not publish a profile on a departing account.
+      if (publish) await this.assertNoIntent(walletName);
+      const registry = await this.readRegistry();
+      const current = ownWalletEntry(registry.wallets, walletName);
+      if (!current) {
+        throw new KeystoreError(unknownWalletMessage(walletName, Object.keys(registry.wallets)));
+      }
+
+      const next = await update(structuredClone(current), storedCeilingAtomic(current));
+      const entry = { ...current };
+      if (next.spendCaps !== undefined) entry.spendCaps = spendCapsSchema.parse(next.spendCaps);
+      if (next.ceilingAtomic !== undefined) {
+        if (next.ceilingAtomic !== null && next.ceilingAtomic < 0n) {
+          throw new KeystoreError("The wallet ceiling cannot be negative.");
+        }
+        entry.ceilingAtomic = next.ceilingAtomic?.toString() ?? null;
+      }
+      if (next.taskPolicy === null) delete entry.taskPolicy;
+      else if (next.taskPolicy !== undefined)
+        entry.taskPolicy = walletTaskPolicySchema.parse(next.taskPolicy);
+
+      const changed = JSON.stringify(entry) !== JSON.stringify(current);
+      if (changed) {
+        registry.wallets[walletName] = entry;
+        await this.writeRegistry(registry);
+      } else {
+        this.registry = registry;
+      }
+      try {
+        await publish?.();
+      } catch (error) {
+        if (changed) {
+          registry.wallets[walletName] = current;
+          try {
+            await this.writeRegistry(registry);
+          } catch (rollbackError) {
+            // Registry writes only reject before publishing the replacement file.
+            const ceiling = storedCeilingAtomic(entry);
+            const task = entry.taskPolicy?.maxPerTaskUsd ?? DEFAULT_MAX_PER_TASK_USD;
+            const approval = entry.taskPolicy?.approveAboveUsd ?? DEFAULT_APPROVE_ABOVE_USD;
+            throw new AggregateError(
+              [error, rollbackError],
+              `${error instanceof Error ? error.message : String(error)}. Could not restore the previous limits for ${walletName}. Stored limits are ${entry.spendCaps.perCallAtomic} atomic USDC per call, ${entry.spendCaps.perDayAtomic} atomic USDC per day, ${ceiling === null ? "ceiling off" : `${ceiling} atomic USDC ceiling`}, ${task} USD per task, and approval above ${approval} USD.`,
+            );
+          }
+        }
+        throw error;
+      }
+      return structuredClone(entry);
+    });
+  }
+
   /** Updates a ceiling from the latest value while holding the registry write lock. */
   async updateCeiling(
     name: string,
@@ -1125,6 +1201,27 @@ export class WalletStore {
     );
     const legacyExists = await pathExists(wallet.path);
     const mutate = async (): Promise<ResolvedWallet> => {
+      // Decide the policy change on a fresh entry. Leave the registry free
+      // during keychain and vault access, then move the latest caps at commit.
+      const sourceEntry = (registry: WalletRegistry) => {
+        const entry = ownWalletEntry(registry.wallets, source);
+        if (
+          !entry ||
+          entry.createdAt !== wallet.entry.createdAt ||
+          entry.link?.clientId !== wallet.entry.link?.clientId ||
+          ownWalletEntry(registry.wallets, target)
+        ) {
+          throw new KeystoreError(
+            `Wallet ${source} or ${target} changed during rename. Inspect both accounts and retry.`,
+          );
+        }
+        return entry;
+      };
+      let renamedEntry = await withRegistryLock(this.registryPath, async () => {
+        const entry = sourceEntry(await this.readRegistry());
+        await options.beforeRename?.(structuredClone(entry));
+        return entry;
+      });
       const secretMigration =
         wallet.entry.link === undefined
           ? undefined
@@ -1145,9 +1242,15 @@ export class WalletStore {
           legacyRenamed = true;
         }
         await this.update((registry) => {
-          const entry = registry.wallets[wallet.name];
+          const entry = sourceEntry(registry);
+          if (JSON.stringify(entry.taskPolicy) !== JSON.stringify(renamedEntry.taskPolicy)) {
+            throw new KeystoreError(
+              `Task policy changed for ${source} during rename. Retry with the new policy.`,
+            );
+          }
+          renamedEntry = entry;
           delete registry.wallets[wallet.name];
-          if (entry) registry.wallets[target] = entry;
+          registry.wallets[target] = entry;
           if (registry.default === wallet.name) registry.default = target;
         });
         registryRenamed = true;
@@ -1179,7 +1282,7 @@ export class WalletStore {
         throw error;
       }
       await secretMigration?.commit().catch(() => undefined);
-      return { name: target, path: targetPath, entry: wallet.entry };
+      return { name: target, path: targetPath, entry: structuredClone(renamedEntry) };
     };
     return options.serialize === undefined ? await mutate() : await options.serialize(mutate);
   }

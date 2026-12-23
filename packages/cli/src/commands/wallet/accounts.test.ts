@@ -27,12 +27,14 @@ import {
   type pollDeviceLink,
   type startDeviceLink,
 } from "@vapi-network/core/agent-link";
-import { taskPolicyForWallet } from "@vapi-network/core/tasks";
+import * as taskOperations from "@vapi-network/core/tasks";
 import { registeredAgentProfileSchema } from "@vapi-network/mcp";
 import type { Hex } from "viem";
 
 import { runCli as runCliWithDependencies, type CliDependencies, type CliIo } from "../../cli.js";
 import { type CliPrompts } from "../../cli-context.js";
+
+const { taskPolicyForWallet } = taskOperations;
 
 const PRIVATE_KEYS = [
   `0x${"11".repeat(32)}`,
@@ -70,6 +72,7 @@ const homes: string[] = [];
 const secretStores = new Map<string, SecretStore>();
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   restoreEnvironment("VAPI_HOME", originalHome);
   secretStores.clear();
   await Promise.all(homes.splice(0).map((path) => rm(path, { recursive: true, force: true })));
@@ -281,6 +284,63 @@ describe("vapi accounts import", () => {
 });
 
 describe("vapi accounts rename, use, remove, and the wallet alias", () => {
+  it.each(["with a free destination", "after a concurrent destination removal"])(
+    "refuses a rename that would detach a tighter task policy %s",
+    async (scenario) => {
+      const home = await initializedHome("vapi-accounts-rename-policy-");
+      const store = await WalletStore.open(home, { secrets: testSecretStore(home) });
+      await store.updateTaskPolicy("main", () => ({ maxPerTaskUsd: 100, approveAboveUsd: 0 }));
+      await writeAgentProfile(
+        home,
+        {
+          version: 1,
+          name: "researcher",
+          wallet: "main",
+          model: "model",
+          instructions: "",
+          maxPerTaskUsd: 5,
+          approveAboveUsd: 0,
+          createdAt: "2026-10-08T00:00:00.000Z",
+        },
+        { schema: registeredAgentProfileSchema },
+      );
+      const args = ["accounts", "rename", "main", "renamed", "--json"];
+      const captured = captureIo();
+      const agent = { ...baseDependencies(), env: { CLAUDECODE: "1" }, stdinIsTTY: true };
+      if (scenario === "after a concurrent destination removal") {
+        await store.create("renamed");
+        const rename = WalletStore.prototype.rename;
+        vi.spyOn(WalletStore.prototype, "rename").mockImplementationOnce(async function (
+          this: WalletStore,
+          ...args
+        ) {
+          await store.remove("renamed");
+          return await rename.apply(this, args);
+        });
+      }
+      expect(await runCli(args, captured.io, agent)).toBe(2);
+      expect(JSON.parse(captured.stdout[0]!)).toEqual({
+        error:
+          "Raising a task limit is a decision for a person. Nothing was changed. CLAUDECODE is set, so this is an agent session. Run it yourself in a terminal: vapi accounts rename main renamed",
+        exitCode: 2,
+      });
+      await store.reload();
+      expect(store.has("main")).toBe(true);
+      expect(store.has("renamed")).toBe(false);
+      expect(await readFile(join(home, "audit.log"), "utf8")).not.toContain("wallet.rename");
+
+      await store.updateTaskPolicy("main", () => ({ maxPerTaskUsd: 4, approveAboveUsd: 0 }));
+      expect(await runCli(args, captureIo().io, agent)).toBe(0);
+      expect(
+        await taskPolicyForWallet({
+          directory: home,
+          wallet: "renamed",
+          schema: registeredAgentProfileSchema,
+        }),
+      ).toMatchObject({ maxPerTaskUsd: 4, source: "account" });
+    },
+  );
+
   it("renames linked secret entries and changes the default", async () => {
     const home = await initializedHome("vapi-accounts-rename-");
     const entries = testSecretEntries(home);
@@ -382,6 +442,33 @@ describe("vapi accounts rename, use, remove, and the wallet alias", () => {
       await exited;
     }
   }, 15_000);
+
+  it("preserves a reported cap reduction while a linked rename waits for the keychain", async () => {
+    const home = await initializedHome("vapi-accounts-rename-caps-");
+    const secrets = testSecretStore(home);
+    await linkAccount(home);
+    const contender = await WalletStore.open(home, { secrets });
+    const before = { perCallAtomic: "100000", perDayAtomic: "2000000" };
+    const reduced = { ...before, perDayAtomic: "1000000" };
+    await contender.setSpendCaps("main", before);
+
+    const getSecret = secrets.get.bind(secrets);
+    const targetTokens = agentSecretAccounts("analyst").tokens;
+    const lowerCap = vi.fn(async () => {
+      await contender.setSpendCaps("main", reduced);
+    });
+    vi.spyOn(secrets, "get").mockImplementation(async (name) => {
+      if (name === targetTokens) await lowerCap();
+      return await getSecret(name);
+    });
+
+    expect(
+      await runCli(["accounts", "rename", "main", "analyst"], captureIo().io, baseDependencies()),
+    ).toBe(0);
+    expect(lowerCap).toHaveBeenCalledOnce();
+    await contender.reload();
+    expect(contender.entry("analyst")?.spendCaps).toEqual(reduced);
+  });
 
   it("rewrites a funded refusal and removes a zero-balance account after typed confirmation", async () => {
     await initializedHome("vapi-accounts-remove-");
@@ -1238,7 +1325,7 @@ describe("vapi accounts distribute", () => {
   });
 });
 
-describe("vapi accounts caps task limits", () => {
+describe("vapi accounts caps", () => {
   const caps = async (args: string[], dependencies = baseDependencies()) => {
     const captured = captureIo();
     const code = await runCli(["accounts", "caps", "main", ...args], captured.io, dependencies);
@@ -1251,9 +1338,156 @@ describe("vapi accounts caps task limits", () => {
       schema: registeredAgentProfileSchema,
     });
   /** A person at a terminal, outside any agent session. */
-  const person: CliDependencies = { ...baseDependencies(), interactive: true };
+  const person: CliDependencies = { ...baseDependencies(), env: {}, interactive: true };
+  const agent: CliDependencies = {
+    ...person,
+    env: { CLAUDECODE: "1" },
+    stdinIsTTY: true,
+  };
   const auditLines = async (home: string) =>
     (await readFile(join(home, "audit.log"), "utf8")).trim().split("\n");
+
+  it.each([
+    ["preserves an omitted cap", [], 0],
+    ["refuses a newly raised cap", ["--per-day", "1"], 2],
+  ] as const)("%s after a concurrent daily cap reduction", async (_case, options, code) => {
+    const home = await initializedHome("vapi-accounts-raise-race-");
+    const store = await WalletStore.open(home);
+    vi.spyOn(taskOperations, "taskPolicyForWallet").mockImplementationOnce(async (args) => {
+      const policy = await taskPolicyForWallet(args);
+      await store.updateSpendCaps("main", (current) => ({ ...current, perDayAtomic: "500000" }));
+      return policy;
+    });
+    const result = await caps(["--per-call", "0.05", ...options, "--yes", "--json"], agent);
+    expect(result.code).toBe(code);
+    if (code === 2) {
+      expect(JSON.parse(result.stdout[0]!)).toMatchObject({
+        error: expect.stringContaining("Raising --per-day is a decision for a person."),
+      });
+      expect((await auditLines(home)).some((line) => line.includes("wallet.caps"))).toBe(false);
+    }
+    await store.reload();
+    expect(store.entry("main")?.spendCaps).toEqual({
+      perCallAtomic: code === 0 ? "50000" : "100000",
+      perDayAtomic: "500000",
+    });
+  });
+
+  describe.each([
+    ["agent with a terminal", agent, "CLAUDECODE is set, so this is an agent session."],
+    [
+      "unmarked pipe",
+      { ...baseDependencies(), env: {}, interactive: false },
+      "Standard input is not a terminal.",
+    ],
+  ] as const)("%s", (_session, dependencies, reason) => {
+    it.each([
+      ["--per-day 100", "--per-day"],
+      ["--per-call 0.5", "--per-call"],
+      ["--ceiling 6", "--ceiling"],
+      ["--ceiling off", "--ceiling"],
+      ["--per-call 0.05 --per-day 7 --ceiling 4", "--per-day"],
+      ["--per-day 0.5 --ceiling off", "--ceiling"],
+    ])("refuses %s without writing caps or audit", async (options, raised) => {
+      const home = await initializedHome("vapi-accounts-raise-");
+      const registry = join(home, "wallets.json");
+      const before = await readFile(registry, "utf8");
+      const result = await caps([...options.split(" "), "--yes", "--json"], dependencies);
+      expect(result.code).toBe(2);
+      expect(JSON.parse(result.stdout[0]!)).toEqual({
+        error: `Raising ${raised} is a decision for a person. Nothing was changed. ${reason} Run it yourself in a terminal: vapi accounts caps main ${options}`,
+        exitCode: 2,
+      });
+      expect(await readFile(registry, "utf8")).toBe(before);
+      expect((await auditLines(home)).filter((line) => line.includes("wallet.caps"))).toEqual([]);
+    });
+  });
+
+  it("uses the configured ceiling even when the per-day cap sets the effective ceiling", async () => {
+    const home = await initializedHome("vapi-accounts-ceiling-floor-");
+    const store = await WalletStore.open(home);
+    await store.setSpendCaps("main", {
+      perCallAtomic: "100000",
+      perDayAtomic: "10000000",
+    });
+    expect(store.ceilingCaps("main").effectiveCeilingAtomic).toBe(10_000_000n);
+    expect((await caps(["--ceiling", "6", "--yes", "--json"], agent)).code).toBe(2);
+    await store.reload();
+    expect(store.ceilingCaps("main").ceilingAtomic).toBe(5_000_000n);
+    expect((await auditLines(home)).filter((line) => line.includes("wallet.caps"))).toEqual([]);
+  });
+
+  it("uses the same raise rule for the wallet caps alias", async () => {
+    const home = await initializedHome("vapi-wallet-alias-raise-");
+    const captured = captureIo();
+    expect(
+      await runCli(
+        ["wallet", "caps", "main", "--per-day", "100", "--yes", "--json"],
+        captured.io,
+        agent,
+      ),
+    ).toBe(2);
+    expect(JSON.parse(captured.stdout[0]!)).toMatchObject({
+      error: expect.stringContaining(
+        "Run it yourself in a terminal: vapi accounts caps main --per-day 100",
+      ),
+      exitCode: 2,
+    });
+    expect((await WalletStore.open(home)).entry("main")?.spendCaps.perDayAtomic).toBe("1000000");
+    expect((await auditLines(home)).filter((line) => line.includes("wallet.caps"))).toEqual([]);
+  });
+
+  it("lets an agent lower or keep all five limits and set a ceiling when it is off", async () => {
+    const home = await initializedHome("vapi-accounts-lower-");
+    const store = await WalletStore.open(home);
+    await store.setCeiling("main", null);
+    expect((await caps(["--ceiling", "off", "--json"], agent)).code).toBe(0);
+    const lower = [
+      "--per-call",
+      "0.05",
+      "--per-day",
+      "0.5",
+      "--ceiling",
+      "6",
+      "--max-per-task",
+      "50",
+      "--approve-above",
+      "0",
+      "--json",
+    ];
+    for (const ceiling of ["6", "4", "4"]) {
+      lower[5] = ceiling;
+      const result = await caps(lower, agent);
+      expect(result.code).toBe(0);
+      expect(JSON.parse(result.stdout[0]!)).toMatchObject({
+        perCallUsd: "0.05",
+        perDayUsd: "0.5",
+        ceilingUsd: ceiling,
+        taskLimits: { maxPerTaskUsd: 50, approveAboveUsd: 0 },
+      });
+    }
+  });
+
+  it("lets a person raise the spend caps and raise or turn off the ceiling without prompting", async () => {
+    const home = await initializedHome("vapi-accounts-person-raise-");
+    const line = vi.fn(async () => "no");
+    const secret = vi.fn(async () => "");
+    const dependencies = { ...person, stdinIsTTY: true, prompts: { secret, line } };
+    expect(
+      (await caps(["--per-call", "0.5", "--per-day", "7", "--ceiling", "9"], dependencies)).code,
+    ).toBe(0);
+    const store = await WalletStore.open(home);
+    expect(store.entry("main")?.spendCaps).toEqual({
+      perCallAtomic: "500000",
+      perDayAtomic: "7000000",
+    });
+    expect(store.ceilingCaps("main").ceilingAtomic).toBe(9_000_000n);
+    expect((await caps(["--ceiling", "off"], dependencies)).code).toBe(0);
+    await store.reload();
+    expect(store.ceilingCaps("main").ceilingAtomic).toBeNull();
+    expect(line).not.toHaveBeenCalled();
+    expect(secret).not.toHaveBeenCalled();
+  });
   /** A node that answers for Base with the given size limit of the pinned Tasks factory. */
   const baseWithTaskLimit = (maxBaseUnits: bigint) =>
     (() => ({
@@ -1335,6 +1569,32 @@ describe("vapi accounts caps task limits", () => {
     expect(await policy(home)).toMatchObject({ maxPerTaskUsd: 50, approveAboveUsd: 0 });
   });
 
+  it("does not change profile limits if the companion registry write fails", async () => {
+    const home = await initializedHome("vapi-caps-companion-");
+    await writeAgentProfile(
+      home,
+      {
+        version: 1,
+        name: "main",
+        wallet: "main",
+        model: "model",
+        instructions: "",
+        maxPerTaskUsd: 20,
+        createdAt: "2026-10-08T00:00:00.000Z",
+      },
+      { schema: registeredAgentProfileSchema },
+    );
+    const writer = WalletStore.prototype as unknown as { writeRegistry(): Promise<void> };
+    using write = vi
+      .spyOn(writer, "writeRegistry")
+      .mockRejectedValueOnce(new Error("registry unavailable"));
+    expect((await caps(["--per-call", "0.05", "--max-per-task", "10", "--json"], agent)).code).toBe(
+      1,
+    );
+    expect(write).toHaveBeenCalledOnce();
+    expect(await policy(home)).toMatchObject({ maxPerTaskUsd: 20, source: "agent-profile" });
+  });
+
   it("updates the profile of an agent account instead of the account entry", async () => {
     const home = await initializedHome("vapi-accounts-task-limits-");
     await writeAgentProfile(
@@ -1352,6 +1612,20 @@ describe("vapi accounts caps task limits", () => {
       { schema: registeredAgentProfileSchema },
     );
     expect(await policy(home)).toMatchObject({ maxPerTaskUsd: 20, source: "agent-profile" });
+    const refused = await caps(
+      ["--per-call", "0.05", "--ceiling", "4", "--max-per-task", "21", "--yes", "--json"],
+      agent,
+    );
+    expect(refused.code).toBe(2);
+    expect(JSON.parse(refused.stdout[0]!)).toMatchObject({
+      error: expect.stringContaining("Raising a task limit is a decision for a person."),
+      exitCode: 2,
+    });
+    const store = await WalletStore.open(home);
+    expect(store.entry("main")?.spendCaps.perCallAtomic).toBe("100000");
+    expect(store.ceilingCaps("main").ceilingAtomic).toBe(5_000_000n);
+    expect(await policy(home)).toMatchObject({ maxPerTaskUsd: 20, source: "agent-profile" });
+    expect((await auditLines(home)).filter((line) => line.includes("wallet.caps"))).toEqual([]);
     expect((await caps(["--max-per-task", "250", "--json"], person)).code).not.toBe(0);
     const raised = await caps(["--max-per-task", "250", "--yes", "--json"], person);
     expect(raised.code).toBe(0);
@@ -1518,11 +1792,11 @@ describe("vapi accounts caps ceiling", () => {
 
     const off = captureIo();
     expect(
-      await runCli(
-        ["accounts", "caps", "main", "--ceiling", "off", "--json"],
-        off.io,
-        baseDependencies(),
-      ),
+      await runCli(["accounts", "caps", "main", "--ceiling", "off", "--json"], off.io, {
+        ...baseDependencies(),
+        env: {},
+        interactive: true,
+      }),
     ).toBe(0);
     expect(JSON.parse(off.stdout[0]!)).toMatchObject({ ceilingUsd: "off" });
 

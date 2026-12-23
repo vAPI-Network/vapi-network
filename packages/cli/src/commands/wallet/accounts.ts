@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 
 import {
-  activeAgentMarker,
   assertWalletName,
   cancelMovement,
   ceilingCapsJson,
@@ -34,6 +33,7 @@ import {
   type Sibling,
   type SpendCaps,
   type StatusAccount,
+  type WalletEntry,
 } from "@vapi-network/core";
 import { renameAgentLinkWallet } from "@vapi-network/core/agent-link";
 import { exportKeystoreKeys } from "@vapi-network/core/secrets";
@@ -59,12 +59,17 @@ import {
   getEnvironment,
   getPrompts,
   isInteractive,
-  isStdinInteractive,
   loadCommandFetch,
   output,
   type CliDependencies,
   type CliIo,
 } from "../../cli-context.js";
+import {
+  checkLimitRaises,
+  checkTaskPolicyTransition,
+  taskLimitsWithoutProfile,
+  withTaskPolicyLock,
+} from "../../limit-raise.js";
 import { offerDashboardLink } from "../status/index.js";
 import { runLoginFlow } from "../login/index.js";
 import { fileExists } from "../../platform.js";
@@ -396,7 +401,8 @@ export async function walletCreateCommand(
   json: boolean,
   io: CliIo,
   dependencies: CliDependencies,
-): Promise<void> {
+  initialSpendCaps?: SpendCaps,
+): Promise<{ address: string; createdAt: string }> {
   const parsed = parseArguments(argv, {
     valueOptions: new Set(["--networks", "--label"]),
     maximumPositionals: 1,
@@ -415,8 +421,16 @@ export async function walletCreateCommand(
   if (!json) io.stdout(CUSTODY_NOTICE);
   const created = await store.create(name, {
     ...(label === undefined ? {} : { label }),
+    ...(initialSpendCaps === undefined ? {} : { spendCaps: initialSpendCaps }),
   });
   await recordAudit(dependencies, "wallet.create", { wallet: created.name });
+  if (initialSpendCaps !== undefined) {
+    const { ceilingUsd } = ceilingCapsJson(store.ceilingCaps(created.name));
+    await recordAudit(dependencies, "wallet.caps", {
+      wallet: created.name,
+      detail: `${formatCaps(created.entry.spendCaps)}, ceiling ${ceilingUsd} USDC`,
+    });
+  }
   const account = created.account;
   if (!json) await showRecoveryPhrase(created.recoveryPhrase, io, dependencies);
 
@@ -455,6 +469,7 @@ export async function walletCreateCommand(
         : `Pay from it with vapi pay <ref> --account ${created.name}, or make it the default with vapi accounts use ${created.name}.`,
     ].join("\n"),
   );
+  return { address: account.address, createdAt: created.entry.createdAt };
 }
 
 export async function accountsImportCommand(
@@ -516,15 +531,30 @@ export async function accountsRenameCommand(
 ): Promise<void> {
   const parsed = parseArguments(argv, { valueOptions: new Set(), maximumPositionals: 2 });
   const usage = "Usage: vapi accounts rename <old> <new> [--json]";
-  const from = requiredPositional(parsed.positionals[0], "<old>", usage);
-  const to = requiredPositional(parsed.positionals[1], "<new>", usage);
+  const from = assertWalletName(requiredPositional(parsed.positionals[0], "<old>", usage).trim());
+  const to = assertWalletName(requiredPositional(parsed.positionals[1], "<new>", usage));
   const store = await openWalletStore(dependencies);
-  const renamed = await renameAgentLinkWallet({
-    secrets: getSecretStore(dependencies),
-    wallets: store,
-    from,
-    to,
-  });
+  const renamed = await withTaskPolicyLock(store.home, () =>
+    renameAgentLinkWallet({
+      secrets: getSecretStore(dependencies),
+      wallets: store,
+      from,
+      to,
+      beforeRename: async (entry) => {
+        const profiles = await listAgentProfiles(store.home, {
+          schema: registeredAgentProfileSchema,
+          warn: io.stderr,
+        });
+        checkTaskPolicyTransition(
+          profiles.filter((profile) => profile.wallet === from),
+          profiles.filter((profile) => profile.wallet === to),
+          entry.taskPolicy,
+          dependencies,
+          `vapi accounts rename ${from} ${to}`,
+        );
+      },
+    }),
+  );
   const renamedLink = store.entry(renamed.name)?.link;
   if (renamedLink !== undefined && renamedLink.label !== renamed.name) {
     await store.setLink(renamed.name, { ...renamedLink, label: renamed.name });
@@ -701,12 +731,13 @@ export async function accountsCapsCommand(
   const store = await openWalletStore(dependencies);
   const account = store.resolve({ name, env: {} });
   const address = await store.readAddress(account.name);
-  let taskPolicy = await taskPolicyForWallet({
-    directory: store.home,
-    wallet: account.name,
-    schema: registeredAgentProfileSchema,
-    warn: io.stderr,
-  });
+  const readTaskPolicy = async () =>
+    await taskPolicyForWallet({
+      directory: store.home,
+      wallet: account.name,
+      schema: registeredAgentProfileSchema,
+      warn: io.stderr,
+    });
   if (
     perCall === undefined &&
     perDay === undefined &&
@@ -714,6 +745,7 @@ export async function accountsCapsCommand(
     maxPerTask === undefined &&
     approveAbove === undefined
   ) {
+    const taskPolicy = await readTaskPolicy();
     const caps = capsOutput(account.entry.spendCaps, store.ceilingCaps(account.name));
     outputForWallet(
       io,
@@ -736,75 +768,94 @@ export async function accountsCapsCommand(
     return;
   }
 
-  // Every option is parsed and checked before anything is stored, so a refused command
-  // changes nothing and every stored change reaches the audit line below.
-  const spendCaps: SpendCaps = {
-    perCallAtomic:
-      perCall === undefined
-        ? account.entry.spendCaps.perCallAtomic
-        : capAtomic(perCall, "--per-call"),
-    perDayAtomic:
-      perDay === undefined ? account.entry.spendCaps.perDayAtomic : capAtomic(perDay, "--per-day"),
+  const spendOptions = {
+    ...(perCall === undefined ? {} : { perCallAtomic: capAtomic(perCall, "--per-call") }),
+    ...(perDay === undefined ? {} : { perDayAtomic: capAtomic(perDay, "--per-day") }),
   };
-  if (BigInt(spendCaps.perCallAtomic) > BigInt(spendCaps.perDayAtomic)) {
-    throw new UsageError("The per-call cap cannot be larger than the per-day cap.");
-  }
   const ceilingAtomic =
     ceiling === undefined
       ? undefined
       : ceiling === "off"
         ? null
         : BigInt(capAtomic(ceiling, "--ceiling"));
+  const taskOptions = {
+    ...(maxPerTask === undefined
+      ? {}
+      : { maxPerTaskUsd: taskLimitUsd(maxPerTask, "--max-per-task") }),
+    ...(approveAbove === undefined
+      ? {}
+      : { approveAboveUsd: taskLimitUsd(approveAbove, "--approve-above") }),
+  };
+  const taskLimitsChanged = maxPerTask !== undefined || approveAbove !== undefined;
+  const taskArgs = `${maxPerTask === undefined ? "" : ` --max-per-task ${maxPerTask}`}${approveAbove === undefined ? "" : ` --approve-above ${approveAbove}`}`;
+  const command =
+    perCall === undefined && perDay === undefined && ceiling === undefined
+      ? `vapi accounts caps ${account.name}${taskArgs}`
+      : `vapi accounts caps ${argv.filter((arg) => arg !== "--yes").join(" ")}`;
+  const optionNames = {
+    perCallAtomic: "--per-call",
+    perDayAtomic: "--per-day",
+    ceilingAtomic: "--ceiling",
+    maxPerTaskUsd: "a task limit",
+    approveAboveUsd: "a task limit",
+  } as const;
 
-  // Task limits: how much one task may take from this account, and above which amount a
-  // person has to approve. Raising either is a decision for the person at the terminal.
-  const taskLimits =
-    maxPerTask === undefined && approveAbove === undefined
-      ? undefined
-      : {
-          maxPerTaskUsd:
-            maxPerTask === undefined
-              ? taskPolicy.maxPerTaskUsd
-              : taskLimitUsd(maxPerTask, "--max-per-task"),
-          approveAboveUsd:
-            approveAbove === undefined
-              ? taskPolicy.approveAboveUsd
-              : taskLimitUsd(approveAbove, "--approve-above"),
-        };
-  // An agent account keeps its task limits in its profile; they are updated there.
-  const profile =
-    taskLimits === undefined || taskPolicy.source !== "agent-profile"
-      ? undefined
-      : (
-          await listAgentProfiles(store.home, {
-            schema: registeredAgentProfileSchema,
-            warn: () => {},
-          })
-        ).find((candidate) => candidate.wallet === account.name);
-  if (taskLimits !== undefined && taskPolicy.source === "agent-profile" && !profile)
-    throw new Error(`The agent profile of ${account.name} is unreadable.`);
-  if (
-    taskLimits !== undefined &&
-    (taskLimits.maxPerTaskUsd > taskPolicy.maxPerTaskUsd ||
-      taskLimits.approveAboveUsd > taskPolicy.approveAboveUsd)
-  ) {
-    const command = `vapi accounts caps ${account.name}${maxPerTask === undefined ? "" : ` --max-per-task ${maxPerTask}`}${approveAbove === undefined ? "" : ` --approve-above ${approveAbove}`}`;
-    // `--yes` answers the question below; it does not stand in for the person. An agent with
-    // a shell could pass it, so a raise needs a terminal and no agent session around it.
-    const marker = activeAgentMarker(getEnvironment(dependencies));
-    if (marker !== undefined || !isStdinInteractive(dependencies))
-      throw new UsageError(
-        `Raising a task limit is a decision for a person. Nothing was changed. ${marker === undefined ? "Standard input is not a terminal." : `${marker} is set, so this is an agent session.`} Run it yourself in a terminal: ${command}`,
+  const { entry, taskPolicy } = await withTaskPolicyLock(store.home, async () => {
+    await store.reload();
+    const taskPolicy = await readTaskPolicy();
+    const profile =
+      taskPolicy.source === "agent-profile"
+        ? (
+            await listAgentProfiles(store.home, {
+              schema: registeredAgentProfileSchema,
+              warn: () => {},
+            })
+          ).find((candidate) => candidate.wallet === account.name)
+        : undefined;
+    if (taskPolicy.source === "agent-profile" && !profile)
+      throw new Error(`The agent profile of ${account.name} is unreadable.`);
+
+    function plan(current: Readonly<WalletEntry>, currentCeiling: bigint | null) {
+      const currentTaskLimits = profile ?? taskLimitsWithoutProfile(current.taskPolicy);
+      const spendCaps = { ...current.spendCaps, ...spendOptions };
+      if (BigInt(spendCaps.perCallAtomic) > BigInt(spendCaps.perDayAtomic))
+        throw new UsageError("The per-call cap cannot be larger than the per-day cap.");
+      const raised = checkLimitRaises(
+        { ...current.spendCaps, ...currentTaskLimits, ceilingAtomic: currentCeiling },
+        { ...spendOptions, ...taskOptions, ceilingAtomic },
+        dependencies,
+        command,
+        (limits) =>
+          `Raising ${[...new Set(limits.map((limit) => optionNames[limit]))].join(" and ")} is a decision for a person.`,
       );
-    if (maxPerTask !== undefined && taskLimits.maxPerTaskUsd > taskPolicy.maxPerTaskUsd) {
+      return {
+        currentTaskLimits,
+        spendCaps,
+        raisesMax: raised.includes("maxPerTaskUsd"),
+        raisesTaskLimits: raised.includes("maxPerTaskUsd") || raised.includes("approveAboveUsd"),
+      };
+    }
+
+    // Do RPC and typed confirmation outside the registry lock. Recheck all supplied
+    // limits together under the lock before either the profile or registry is written.
+    const before = plan(
+      store.resolve({ name, env: {} }).entry,
+      store.ceilingCaps(name).ceilingAtomic,
+    );
+    if (before.raisesMax) {
       const liveUsd = await liveTaskLimitUsd(dependencies);
-      if (liveUsd !== undefined && taskLimits.maxPerTaskUsd > liveUsd)
+      if (
+        liveUsd !== undefined &&
+        taskOptions.maxPerTaskUsd !== undefined &&
+        taskOptions.maxPerTaskUsd > liveUsd
+      )
         io.stderr(
           `Note: one task on Base holds at most ${liveUsd} USDC today, so a per-task limit above that changes nothing until the contract's limit is raised.`,
         );
     }
-    if (!parsed.has("--yes")) {
-      const question = `Raise the task limits of ${account.name} from ${formatTaskLimits(taskPolicy, false)} to ${formatTaskLimits(taskLimits, false)}? Type yes to confirm: `;
+    if (before.raisesTaskLimits && !parsed.has("--yes")) {
+      const proposed = { ...before.currentTaskLimits, ...taskOptions };
+      const question = `Raise the task limits of ${account.name} from ${formatTaskLimits(before.currentTaskLimits, false)} to ${formatTaskLimits(proposed, false)}? Type yes to confirm: `;
       if (json || !isInteractive(dependencies))
         throw new UsageError(
           `Raising a task limit needs your confirmation. Nothing was changed. Run it again with --yes: ${command} --yes`,
@@ -812,31 +863,54 @@ export async function accountsCapsCommand(
       if ((await visibleLine(question, dependencies)).trim().toLowerCase() !== "yes")
         throw new UsageError("Not confirmed. Nothing was changed.");
     }
-  }
 
-  let entry = account.entry;
-  if (perCall !== undefined || perDay !== undefined) {
-    entry = await store.setSpendCaps(account.name, spendCaps);
-  }
-  if (ceilingAtomic !== undefined) entry = await store.setCeiling(account.name, ceilingAtomic);
-  if (taskLimits !== undefined) {
-    if (profile) {
-      await writeAgentProfile(
-        store.home,
-        { ...profile, ...taskLimits },
-        { schema: registeredAgentProfileSchema },
-      );
-      taskPolicy = { ...taskPolicy, ...taskLimits };
-    } else {
-      entry = await store.updateTaskPolicy(account.name, (current) => ({
-        ...current,
-        ...(maxPerTask === undefined ? {} : { maxPerTaskUsd: taskLimits.maxPerTaskUsd }),
-        ...(approveAbove === undefined ? {} : { approveAboveUsd: taskLimits.approveAboveUsd }),
-      }));
-      taskPolicy = { ...taskPolicy, ...taskLimits, source: "account" };
-    }
-  }
-  const taskLimitsChanged = taskLimits !== undefined;
+    let updatedTaskPolicy = taskPolicy;
+    const entry = await store.updateAccountLimits(
+      account.name,
+      (current, currentCeiling) => {
+        const next = plan(current, currentCeiling);
+        if (
+          next.raisesTaskLimits &&
+          !parsed.has("--yes") &&
+          (!before.raisesTaskLimits ||
+            before.currentTaskLimits.maxPerTaskUsd !== next.currentTaskLimits.maxPerTaskUsd ||
+            before.currentTaskLimits.approveAboveUsd !== next.currentTaskLimits.approveAboveUsd)
+        ) {
+          throw new UsageError(
+            `Task limits changed while checking this update. Nothing was changed. Retry: ${command}`,
+          );
+        }
+        const updatedTaskLimits = { ...next.currentTaskLimits, ...taskOptions };
+        updatedTaskPolicy = {
+          ...taskPolicy,
+          ...updatedTaskLimits,
+          source: profile
+            ? "agent-profile"
+            : taskLimitsChanged ||
+                current.taskPolicy?.maxPerTaskUsd !== undefined ||
+                current.taskPolicy?.approveAboveUsd !== undefined
+              ? "account"
+              : "defaults",
+        };
+        return {
+          ...(perCall === undefined && perDay === undefined ? {} : { spendCaps: next.spendCaps }),
+          ...(ceilingAtomic === undefined ? {} : { ceilingAtomic }),
+          ...(taskLimitsChanged && !profile
+            ? { taskPolicy: { ...current.taskPolicy, ...taskOptions } }
+            : {}),
+        };
+      },
+      taskLimitsChanged && profile
+        ? () =>
+            writeAgentProfile(
+              store.home,
+              { ...profile, ...taskOptions },
+              { schema: registeredAgentProfileSchema },
+            )
+        : undefined,
+    );
+    return { entry, taskPolicy: updatedTaskPolicy };
+  });
   const caps = capsOutput(entry.spendCaps, store.ceilingCaps(account.name));
   await recordAudit(dependencies, "wallet.caps", {
     wallet: account.name,
@@ -891,7 +965,7 @@ function taskLimitsJson(policy: TaskPolicy) {
     source: policy.source,
   };
 }
-function formatTaskLimits(policy: TaskLimits, withSource = true): string {
+export function formatTaskLimits(policy: TaskLimits, withSource = true): string {
   const source =
     policy.source === "agent-profile"
       ? "agent profile"
@@ -1140,7 +1214,7 @@ function capsOutput(
   return { ...capsInUsd(spendCaps), ...ceilingCapsJson(ceiling) };
 }
 
-function formatCaps(caps: SpendCaps): string {
+export function formatCaps(caps: SpendCaps): string {
   const usd = capsInUsd(caps);
   return `${usd.perCallUsd} USD per call, ${usd.perDayUsd} USD per day`;
 }

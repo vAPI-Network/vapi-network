@@ -269,7 +269,7 @@ describe("vapi accounts use, rename and caps", () => {
       await runCli(
         ["accounts", "caps", "agent", "--per-call", "0.25", "--per-day", "2.50", "--json"],
         captured.io,
-        AGENT,
+        HUMAN,
       ),
     ).toBe(0);
 
@@ -323,7 +323,7 @@ describe("vapi accounts use, rename and caps", () => {
         await runCli(
           ["accounts", "caps", "main", "--per-call", "1", "--per-day", perDay],
           captureIo().io,
-          AGENT,
+          HUMAN,
         ),
       ).toBe(0);
       const error = new SpendCapExceededError({
@@ -333,7 +333,7 @@ describe("vapi accounts use, rename and caps", () => {
         perDayLimitUsd: perDay,
         wallet: "main",
       });
-      expect(await runCli(error.command!.split(" ").slice(1), captureIo().io, AGENT)).toBe(0);
+      expect(await runCli(error.command!.split(" ").slice(1), captureIo().io, HUMAN)).toBe(0);
       const registry = await readRegistry(home);
       expect(registry.wallets.main?.spendCaps).toEqual({
         perCallAtomic: "20000000",

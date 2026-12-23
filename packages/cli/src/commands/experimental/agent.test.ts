@@ -1,16 +1,19 @@
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
   BASE_MAINNET_CAIP2,
+  __setAtomicFileTestHooks,
   createRunBudget,
   getVapiPaths,
   readAgentProfile,
   type AgentProfile,
   type ChatResult,
   type SecretStore,
+  type WalletRegistry,
   WalletStore,
+  withFileLock,
   writeAgentProfile,
   writeSwarm,
 } from "@vapi-network/core";
@@ -27,7 +30,7 @@ import {
   type AgentRouterUsage,
   type RouterClientDeps,
 } from "@vapi-network/core/router-client";
-import { taskPolicyForWallet } from "@vapi-network/core/tasks";
+import * as taskOperations from "@vapi-network/core/tasks";
 import {
   createAgentRunDeps,
   registeredAgentProfileSchema,
@@ -40,6 +43,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { runCli, type CliDependencies, type CliIo } from "../../cli.js";
 import { buildAgentRunDeps } from "./agent-run.js";
+
+const { taskPolicyForWallet } = taskOperations;
 
 const PASSPHRASE = "passphrase-that-must-stay-secret";
 const RECOVERY_PHRASE =
@@ -78,6 +83,7 @@ let activeSecretStore: SecretStore | undefined;
 let activeSecretEntries: Record<string, string> | undefined;
 
 afterEach(async () => {
+  __setAtomicFileTestHooks(undefined);
   vi.restoreAllMocks();
   restoreEnvironment("VAPI_HOME", originalHome);
   restoreEnvironment("VAPI_KEYSTORE_PASSWORD", originalPassword);
@@ -1682,6 +1688,57 @@ describe("vapi agent lifecycle", () => {
     expect(await readAgentProfile(home, "researcher")).toMatchObject({ paused: false });
   });
 
+  it.each(["pause", "resume"])(
+    "%s preserves limits changed by a concurrent profile writer",
+    async (action) => {
+      const home = await homeWithAgent({ paused: action === "resume" });
+      const lockPath = join(home, ".task-policy.lock");
+      let markReady!: () => void;
+      let releaseWriter!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        markReady = resolve;
+      });
+      const proceed = new Promise<void>((resolve) => {
+        releaseWriter = resolve;
+      });
+      const writer = withFileLock(lockPath, async () => {
+        markReady();
+        await proceed;
+        const current = await readAgentProfile(home, "researcher");
+        await writeAgentProfile(home, { ...current, maxPerTaskUsd: 5, approveAboveUsd: 0 });
+      });
+      await ready;
+      __setAtomicFileTestHooks({
+        beforeLockAttempt: (path) => {
+          if (path === lockPath) releaseWriter();
+        },
+      });
+      const readProfile = async (...args: Parameters<typeof readAgentProfile>) => {
+        const current = await readAgentProfile(...args);
+        releaseWriter();
+        await writer;
+        return current;
+      };
+      try {
+        expect(
+          await runCli(
+            ["agent", action, "researcher", "--json"],
+            captureIo().io,
+            createDependencies({ agent: { readAgentProfile: readProfile } }),
+          ),
+        ).toBe(0);
+        expect(await readAgentProfile(home, "researcher")).toMatchObject({
+          paused: action === "pause",
+          maxPerTaskUsd: 5,
+          approveAboveUsd: 0,
+        });
+      } finally {
+        releaseWriter();
+        await writer;
+      }
+    },
+  );
+
   it("reports missing confirmation, removes the profile, keeps the wallet, and prints the sweep hint", async () => {
     const home = await homeWithAgent();
     const store = await WalletStore.open(home);
@@ -1791,14 +1848,19 @@ describe("vapi agent lifecycle", () => {
 
   describe("an account that already exists", () => {
     /** A plain account whose owner tightened it: 10 USD per task, approval for everything. */
-    async function tightenedAccount() {
+    async function tightenedAccount(existing = true) {
       const home = await temporaryHome();
       process.env.VAPI_KEYSTORE_PASSWORD = PASSPHRASE;
       const store = await WalletStore.open(home, { secrets: currentSecretStore() });
-      await store.create("researcher", {
-        spendCaps: { perCallAtomic: "1000000", perDayAtomic: "2000000" },
-      });
-      await store.updateTaskPolicy("researcher", () => ({ maxPerTaskUsd: 10, approveAboveUsd: 0 }));
+      if (existing) {
+        await store.create("researcher", {
+          spendCaps: { perCallAtomic: "1000000", perDayAtomic: "2000000" },
+        });
+        await store.updateTaskPolicy("researcher", () => ({
+          maxPerTaskUsd: 10,
+          approveAboveUsd: 0,
+        }));
+      }
       const instructions = join(home, "instructions.md");
       await writeFile(instructions, "Research carefully.");
       const agentLink = {
@@ -1831,24 +1893,307 @@ describe("vapi agent lifecycle", () => {
           wallet: "researcher",
           schema: registeredAgentProfileSchema,
         });
-      const revoke = async () =>
+      const revoke = async (overrides: Partial<CliDependencies> = {}, io = captureIo().io) =>
         runCli(
           ["agent", "revoke", "researcher", "--json"],
-          captureIo().io,
-          createDependencies({ agentLink }),
+          io,
+          createDependencies({
+            agentLink,
+            agent: { getWallet: async () => ({ address: OWNER, balances: [] }) },
+            ...overrides,
+          }),
         );
-      return { home, create, policy, revoke };
+      return { home, create, policy, revoke, agentLink, store, instructions };
     }
     const TIGHTENED = { maxPerTaskUsd: 10, approveAboveUsd: 0, source: "account" };
+    const agent = { env: { CLAUDECODE: "1" }, interactive: true, stdinIsTTY: true };
+
+    it("refuses a per-call raise on an existing account before applying a lower daily cap", async () => {
+      const { home, create, policy, store } = await tightenedAccount();
+      const registry = join(home, "wallets.json");
+      const before = await readFile(registry, "utf8");
+      const { code, captured } = await create(
+        ["--max-per-call", "1.25", "--call-budget", "1.5", "--yes"],
+        agent,
+      );
+      expect(code).toBe(2);
+      expect(JSON.parse(onlyStdout(captured))).toMatchObject({
+        error: expect.stringContaining("--max-per-call 1.25 would raise what it has now"),
+        exitCode: 2,
+      });
+      expect(captured.stdout[0]).toContain("CLAUDECODE is set, so this is an agent session.");
+      expect(await readFile(registry, "utf8")).toBe(before);
+      expect(await policy()).toMatchObject(TIGHTENED);
+      await store.reload();
+      expect(store.entry("researcher")?.link).toBeUndefined();
+      await expect(readAgentProfile(home, "researcher")).rejects.toThrow("No agent named");
+    });
+
+    it("refuses agent create against a concurrently tightened account policy", async () => {
+      const { home, create, store, policy } = await tightenedAccount();
+      const readPolicy = taskPolicyForWallet;
+      const check = vi
+        .spyOn(taskOperations, "taskPolicyForWallet")
+        .mockImplementationOnce(async (args) => {
+          const before = await readPolicy(args);
+          await store.updateTaskPolicy("researcher", (current) => ({
+            ...current,
+            maxPerTaskUsd: 5,
+          }));
+          return before;
+        });
+      const { code, captured } = await create(
+        ["--max-per-task", "8", "--call-budget", "1.5", "--yes"],
+        agent,
+      );
+      expect(code).toBe(2);
+      expect(check).toHaveBeenCalled();
+      expect(JSON.parse(onlyStdout(captured))).toMatchObject({
+        error: expect.stringContaining("--max-per-task 8 would raise what it has now"),
+      });
+      await expect(readAgentProfile(home, "researcher")).rejects.toThrow("No agent named");
+      await store.reload();
+      expect(store.entry("researcher")?.spendCaps.perDayAtomic).toBe("2000000");
+      expect(store.entry("researcher")?.link).toBeUndefined();
+      expect(await policy()).toMatchObject({ maxPerTaskUsd: 5, source: "account" });
+    });
+
+    it("refuses an initial task limit raise on a concurrent replacement account", async () => {
+      const { home, create, store, policy } = await tightenedAccount(false);
+      const updateAccountLimits = WalletStore.prototype.updateAccountLimits;
+      const spendCaps = { perCallAtomic: "1000000", perDayAtomic: "2000000" };
+      const update = vi.spyOn(WalletStore.prototype, "updateAccountLimits");
+      update.mockImplementationOnce(async function (this: WalletStore, ...args) {
+        const address = await store.readAddress("researcher");
+        expect(address).toBeDefined();
+        await store.reload();
+        await store.remove("researcher", { allowDefault: true, force: true });
+        const replacement = await store.create("researcher", { spendCaps });
+        expect(replacement.account.address).not.toBe(address);
+        return await updateAccountLimits.apply(this, args);
+      });
+
+      const { code, captured } = await create(["--max-per-task", "200", "--yes"], agent);
+      expect(update).toHaveBeenCalledOnce();
+      expect(code).toBe(2);
+      expect(JSON.parse(onlyStdout(captured))).toMatchObject({
+        error: expect.stringContaining("--max-per-task 200 would raise what it has now"),
+      });
+      await expect(readAgentProfile(home, "researcher")).rejects.toThrow("No agent named");
+      await store.reload();
+      expect(store.entry("researcher")?.spendCaps).toEqual(spendCaps);
+      expect(store.entry("researcher")?.link).toBeUndefined();
+      expect(await policy()).toMatchObject({ maxPerTaskUsd: 100, source: "defaults" });
+    });
+
+    it("blocks account replacement between the new-account check and profile publication", async () => {
+      const { home, create, store } = await tightenedAccount(false);
+      const replace = vi.fn(async () => {
+        await store.reload();
+        await store.remove("researcher", { allowDefault: true, force: true });
+        return (await store.create("researcher")).account.address;
+      });
+      const writeProfile = vi.fn(async (...args: Parameters<typeof writeAgentProfile>) => {
+        const createdAddress = await store.readAddress("researcher");
+        const before = await readFile(store.registryPath, "utf8");
+        const past = new Date(Date.now() - 31_000);
+        await utimes(`${store.registryPath}.lock`, past, past);
+        const [attempt] = await Promise.allSettled([replace()]);
+        const after = await readFile(store.registryPath, "utf8");
+        await writeAgentProfile(...args);
+        return { attempt, before, after, createdAddress };
+      });
+
+      await create(["--max-per-task", "200", "--yes"], {
+        ...agent,
+        agent: {
+          writeAgentProfile: async (...args) => {
+            await writeProfile(...args);
+          },
+        },
+      });
+      expect(replace).toHaveBeenCalledOnce();
+      expect(writeProfile).toHaveBeenCalledOnce();
+      const { attempt, before, after, createdAddress } = await writeProfile.mock.results[0]!.value;
+      expect(createdAddress).toBeDefined();
+      expect(await readAgentProfile(home, "researcher")).toMatchObject({
+        wallet: "researcher",
+        maxPerTaskUsd: 200,
+      });
+      expect(await store.readAddress("researcher")).toBe(createdAddress);
+      expect(after).toBe(before);
+      expect(attempt).toMatchObject({
+        status: "rejected",
+        reason: {
+          message: expect.stringMatching(/^Timed out waiting for the wallet registry lock\./u),
+        },
+      });
+    });
+
+    it("leaves no active profile after a registry write fails and lets creation retry", async () => {
+      const { home, create, policy, store } = await tightenedAccount();
+      const before = await readFile(store.registryPath, "utf8");
+      const registryWriter = WalletStore.prototype as unknown as {
+        writeRegistry(registry: WalletRegistry): Promise<void>;
+      };
+      const write = vi
+        .spyOn(registryWriter, "writeRegistry")
+        .mockRejectedValueOnce(new Error("Wallet registry write failed"));
+      const options = ["--max-per-task", "5", "--call-budget", "1.5", "--yes"];
+
+      const failure = await create(options, agent);
+      expect(write).toHaveBeenCalledOnce();
+      expect(failure.code).toBe(1);
+      expect(JSON.parse(onlyStdout(failure.captured)).error).toBe("Wallet registry write failed");
+      expect(await readFile(store.registryPath, "utf8")).toBe(before);
+      await expect(readAgentProfile(home, "researcher")).rejects.toThrow("No agent named");
+      expect(await policy()).toMatchObject(TIGHTENED);
+
+      expect((await create(options, agent)).code).toBe(0);
+      await store.reload();
+      expect(store.entry("researcher")?.spendCaps.perDayAtomic).toBe("1500000");
+      expect(await policy()).toMatchObject({ maxPerTaskUsd: 5, source: "agent-profile" });
+    });
+
+    it("restores the previous limits if profile publication fails after a cap raise", async () => {
+      const { home, create, policy, store } = await tightenedAccount();
+      const before = await readFile(store.registryPath, "utf8");
+      const writeProfile: typeof writeAgentProfile = async () => {
+        const registry = JSON.parse(await readFile(store.registryPath, "utf8")) as WalletRegistry;
+        expect(registry.wallets.researcher?.spendCaps.perDayAtomic).toBe("3000000");
+        throw new Error("Agent profile write failed");
+      };
+      const options = ["--call-budget", "3", "--yes"];
+      const person = { env: {}, stdinIsTTY: true };
+
+      const failure = await create(options, {
+        ...person,
+        agent: { writeAgentProfile: writeProfile },
+      });
+      expect(failure.code).toBe(1);
+      expect(JSON.parse(onlyStdout(failure.captured)).error).toBe("Agent profile write failed");
+      expect(await readFile(store.registryPath, "utf8")).toBe(before);
+      await expect(readAgentProfile(home, "researcher")).rejects.toThrow("No agent named");
+      expect(await policy()).toMatchObject(TIGHTENED);
+      expect((await create(options, person)).code).toBe(0);
+    });
+
+    it("rechecks a profile tightened during revocation's balance lookup", async () => {
+      const { home, create, revoke, agentLink, policy } = await tightenedAccount();
+      expect((await create(["--yes"], agent)).code).toBe(0);
+      const getWallet = vi.fn(async () => {
+        expect(
+          await runCli(
+            ["accounts", "caps", "researcher", "--max-per-task", "5", "--json"],
+            captureIo().io,
+            createDependencies(agent),
+          ),
+        ).toBe(0);
+        return { address: OWNER, balances: [] };
+      });
+      const captured = captureIo();
+      expect(await revoke({ ...agent, agent: { getWallet } }, captured.io)).toBe(2);
+      expect(getWallet).toHaveBeenCalledOnce();
+      expect(JSON.parse(onlyStdout(captured)).error).toContain("Nothing was changed.");
+      expect(agentLink.forgetAgentLink).not.toHaveBeenCalled();
+      await expect(readAgentProfile(home, "researcher")).resolves.toMatchObject({
+        maxPerTaskUsd: 5,
+      });
+      expect(await policy()).toMatchObject({ maxPerTaskUsd: 5, source: "agent-profile" });
+    });
+
+    it("refuses to resolve ambiguous profiles by activating a higher task cap", async () => {
+      const { home, create, revoke, agentLink, policy } = await tightenedAccount();
+      expect((await create(["--yes"], agent)).code).toBe(0);
+      const profile = await readAgentProfile(home, "researcher");
+      await writeAgentProfile(home, { ...profile, name: "alternate", maxPerTaskUsd: 100 });
+      await expect(policy()).rejects.toThrow("task policy is ambiguous");
+      const captured = captureIo();
+      expect(await revoke(agent, captured.io)).toBe(2);
+      expect(JSON.parse(onlyStdout(captured)).error).toContain("Raising a task limit");
+      expect(agentLink.forgetAgentLink).not.toHaveBeenCalled();
+      await expect(policy()).rejects.toThrow("task policy is ambiguous");
+      expect(await revoke({ env: {}, stdinIsTTY: true })).toBe(0);
+      expect(await policy()).toMatchObject({ maxPerTaskUsd: 100, source: "agent-profile" });
+    });
+
+    it("creates a new account with the requested caps from an agent session", async () => {
+      const { home, create, store } = await tightenedAccount(false);
+      expect(store.has("researcher")).toBe(false);
+      const { code } = await create(
+        [
+          "--max-per-call",
+          "1.25",
+          "--call-budget",
+          "3",
+          "--max-per-task",
+          "200",
+          "--approve-above",
+          "2",
+          "--yes",
+        ],
+        agent,
+      );
+      expect(code).toBe(0);
+      await store.reload();
+      expect(store.entry("researcher")?.spendCaps).toEqual({
+        perCallAtomic: "1250000",
+        perDayAtomic: "3000000",
+      });
+      expect(await readAgentProfile(home, "researcher")).toMatchObject({
+        maxPerTaskUsd: 200,
+        approveAboveUsd: 2,
+      });
+    });
+
+    it.each([
+      ["the stored per-task cap", 10, 0, ["--max-per-task", "5"]],
+      ["the stored approval threshold", 10, 0.4, ["--approve-above", "0.1"]],
+      ["the default approval threshold", undefined, undefined, ["--approve-above", "0.1"]],
+    ] as const)(
+      "refuses revoke before forgetting the link when it would restore %s",
+      async (_limit, maxPerTaskUsd, approveAboveUsd, options) => {
+        const { home, create, policy, revoke, agentLink, store } = await tightenedAccount();
+        await store.updateTaskPolicy("researcher", () => ({
+          ...(maxPerTaskUsd === undefined ? {} : { maxPerTaskUsd }),
+          ...(approveAboveUsd === undefined ? {} : { approveAboveUsd }),
+        }));
+        expect((await create([...options, "--yes"], agent)).code).toBe(0);
+        await store.reload();
+        const link = store.entry("researcher")?.link;
+        expect(link).toBeDefined();
+        const before = await policy();
+        const captured = captureIo();
+        expect(await revoke(agent, captured.io)).toBe(2);
+        expect(JSON.parse(onlyStdout(captured))).toEqual({
+          error:
+            "Raising a task limit is a decision for a person. Nothing was changed. CLAUDECODE is set, so this is an agent session. Run it yourself in a terminal: vapi agent revoke researcher",
+          exitCode: 2,
+        });
+        expect(agentLink.forgetAgentLink).not.toHaveBeenCalled();
+        expect(await policy()).toEqual(before);
+        await expect(readAgentProfile(home, "researcher")).resolves.toMatchObject({
+          wallet: "researcher",
+        });
+        await store.reload();
+        expect(store.entry("researcher")?.link).toEqual(link);
+        expect(await revoke({ env: {}, interactive: true, stdinIsTTY: true })).toBe(0);
+        expect(agentLink.forgetAgentLink).toHaveBeenCalledOnce();
+      },
+    );
 
     it.each([
       [
         ["--max-per-task", "999999", "--yes"],
-        { env: { CLAUDECODE: "1" } },
+        { env: { CLAUDECODE: "1" }, interactive: false },
         "--max-per-task 999999",
       ],
-      [["--approve-above", "5", "--yes"], {}, "--approve-above 5"],
-      [["--call-budget", "5", "--yes"], { env: { CLAUDECODE: "1" } }, "--call-budget 5"],
+      [["--approve-above", "5", "--yes"], { env: {}, interactive: false }, "--approve-above 5"],
+      [
+        ["--call-budget", "5", "--yes"],
+        { env: { CLAUDECODE: "1" }, interactive: false },
+        "--call-budget 5",
+      ],
       [
         ["--call-budget", "5", "--yes"],
         { env: { CLAUDECODE: "1" }, interactive: true, stdinIsTTY: true },
@@ -1857,7 +2202,7 @@ describe("vapi agent lifecycle", () => {
     ] as const)(
       "refuses %j from an agent session or without a terminal, and changes nothing",
       async (options, overrides, named) => {
-        const { home, create, policy } = await tightenedAccount();
+        const { home, create, policy, instructions } = await tightenedAccount();
         const { code, captured } = await create([...options], overrides);
         expect(code).toBe(2);
         // With --json the refusal is the one line on stdout.
@@ -1865,10 +2210,10 @@ describe("vapi agent lifecycle", () => {
         expect(refusal.exitCode).toBe(2);
         expect(refusal.error).toBe(
           `Account researcher already exists, and ${named} would raise what it has now: 10 USD per task, approval above 0 USD, 2 USD per day. Raising a limit is a decision for a person. Nothing was changed. ${
-            "env" in overrides
+            "CLAUDECODE" in overrides.env
               ? "CLAUDECODE is set, so this is an agent session."
               : "Standard input is not a terminal."
-          } Run the command yourself in a terminal, or leave these values at or below the account's.`,
+          } Run it yourself in a terminal: vapi agent create researcher --model router/test --instructions ${instructions} ${options.join(" ")} --json`,
         );
         expect(await policy()).toMatchObject(TIGHTENED);
         await expect(readAgentProfile(home, "researcher")).rejects.toThrow("No agent named");
