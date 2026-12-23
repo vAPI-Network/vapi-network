@@ -46,10 +46,18 @@ describe("vAPI network definitions", () => {
     const chain = createChain(ARC_MAINNET_CAIP2, "https://rpc.example");
     expect(chain).toMatchObject({
       id: 5042,
-      nativeCurrency: { name: "USDC", symbol: "USDC", decimals: 6 },
+      nativeCurrency: { name: "USDC", symbol: "USDC" },
       blockExplorers: { default: { url: "https://explorer.arc.io" } },
     });
   });
+
+  it.each([ARC_MAINNET_CAIP2, ARC_TESTNET_CAIP2])(
+    "uses 18 decimals for the native currency on %s",
+    (network) => {
+      expect(NETWORKS[network].gasTokenDecimals).toBe(18);
+      expect(createChain(network, "https://rpc.example").nativeCurrency.decimals).toBe(18);
+    },
+  );
 
   it("prefers ARC_RPC_URL and exposes explorer links for Base and Arc mainnet", () => {
     vi.stubEnv("ARC_RPC_URL", "https://env.arc.example");

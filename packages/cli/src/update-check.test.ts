@@ -206,22 +206,26 @@ describe("runCliWithUpdateCheck", () => {
     expect(code).toBe(0);
   });
 
-  it.each(["help", "--help"])(
-    "keeps checking for updates on bare %s on a terminal",
-    async (help) => {
-      const home = await tempHome();
-      const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(response({ version: CLI_VERSION }));
-      expect(
-        await runCliWithUpdateCheck(
-          [help],
-          { stdout: vi.fn(), stderr: vi.fn() },
-          {},
-          enabled(home, fetchImpl),
-        ),
-      ).toBe(0);
-      expect(fetchImpl).toHaveBeenCalledTimes(1);
-    },
-  );
+  it.each([
+    { argv: ["--help"] },
+    { argv: ["-h"] },
+    { argv: ["help"] },
+    { argv: ["help", "all"] },
+    { argv: ["help", "experimental"] },
+  ])("skips the update check for top-level help on a terminal: $argv", async ({ argv }) => {
+    const home = await tempHome();
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(response({ version: CLI_VERSION }));
+    expect(
+      await runCliWithUpdateCheck(
+        argv,
+        { stdout: vi.fn(), stderr: vi.fn() },
+        { env: { VAPI_HOME: home } },
+        enabled(home, fetchImpl),
+      ),
+    ).toBe(0);
+    expect.soft(fetchImpl).not.toHaveBeenCalled();
+    expect(await readdir(home)).toEqual([]);
+  });
 
   it("prints command output before the update notice and preserves the exit code", async () => {
     const home = await tempHome();

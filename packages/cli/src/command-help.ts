@@ -237,7 +237,13 @@ function valueOptionsFor(
   return options;
 }
 
-const isHelpFlag = (argument: string | undefined) => argument === "--help" || argument === "-h";
+export function isHelpFlag(argument: string | undefined): boolean {
+  return argument === "--help" || argument === "-h";
+}
+
+export function isTopLevelHelp(command: string | undefined): command is "help" | "--help" | "-h" {
+  return command === "help" || isHelpFlag(command);
+}
 
 /**
  * `vapi claude` and `vapi codex` forward every argument they do not own, so a help flag after

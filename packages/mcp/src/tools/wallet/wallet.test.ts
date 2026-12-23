@@ -6,6 +6,7 @@ import {
 } from "@vapi-network/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { walletBalanceTool } from "./accounts-view.js";
 import { getWallet } from "./wallet.js";
 
 const address = "0x1111111111111111111111111111111111111111";
@@ -21,6 +22,7 @@ const baseRow = {
 function rpc(
   options: {
     gas?: "fail" | "hang" | "throttle";
+    gasResult?: string | number;
     usdcFails?: boolean;
     usdcGate?: Promise<void>;
   } = {},
@@ -48,7 +50,7 @@ function rpc(
             headers: { "Retry-After": "600" },
           });
         }
-        return options.gas === "fail" ? fail() : reply("0x3782dace9d90000");
+        return options.gas === "fail" ? fail() : reply(options.gasResult ?? "0x3782dace9d90000");
       case "getTokenAccountsByOwner":
         return reply({ value: [] });
       case "getBalance":
@@ -80,6 +82,31 @@ describe("getWallet gas balances", () => {
       { ...baseRow, gasAtomic: null, gas: null },
     ]);
     expect(f.methods.sort()).toEqual(["eth_call", "eth_getBalance"]);
+  });
+
+  it.each(["", "12", 12, "0x"])(
+    "treats a malformed gas result %j as unreadable",
+    async (gasResult) => {
+      const f = rpc({ gasResult });
+      expect((await getWallet(address, getDefaultConfig({}), f)).balances).toEqual([
+        { ...baseRow, gasAtomic: null, gas: null },
+      ]);
+    },
+  );
+
+  it("reports unknown gas for an unregistered EVM network without a native read", async () => {
+    const f = rpc();
+    const network = "eip155:137";
+    const config = getDefaultConfig({});
+    config.networks = { [network]: config.networks[BASE_MAINNET_CAIP2]! };
+    const wallet = await getWallet(address, config, f);
+    expect.soft(f.methods).toEqual(["eth_call"]);
+    expect(wallet.balances).toEqual([
+      { ...baseRow, network, name: network, gasSymbol: null, gasAtomic: null, gas: null },
+    ]);
+    expect(walletBalanceTool.outputSchema.safeParse({ wallet: "main", ...wallet }).success).toBe(
+      true,
+    );
   });
 
   it("starts both reads together and bounds a gas RPC that ignores abort", async () => {

@@ -116,6 +116,18 @@ describe("subcommand help", () => {
     expect(f.stderr).toEqual([]);
   });
 
+  it.each(["--help", "-h"])("accepts a redundant %s flag after task help", async (flag) => {
+    const f = fixture();
+    const code = await runCli(["task", "help", flag, "--json"], f.io, f.dependencies);
+    expect.soft(code).toBe(0);
+    expect(JSON.parse(f.stdout[0]!)).toEqual({
+      command: "task help",
+      commandPath: ["task"],
+      help: TASK_HELP,
+      lines: TASK_HELP.split("\n"),
+    });
+  });
+
   it("keeps description lines and emits the same text in one JSON object", async () => {
     const f = fixture();
     expect(await runCli(["sweep", "--help"], f.io, f.dependencies)).toBe(0);

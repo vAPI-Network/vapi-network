@@ -14,7 +14,7 @@ sentence under it is the summary shown on the
 
 ### Added
 
-- `vapi balance`, local `wallet.balance` and `wallet.list` show gas alongside USDC on each configured network. Arc pays gas in USDC.
+- `vapi balance`, local `wallet.balance` and `wallet.list` show gas alongside USDC on networks the client recognises. Arc pays gas in USDC.
 
 ### Fixed
 

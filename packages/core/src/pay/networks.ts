@@ -17,6 +17,7 @@ import {
   type HttpTransport,
   type PublicClient,
 } from "viem";
+import { arc, arcTestnet } from "viem/chains";
 
 import { createPublicFetch, type LookupFn } from "./net-guard.js";
 
@@ -75,7 +76,7 @@ export const NETWORKS = {
     name: "Arc mainnet",
     usdc: CANONICAL_X402_USDC_NETWORKS[ARC_MAINNET_CAIP2].usdc,
     gasToken: "USDC",
-    gasTokenDecimals: USDC_DECIMALS,
+    gasTokenDecimals: arc.nativeCurrency.decimals,
     rpcEnv: "ARC_RPC_URL",
     publicRpcUrl: "https://rpc.mainnet.arc.io",
     explorerUrl: "https://explorer.arc.io",
@@ -86,7 +87,7 @@ export const NETWORKS = {
     name: "Arc testnet",
     usdc: CANONICAL_X402_USDC_NETWORKS[ARC_TESTNET_CAIP2].usdc,
     gasToken: "USDC",
-    gasTokenDecimals: USDC_DECIMALS,
+    gasTokenDecimals: arcTestnet.nativeCurrency.decimals,
     rpcEnv: "ARC_TESTNET_RPC_URL",
   },
   [SOLANA_MAINNET_CAIP2]: {
@@ -176,8 +177,13 @@ export function configuredNetworkFor(
   return undefined;
 }
 
+/** Look up network metadata without synthesizing a definition for a custom EVM chain. */
+export function getRegisteredNetworkDefinition(network: string): NetworkDefinition | undefined {
+  return Object.hasOwn(NETWORKS, network) ? NETWORKS[network as keyof typeof NETWORKS] : undefined;
+}
+
 export function getNetworkDefinition(network: string): NetworkDefinition {
-  const known = NETWORKS[network as keyof typeof NETWORKS];
+  const known = getRegisteredNetworkDefinition(network);
   if (known) {
     return known;
   }

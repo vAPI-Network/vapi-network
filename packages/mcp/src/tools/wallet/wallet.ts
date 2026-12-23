@@ -2,7 +2,7 @@ import {
   createNetworkPublicClient,
   createPublicFetch,
   formatUsdc,
-  getNetworkDefinition,
+  getRegisteredNetworkDefinition,
   isSolanaNetwork,
   NETWORK_RPC_TIMEOUT_MS,
   readSolanaGasBalance,
@@ -20,7 +20,7 @@ export type WalletBalance = {
   name: string;
   usdcAtomic: string | null;
   usdc: string | null;
-  gasSymbol: NetworkDefinition["gasToken"];
+  gasSymbol: NetworkDefinition["gasToken"] | null;
   gasAtomic: string | null;
   gas: string | null;
   error?: string;
@@ -45,8 +45,12 @@ export async function getWallet(
   const evmAddress = typeof account === "string" ? account : account.address;
   const balances = await Promise.all(
     Object.entries(config.networks).map(async ([network, configured]) => {
-      const definition = getNetworkDefinition(network);
-      const row = { network, name: definition.name };
+      const definition = getRegisteredNetworkDefinition(network);
+      const row = {
+        network,
+        name: definition?.name ?? network,
+        gasSymbol: definition?.gasToken ?? null,
+      };
       const gasDeadline = new AbortController();
       let gasTimer: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -70,7 +74,7 @@ export async function getWallet(
         };
         const [amount, gas] = await Promise.all([
           readUsdcBalance(query),
-          definition.gasToken === "USDC"
+          definition === undefined || definition.gasToken === "USDC"
             ? null
             : Promise.race([
                 // Bound the entire read even if the transport retries or fetch ignores abort.
@@ -87,16 +91,17 @@ export async function getWallet(
           ...row,
           usdcAtomic: amount.toString(),
           usdc: formatUsdc(amount),
-          gasSymbol: definition.gasToken,
           gasAtomic: gas?.toString() ?? null,
-          gas: gas === null ? null : formatUnits(gas, definition.gasTokenDecimals),
+          gas:
+            gas === null || definition === undefined
+              ? null
+              : formatUnits(gas, definition.gasTokenDecimals),
         } satisfies WalletBalance;
       } catch (error) {
         return {
           ...row,
           usdcAtomic: null,
           usdc: null,
-          gasSymbol: definition.gasToken,
           gasAtomic: null,
           gas: null,
           error: error instanceof Error ? error.message : String(error),
@@ -133,5 +138,8 @@ async function readGasBalance(
     { method: "eth_getBalance", params: [getAddress(query.address), "latest"] },
     { signal: deadline },
   );
+  if (typeof balance !== "string" || !/^0x[0-9a-fA-F]+$/u.test(balance)) {
+    throw new Error("Expected a hex quantity from eth_getBalance.");
+  }
   return BigInt(balance);
 }

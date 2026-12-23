@@ -22,7 +22,14 @@ import {
   requireNoArguments,
 } from "./args.js";
 import { getEnvironment, output, type CliDependencies, type CliIo } from "./cli-context.js";
-import { HELP, HELP_ALL, HELP_EXPERIMENTAL, findSubcommandHelp } from "./command-help.js";
+import {
+  HELP,
+  HELP_ALL,
+  HELP_EXPERIMENTAL,
+  findSubcommandHelp,
+  isHelpFlag,
+  isTopLevelHelp,
+} from "./command-help.js";
 import {
   OriginClaimError,
   checkCommand,
@@ -157,7 +164,7 @@ export async function runCli(
     json = parsedInvocation.json;
     if (helpRequest !== undefined) {
       const [command, verb, ...rest] = parsedInvocation.args;
-      if (command === "task" && verb === "help" && rest.length > 0) {
+      if (command === "task" && verb === "help" && rest.some((arg) => !isHelpFlag(arg))) {
         throw new UsageError("Usage: vapi task --help.");
       }
       const { commandPath, help, lines } = helpRequest;
@@ -192,7 +199,7 @@ export async function runCli(
       return 0;
     }
 
-    if (command === "help" || command === "--help" || command === "-h") {
+    if (isTopLevelHelp(command)) {
       const topic = helpTopic(args.slice(1), command);
       const help = HELP_TOPICS[topic];
       output(io, json, { command: "help", topic, help }, help);

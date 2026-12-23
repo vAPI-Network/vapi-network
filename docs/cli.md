@@ -229,6 +229,7 @@ Phrase recovery checks Base USDC balances until five consecutive addresses are e
 
 `vapi balance --json` reports `network`, `name`, `usdcAtomic` and `usdc` on each row.
 `gasSymbol` names the gas asset, and `gasAtomic` and `gas` hold its atomic and formatted amounts as strings.
+On configured networks outside the client's network registry, all three gas fields are null and the text output omits gas for that row.
 A failed gas read returns null amounts and keeps the USDC balance. Arc returns null gas amounts with `gasSymbol: "USDC"` because fees come from the USDC balance.
 If the USDC read fails, the row carries `error` and both balances have null amounts.
 

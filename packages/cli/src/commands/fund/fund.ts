@@ -186,6 +186,7 @@ function formatBalanceLines(wallet: Awaited<ReturnType<typeof getWallet>>): stri
     const network = `${entry.name} (${entry.network})`;
     if (entry.error) return `${network}: unavailable — ${entry.error}`;
     const usdc = `${entry.usdc} USDC (${entry.usdcAtomic} atomic)`;
+    if (entry.gasSymbol === null) return `${network}: ${usdc}`;
     const gas = usesUsdcGas(entry.network)
       ? `gas paid in ${entry.gasSymbol}`
       : entry.gas === null

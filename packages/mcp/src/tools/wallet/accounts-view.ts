@@ -21,7 +21,7 @@ const balanceSchema = z.object({
   name: z.string(),
   usdcAtomic: z.string().nullable(),
   usdc: z.string().nullable(),
-  gasSymbol: z.string(),
+  gasSymbol: z.string().nullable(),
   gasAtomic: z.string().nullable(),
   gas: z.string().nullable(),
   error: z.string().optional(),

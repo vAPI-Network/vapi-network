@@ -1,10 +1,11 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
   BASE_MAINNET_CAIP2,
   WalletStore,
+  getDefaultConfig,
   writeDefaultConfig,
   type SecretStore,
 } from "@vapi-network/core";
@@ -43,7 +44,7 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-async function balance({ json = false, gasFails = false } = {}) {
+async function balance({ json = false, gasFails = false, gasResult = "0x3782dace9d90000" } = {}) {
   const stdout: string[] = [];
   const stderr: string[] = [];
   const fetchImpl: typeof fetch = async (_input, init) => {
@@ -62,7 +63,7 @@ async function balance({ json = false, gasFails = false } = {}) {
             id,
             error: { code: -32601, message: "RPC method unavailable" },
           })
-        : Response.json({ jsonrpc: "2.0", id, result: "0x3782dace9d90000" });
+        : Response.json({ jsonrpc: "2.0", id, result: gasResult });
     }
     throw new Error(`Unexpected RPC method: ${method}`);
   };
@@ -84,6 +85,22 @@ describe("vapi balance", () => {
   it("reports a failed gas read on the same row as the USDC amount", async () => {
     expect(await balance({ gasFails: true })).toMatch(
       /Base mainnet \(eip155:8453\): 2\.5 USDC.*ETH balance could not be read/u,
+    );
+  });
+
+  it("reports an empty gas RPC result as unreadable in text", async () => {
+    expect(await balance({ gasResult: "" })).toMatch(
+      /Base mainnet \(eip155:8453\): 2\.5 USDC.*ETH balance could not be read/u,
+    );
+  });
+
+  it("omits gas from the text row for an unregistered network", async () => {
+    const network = "eip155:137";
+    const config = getDefaultConfig({});
+    config.networks = { [network]: config.networks[BASE_MAINNET_CAIP2]! };
+    await writeFile(join(home, "config.json"), JSON.stringify(config));
+    expect((await balance()).split("\n")).toContain(
+      `${network} (${network}): 2.5 USDC (2500000 atomic)`,
     );
   });
 
