@@ -579,6 +579,7 @@ export class WalletStore {
       enableSolana?: boolean;
       label?: string;
       spendCaps?: SpendCaps;
+      taskPolicy?: WalletTaskPolicy;
     },
   ): Promise<CreatedWallet & { recoveryPhrase: string }>;
   async create(
@@ -588,6 +589,7 @@ export class WalletStore {
       enableSolana?: boolean;
       label?: string;
       spendCaps?: SpendCaps;
+      taskPolicy?: WalletTaskPolicy;
     } = {},
   ): Promise<CreatedWallet> {
     void options.enableSolana;
@@ -1680,11 +1682,16 @@ export class WalletStore {
     return this.options.now?.() ?? new Date();
   }
 
-  private newEntry(options: { label?: string; spendCaps?: SpendCaps }): WalletEntry {
+  private newEntry(options: {
+    label?: string;
+    spendCaps?: SpendCaps;
+    taskPolicy?: WalletTaskPolicy;
+  }): WalletEntry {
     const { label } = options;
     return walletEntrySchema.parse({
       createdAt: this.now().toISOString(),
       spendCaps: options.spendCaps ?? { ...DEFAULT_SPEND_CAPS },
+      ...(options.taskPolicy === undefined ? {} : { taskPolicy: options.taskPolicy }),
       ceilingAtomic: DEFAULT_CEILING_ATOMIC.toString(),
       ...(label === undefined || (typeof label === "string" && !label.trim()) ? {} : { label }),
     });

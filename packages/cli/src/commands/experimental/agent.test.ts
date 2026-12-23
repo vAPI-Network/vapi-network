@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -1990,6 +1990,150 @@ describe("vapi agent lifecycle", () => {
       expect(code).toBe(0);
       expect(JSON.parse(onlyStdout(captured)).spendCaps).toEqual(reduced);
     });
+
+    const initialOptions = [
+      "--yes",
+      "--max-per-task",
+      "200",
+      "--approve-above",
+      "2",
+      "--call-budget",
+      "3",
+    ];
+
+    it.each(["busy", "invalid"])(
+      "rejects %s policy settings before creating a key and allows a clean retry",
+      async (reason) => {
+        const { home, store, create } = await tightenedAccount(false);
+        if (reason === "busy") {
+          await withFileLock(join(home, ".task-policy.lock"), async () => {
+            const { code } = await create(initialOptions, agent);
+            expect(code).not.toBe(0);
+          });
+        } else {
+          const dir = join(home, "agents");
+          await mkdir(dir, { recursive: true });
+          await writeFile(join(dir, "bad.json"), "{");
+          expect((await create(initialOptions, agent)).code).not.toBe(0);
+          await rm(join(dir, "bad.json"));
+        }
+        await store.reload();
+        expect(store.has("researcher")).toBe(false);
+        expect(await store.hasVaultAccount("researcher")).toBe(false);
+        expect((await create(initialOptions, agent)).code).toBe(0);
+        expect(await readAgentProfile(home, "researcher")).toMatchObject({
+          maxPerTaskUsd: 200,
+          approveAboveUsd: 2,
+        });
+      },
+      15000,
+    );
+
+    async function interruptedCreation() {
+      const fixture = await tightenedAccount(false);
+      const { home, store, create } = fixture;
+      const original = WalletStore.prototype.create;
+      let release!: () => void;
+      let holder: Promise<void> | undefined;
+      const wait = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      using spy = vi.spyOn(WalletStore.prototype, "create").mockImplementationOnce(async function (
+        this: WalletStore,
+        ...args
+      ) {
+        const result = await original.apply(this, args);
+        let acquired!: () => void;
+        const ready = new Promise<void>((resolve) => {
+          acquired = resolve;
+        });
+        holder = withFileLock(join(home, ".task-policy.lock"), async () => {
+          acquired();
+          await wait;
+        });
+        await Promise.race([ready, holder]);
+        return result;
+      });
+      try {
+        const { code, captured } = await create(initialOptions, agent);
+        expect(spy).toHaveBeenCalledOnce();
+        expect(code).not.toBe(0);
+        expect(onlyStdout(captured)).toContain("updating account limits");
+      } finally {
+        release();
+        await holder;
+      }
+      await store.reload();
+      expect(store.entry("researcher")?.spendCaps.perDayAtomic).toBe("3000000");
+      expect(await fixture.policy()).toMatchObject({
+        maxPerTaskUsd: 200,
+        approveAboveUsd: 2,
+        source: "account",
+      });
+      expect(
+        JSON.parse(await readFile(join(home, "agents", ".researcher.creating"), "utf8")),
+      ).toEqual({
+        address: await store.readAddress("researcher"),
+        createdAt: store.entry("researcher")?.createdAt,
+      });
+      await expect(readAgentProfile(home, "researcher")).rejects.toThrow("No agent named");
+      return fixture;
+    }
+
+    it("resumes late policy contention on the original key without undoing a reduction", async () => {
+      const { home, store, create } = await interruptedCreation();
+      const before = await store.readAddress("researcher");
+      const reduced = { perCallAtomic: "1", perDayAtomic: "2" };
+      await store.setSpendCaps("researcher", reduced);
+      const retry = await create(initialOptions, agent);
+      expect(retry.code).toBe(0);
+      await store.reload();
+      expect(await store.readAddress("researcher")).toBe(before);
+      expect(store.entry("researcher")?.spendCaps).toEqual(reduced);
+      expect(await readAgentProfile(home, "researcher")).toMatchObject({
+        maxPerTaskUsd: 200,
+        approveAboveUsd: 2,
+      });
+      expect(await store.listTrash()).toHaveLength(0);
+      expect(await readdir(join(home, "agents"))).not.toContain(".researcher.creating");
+    }, 15000);
+
+    it("keeps an owner reduction across late policy contention and a corrected retry", async () => {
+      const { home, store, create } = await interruptedCreation();
+      const tightened = { maxPerTaskUsd: 5, approveAboveUsd: 0 };
+      await store.updateTaskPolicy("researcher", () => tightened);
+      const before = await readFile(store.registryPath, "utf8");
+      expect((await create(initialOptions, { env: {}, stdinIsTTY: true })).code).not.toBe(0);
+      expect(await readFile(store.registryPath, "utf8")).toBe(before);
+      expect(
+        (await create(["--yes", "--max-per-task", "5", "--approve-above", "0"], agent)).code,
+      ).toBe(0);
+      expect(await readAgentProfile(home, "researcher")).toMatchObject(tightened);
+      await store.reload();
+      expect(store.entry("researcher")?.taskPolicy).toEqual(tightened);
+      expect(store.entry("researcher")?.spendCaps.perDayAtomic).toBe("3000000");
+    }, 15000);
+
+    it("keeps a competing profile after late policy contention", async () => {
+      const { home, store, create } = await interruptedCreation();
+      const existing = profile({ maxPerTaskUsd: 3 });
+      await writeAgentProfile(home, existing);
+      const before = await readFile(store.registryPath, "utf8");
+      expect((await create(initialOptions, agent)).code).not.toBe(0);
+      expect(await readFile(store.registryPath, "utf8")).toBe(before);
+      expect(await readAgentProfile(home, "researcher")).toEqual(existing);
+    }, 15000);
+
+    it("refuses to resume late policy contention on a replacement even for a person", async () => {
+      const { home, store, create } = await interruptedCreation();
+      await store.remove("researcher", { force: true, allowDefault: true });
+      const replacement = await store.create("researcher");
+      const before = await readFile(store.registryPath, "utf8");
+      expect((await create(initialOptions, { env: {}, stdinIsTTY: true })).code).not.toBe(0);
+      expect(await store.readAddress("researcher")).toBe(replacement.account.address);
+      expect(await readFile(store.registryPath, "utf8")).toBe(before);
+      await expect(readAgentProfile(home, "researcher")).rejects.toThrow("No agent named");
+    }, 15000);
 
     it("refuses an initial task limit raise on a concurrent replacement account", async () => {
       const { home, create, store, policy } = await tightenedAccount(false);

@@ -30,6 +30,8 @@ An account with an agent profile keeps `--max-per-task` and `--approve-above` in
 
 `vapi agent create <name>` follows the raise rule for existing accounts. A raise of `--max-per-call`, `--call-budget`, `--max-per-task` or `--approve-above` requires a person with a terminal on standard input and no agent session marker, including with `--yes` or `--json`. The command names the options and current values when it refuses a raise. An account created by that command can receive its initial limits from any session. The CLI applies the same rule to the ceiling and to `vapi agent revoke` when the account would fall back to a higher task limit. In that case the profile and owner link stay in place until a person runs the command. Local MCP cannot grant approval, so the approval threshold is the most an agent funds through MCP in one step. See the [raise rule](../wallet.md#spend-caps).
 
+If agent setup stops after creating a new account, run `vapi accounts list` and check its address and limits. Retry the same creation command once the policy lock is free and any invalid profiles are repaired. The account keeps its spend and task limits while it waits. A retry checks the address and creation time recorded in `agents/.<name>.creating`, keeps the latest spend caps and requires the current task limits. If someone changed the task limits, use those values on retry. If the account was replaced, the command refuses to attach the profile. Keep the record until you have verified which account to use.
+
 ## Run a swarm
 
 `vapi swarm run <name> "<task>"` runs the swarm's lead by default. In lead mode,

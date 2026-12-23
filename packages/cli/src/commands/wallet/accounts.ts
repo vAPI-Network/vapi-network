@@ -401,7 +401,11 @@ export async function walletCreateCommand(
   json: boolean,
   io: CliIo,
   dependencies: CliDependencies,
-  initialSpendCaps?: SpendCaps,
+  initialLimits?: {
+    spendCaps: SpendCaps;
+    taskPolicy: { maxPerTaskUsd: number; approveAboveUsd: number };
+  },
+  beforePrompt?: (address: string, createdAt: string) => Promise<void>,
 ): Promise<{ address: string; createdAt: string }> {
   const parsed = parseArguments(argv, {
     valueOptions: new Set(["--networks", "--label"]),
@@ -421,10 +425,11 @@ export async function walletCreateCommand(
   if (!json) io.stdout(CUSTODY_NOTICE);
   const created = await store.create(name, {
     ...(label === undefined ? {} : { label }),
-    ...(initialSpendCaps === undefined ? {} : { spendCaps: initialSpendCaps }),
+    ...initialLimits,
   });
+  await beforePrompt?.(created.account.address, created.entry.createdAt);
   await recordAudit(dependencies, "wallet.create", { wallet: created.name });
-  if (initialSpendCaps !== undefined) {
+  if (initialLimits !== undefined) {
     const { ceilingUsd } = ceilingCapsJson(store.ceilingCaps(created.name));
     await recordAudit(dependencies, "wallet.caps", {
       wallet: created.name,
@@ -844,7 +849,8 @@ export async function accountsCapsCommand(
         `Note: one task on Base holds at most ${liveUsd} USDC today, so a per-task limit above that changes nothing until the contract's limit is raised.`,
       );
   }
-  if (before.raisesTaskLimits && !parsed.has("--yes")) {
+  const confirmRaise = before.raisesTaskLimits && !parsed.has("--yes");
+  if (confirmRaise) {
     const proposed = { ...before.currentTaskLimits, ...taskOptions };
     const question = `Raise the task limits of ${account.name} from ${formatTaskLimits(before.currentTaskLimits, false)} to ${formatTaskLimits(proposed, false)}? Type yes to confirm: `;
     if (json || !isInteractive(dependencies))
@@ -873,7 +879,17 @@ export async function accountsCapsCommand(
     let updatedTaskPolicy = taskPolicy;
     const entry = await store.updateAccountLimits(
       account.name,
-      (current, currentCeiling) => {
+      async (current, currentCeiling) => {
+        if (
+          confirmRaise &&
+          (!address ||
+            current.createdAt !== account.entry.createdAt ||
+            (await store.readAddress(account.name)) !== address)
+        ) {
+          throw new UsageError(
+            `Account ${account.name} changed during confirmation. Nothing was changed. Inspect the account before trying again.`,
+          );
+        }
         const next = plan(current, currentCeiling, profile);
         if (
           next.raisesTaskLimits &&
