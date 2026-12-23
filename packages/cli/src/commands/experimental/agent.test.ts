@@ -1958,6 +1958,39 @@ describe("vapi agent lifecycle", () => {
       expect(await policy()).toMatchObject({ maxPerTaskUsd: 5, source: "account" });
     });
 
+    it("asks a person to retry when creation would undo a concurrent reduction", async () => {
+      const { create, store, policy } = await tightenedAccount();
+      vi.spyOn(taskOperations, "taskPolicyForWallet").mockImplementationOnce(async (args) => {
+        const before = await taskPolicyForWallet(args);
+        await store.updateTaskPolicy("researcher", (current) => ({ ...current, maxPerTaskUsd: 5 }));
+        return before;
+      });
+      const { code } = await create(["--yes"], { env: {}, stdinIsTTY: true });
+      expect(code).toBe(2);
+      expect(await policy()).toMatchObject({ maxPerTaskUsd: 5, source: "account" });
+    });
+
+    it("reports the caps stored after a reduction during account creation", async () => {
+      const { create, store, home } = await tightenedAccount(false);
+      const original = WalletStore.prototype.create;
+      const reduced = { perCallAtomic: "1", perDayAtomic: "2" };
+      vi.spyOn(WalletStore.prototype, "create").mockImplementationOnce(async function (
+        this: WalletStore,
+        ...args
+      ) {
+        await expect(stat(join(home, ".task-policy.lock"))).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+        const result = await original.apply(this, args);
+        await store.reload();
+        await store.setSpendCaps("researcher", reduced);
+        return result;
+      });
+      const { code, captured } = await create(["--yes"], agent);
+      expect(code).toBe(0);
+      expect(JSON.parse(onlyStdout(captured)).spendCaps).toEqual(reduced);
+    });
+
     it("refuses an initial task limit raise on a concurrent replacement account", async () => {
       const { home, create, store, policy } = await tightenedAccount(false);
       const updateAccountLimits = WalletStore.prototype.updateAccountLimits;

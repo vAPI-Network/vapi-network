@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { withFileLock } from "../atomic-file.js";
 
 import {
   DEFAULT_MAX_PER_TASK_USD,
@@ -28,6 +29,13 @@ export {
   type AgentProfileInput,
   type AgentProfileParser,
 } from "../wallet/agent-profiles.js";
+
+/** Serializes operations that change which profile or account policy applies. */
+export async function withTaskPolicyLock<T>(home: string, operation: () => Promise<T>): Promise<T> {
+  return await withFileLock(join(home, ".task-policy.lock"), operation, {
+    lockedMessage: "Another command is updating account limits or an agent profile. Retry shortly.",
+  });
+}
 
 /**
  * What an account keeps of its own task limits while an agent profile holds them: only the

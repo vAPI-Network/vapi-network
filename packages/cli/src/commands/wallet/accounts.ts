@@ -25,6 +25,7 @@ import {
   readMovement,
   usdToAtomic,
   validatePrivateKey,
+  withTaskPolicyLock,
   writeAgentProfile,
   writeDefaultConfig,
   type AccountInfo,
@@ -68,7 +69,6 @@ import {
   checkLimitRaises,
   checkTaskPolicyTransition,
   taskLimitsWithoutProfile,
-  withTaskPolicyLock,
 } from "../../limit-raise.js";
 import { offerDashboardLink } from "../status/index.js";
 import { runLoginFlow } from "../login/index.js";
@@ -800,6 +800,61 @@ export async function accountsCapsCommand(
     approveAboveUsd: "a task limit",
   } as const;
 
+  function plan(
+    current: Readonly<WalletEntry>,
+    currentCeiling: bigint | null,
+    profile?: { maxPerTaskUsd: number; approveAboveUsd: number },
+  ) {
+    const currentTaskLimits = profile ?? taskLimitsWithoutProfile(current.taskPolicy);
+    const spendCaps = { ...current.spendCaps, ...spendOptions };
+    if (BigInt(spendCaps.perCallAtomic) > BigInt(spendCaps.perDayAtomic))
+      throw new UsageError("The per-call cap cannot be larger than the per-day cap.");
+    const raised = checkLimitRaises(
+      { ...current.spendCaps, ...currentTaskLimits, ceilingAtomic: currentCeiling },
+      { ...spendOptions, ...taskOptions, ceilingAtomic },
+      dependencies,
+      command,
+      (limits) =>
+        `Raising ${[...new Set(limits.map((limit) => optionNames[limit]))].join(" and ")} is a decision for a person.`,
+    );
+    return {
+      currentTaskLimits,
+      spendCaps,
+      raisesMax: raised.includes("maxPerTaskUsd"),
+      raisesTaskLimits: raised.includes("maxPerTaskUsd") || raised.includes("approveAboveUsd"),
+    };
+  }
+
+  // Do RPC and typed confirmation outside both locks. Recheck all supplied
+  // limits together under the lock before either the profile or registry is written.
+  const initialPolicy = await readTaskPolicy();
+  const before = plan(
+    store.resolve({ name, env: {} }).entry,
+    store.ceilingCaps(name).ceilingAtomic,
+    initialPolicy.source === "agent-profile" ? initialPolicy : undefined,
+  );
+  if (before.raisesMax) {
+    const liveUsd = await liveTaskLimitUsd(dependencies);
+    if (
+      liveUsd !== undefined &&
+      taskOptions.maxPerTaskUsd !== undefined &&
+      taskOptions.maxPerTaskUsd > liveUsd
+    )
+      io.stderr(
+        `Note: one task on Base holds at most ${liveUsd} USDC today, so a per-task limit above that changes nothing until the contract's limit is raised.`,
+      );
+  }
+  if (before.raisesTaskLimits && !parsed.has("--yes")) {
+    const proposed = { ...before.currentTaskLimits, ...taskOptions };
+    const question = `Raise the task limits of ${account.name} from ${formatTaskLimits(before.currentTaskLimits, false)} to ${formatTaskLimits(proposed, false)}? Type yes to confirm: `;
+    if (json || !isInteractive(dependencies))
+      throw new UsageError(
+        `Raising a task limit needs your confirmation. Nothing was changed. Run it again with --yes: ${command} --yes`,
+      );
+    if ((await visibleLine(question, dependencies)).trim().toLowerCase() !== "yes")
+      throw new UsageError("Not confirmed. Nothing was changed.");
+  }
+
   const { entry, taskPolicy } = await withTaskPolicyLock(store.home, async () => {
     await store.reload();
     const taskPolicy = await readTaskPolicy();
@@ -815,60 +870,11 @@ export async function accountsCapsCommand(
     if (taskPolicy.source === "agent-profile" && !profile)
       throw new Error(`The agent profile of ${account.name} is unreadable.`);
 
-    function plan(current: Readonly<WalletEntry>, currentCeiling: bigint | null) {
-      const currentTaskLimits = profile ?? taskLimitsWithoutProfile(current.taskPolicy);
-      const spendCaps = { ...current.spendCaps, ...spendOptions };
-      if (BigInt(spendCaps.perCallAtomic) > BigInt(spendCaps.perDayAtomic))
-        throw new UsageError("The per-call cap cannot be larger than the per-day cap.");
-      const raised = checkLimitRaises(
-        { ...current.spendCaps, ...currentTaskLimits, ceilingAtomic: currentCeiling },
-        { ...spendOptions, ...taskOptions, ceilingAtomic },
-        dependencies,
-        command,
-        (limits) =>
-          `Raising ${[...new Set(limits.map((limit) => optionNames[limit]))].join(" and ")} is a decision for a person.`,
-      );
-      return {
-        currentTaskLimits,
-        spendCaps,
-        raisesMax: raised.includes("maxPerTaskUsd"),
-        raisesTaskLimits: raised.includes("maxPerTaskUsd") || raised.includes("approveAboveUsd"),
-      };
-    }
-
-    // Do RPC and typed confirmation outside the registry lock. Recheck all supplied
-    // limits together under the lock before either the profile or registry is written.
-    const before = plan(
-      store.resolve({ name, env: {} }).entry,
-      store.ceilingCaps(name).ceilingAtomic,
-    );
-    if (before.raisesMax) {
-      const liveUsd = await liveTaskLimitUsd(dependencies);
-      if (
-        liveUsd !== undefined &&
-        taskOptions.maxPerTaskUsd !== undefined &&
-        taskOptions.maxPerTaskUsd > liveUsd
-      )
-        io.stderr(
-          `Note: one task on Base holds at most ${liveUsd} USDC today, so a per-task limit above that changes nothing until the contract's limit is raised.`,
-        );
-    }
-    if (before.raisesTaskLimits && !parsed.has("--yes")) {
-      const proposed = { ...before.currentTaskLimits, ...taskOptions };
-      const question = `Raise the task limits of ${account.name} from ${formatTaskLimits(before.currentTaskLimits, false)} to ${formatTaskLimits(proposed, false)}? Type yes to confirm: `;
-      if (json || !isInteractive(dependencies))
-        throw new UsageError(
-          `Raising a task limit needs your confirmation. Nothing was changed. Run it again with --yes: ${command} --yes`,
-        );
-      if ((await visibleLine(question, dependencies)).trim().toLowerCase() !== "yes")
-        throw new UsageError("Not confirmed. Nothing was changed.");
-    }
-
     let updatedTaskPolicy = taskPolicy;
     const entry = await store.updateAccountLimits(
       account.name,
       (current, currentCeiling) => {
-        const next = plan(current, currentCeiling);
+        const next = plan(current, currentCeiling, profile);
         if (
           next.raisesTaskLimits &&
           !parsed.has("--yes") &&

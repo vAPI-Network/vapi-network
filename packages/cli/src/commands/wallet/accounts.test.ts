@@ -1536,6 +1536,25 @@ describe("vapi accounts caps", () => {
     expect(await policy(home)).toMatchObject({ maxPerTaskUsd: 100, source: "defaults" });
   });
 
+  it("allows a reduction during confirmation and rejects the stale raise", async () => {
+    const home = await initializedHome("vapi-caps-during-prompt-");
+    let lowered: number | undefined;
+    const raised = await caps(["--max-per-task", "200"], {
+      ...baseDependencies(),
+      interactive: true,
+      prompts: {
+        secret: async () => "",
+        line: async () => {
+          lowered = (await caps(["--max-per-task", "5", "--json"], agent)).code;
+          return "yes";
+        },
+      },
+    });
+    expect(lowered).toBe(0);
+    expect(raised.code).toBe(2);
+    expect(await policy(home)).toMatchObject({ maxPerTaskUsd: 5 });
+  });
+
   it("stores raised limits with --yes or a typed yes, and lowers them without asking", async () => {
     const home = await initializedHome("vapi-accounts-task-limits-");
     const raised = await caps(

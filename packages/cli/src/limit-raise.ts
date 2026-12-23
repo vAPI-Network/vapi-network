@@ -1,8 +1,5 @@
-import { join } from "node:path";
-
 import {
   DEFAULT_MAX_PER_TASK_USD,
-  withFileLock,
   type AgentProfile,
   type SpendCaps,
   type WalletTaskPolicy,
@@ -20,13 +17,6 @@ type Limits = SpendCaps & {
 };
 type Limit = keyof Limits;
 type RequestedLimits = { [K in Limit]?: Limits[K] | undefined };
-
-/** Serializes CLI operations that change which profile or account policy applies. */
-export async function withTaskPolicyLock<T>(home: string, operation: () => Promise<T>): Promise<T> {
-  return await withFileLock(join(home, ".task-policy.lock"), operation, {
-    lockedMessage: "Another command is updating account limits or an agent profile. Retry shortly.",
-  });
-}
 
 export function taskLimitsWithoutProfile(policy: Readonly<WalletTaskPolicy> | undefined) {
   return {

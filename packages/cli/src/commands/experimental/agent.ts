@@ -24,6 +24,7 @@ import {
   removeAgentProfile,
   spendCapsForWallet,
   utcDateKey,
+  withTaskPolicyLock,
   writeAgentProfile,
   writeJsonAtomic,
   type AgentProfile,
@@ -52,7 +53,6 @@ import {
   checkLimitRaises,
   checkTaskPolicyTransition,
   taskLimitsWithoutProfile,
-  withTaskPolicyLock,
 } from "../../limit-raise.js";
 import {
   buildAgentRunDeps,
@@ -214,38 +214,35 @@ async function createCommand(
     paused: false,
     createdAt: (dependencies.now?.() ?? new Date()).toISOString(),
   };
+  let created: Awaited<ReturnType<typeof walletCreateCommand>> | undefined;
+  if (!owned) {
+    const profiles = await listAgentProfiles(initialStore.home, {
+      ...agentProfileOptions,
+      warn: io.stderr,
+    });
+    if (profiles.some((profile) => profile.wallet === name))
+      throw new UsageError(`Account name ${name} is already used by an agent profile.`);
+    // Only a successful creation can install the initial caps without a person.
+    created = await walletCreateCommand(
+      [name, "--label", name],
+      json,
+      commandIo,
+      dependencies,
+      spendCaps,
+    );
+  }
   let clearedAccountTaskLimits = false;
   const keptAccountTaskLimits = await withTaskPolicyLock(initialStore.home, async () => {
     if (await profileFileExists(paths.agentsDir, name)) {
       throw new Error(`Agent ${name} already exists.`);
     }
     await initialStore.reload();
-    const newAccount = !initialStore.has(name);
-    const taskPolicy = newAccount
-      ? undefined
-      : await taskPolicyForWallet({
-          directory: initialStore.home,
-          wallet: name,
-          schema: registeredAgentProfileSchema,
-          warn: io.stderr,
-        });
-    let created: Awaited<ReturnType<typeof walletCreateCommand>> | undefined;
-    if (newAccount) {
-      const profiles = await listAgentProfiles(initialStore.home, {
-        ...agentProfileOptions,
-        warn: io.stderr,
-      });
-      if (profiles.some((profile) => profile.wallet === name))
-        throw new UsageError(`Account name ${name} is already used by an agent profile.`);
-      // Only a successful creation can install the initial caps without a person.
-      created = await walletCreateCommand(
-        [name, "--label", name],
-        json,
-        commandIo,
-        dependencies,
-        spendCaps,
-      );
-    }
+    const taskPolicy = await taskPolicyForWallet({
+      directory: initialStore.home,
+      wallet: name,
+      schema: registeredAgentProfileSchema,
+      warn: io.stderr,
+    });
     const options = {
       maxPerTaskUsd: `--max-per-task ${maxPerTask.text}`,
       approveAboveUsd: `--approve-above ${approveAbove.text}`,
@@ -276,7 +273,7 @@ async function createCommand(
             ? taskPolicy
             : taskLimitsWithoutProfile(current.taskPolicy);
         if (!isCreatedAccount || current.taskPolicy !== undefined) {
-          checkLimitRaises(
+          const raises = checkLimitRaises(
             { ...current.spendCaps, ...currentTaskPolicy },
             { ...(isCreatedAccount ? {} : spendCaps), ...profile },
             dependencies,
@@ -288,6 +285,24 @@ async function createCommand(
               return `Account ${name} already exists, and ${raised.map((limit) => options[limit]).join(", ")} would raise what it has now: ${currentTaskPolicy.maxPerTaskUsd} USD per task, approval above ${currentTaskPolicy.approveAboveUsd} USD, ${perCall}${formatUsdc(BigInt(current.spendCaps.perDayAtomic))} USD per day. Raising a limit is a decision for a person.`;
             },
           );
+          // A person may have accepted defaults shown before another command
+          // tightened them. Never treat that decision as approval of a new raise.
+          if (raises.length) {
+            const original = {
+              ...owned?.spendCaps,
+              ...taskLimitsWithoutProfile(owned?.taskPolicy),
+            };
+            const latest = { ...current.spendCaps, ...currentTaskPolicy };
+            if (
+              !owned ||
+              owned.createdAt !== current.createdAt ||
+              raises.some((limit) => limit !== "ceilingAtomic" && original[limit] !== latest[limit])
+            ) {
+              throw new UsageError(
+                `Limits changed during agent creation for ${name}. Check the current limits and retry.`,
+              );
+            }
+          }
         }
         if (taskPolicy?.source === "agent-profile")
           throw new UsageError(`Account ${name} already has an agent profile.`);
@@ -359,10 +374,7 @@ async function createCommand(
         maxPerTaskUsd: profile.maxPerTaskUsd,
         autoReleaseBelowUsd: profile.autoReleaseBelowUsd,
         maxSteps: profile.maxSteps,
-        spendCaps: {
-          perCallAtomic: maxPerCall.atomic,
-          perDayAtomic: callBudget.atomic,
-        },
+        spendCaps: target.entry.spendCaps,
         routerAllowanceUsd: routerBudget.number,
         ...(clearedAccountTaskLimits ? { clearedAccountTaskLimits: true } : {}),
         fundingHint,

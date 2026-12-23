@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { holdInChild } from "../child-process.fixture.js";
 import { createAccount } from "../account/account-add.js";
 import { saveAgentLink, type DeviceLinkStart, type LinkResult } from "../account/agent-link.js";
 import { readAgentProfile, writeAgentProfile } from "./agent-profile.js";
@@ -642,6 +643,33 @@ describe("swarm setup", () => {
       grants: ["read"],
     });
   });
+
+  it("waits for a task limit change before publishing a new member profile", async () => {
+    const opts = await fixture();
+    const holder = await holdInChild(
+      opts.home,
+      import.meta.dirname,
+      `
+      import { once } from "node:events";
+      import { withFileLock } from "../atomic-file.ts";
+      await withFileLock(".task-policy.lock",async()=>{
+        const done=once(process,"disconnect");
+        process.send("locked");
+        await done;
+      });
+    `,
+    );
+    try {
+      await expect(setupSwarm(opts)).rejects.toThrow("updating account limits");
+      expect(opts.store.entry("team-lead-1")).toBeDefined();
+      await expect(readAgentProfile(opts.home, "team-lead-1")).rejects.toThrow("No agent named");
+      await opts.store.updateTaskPolicy("team-lead-1", () => ({ maxPerTaskUsd: 5 }));
+    } finally {
+      await holder.release();
+    }
+    await setupSwarm(opts);
+    expect((await readAgentProfile(opts.home, "team-lead-1")).maxPerTaskUsd).toBe(5);
+  }, 15_000);
 
   it("keeps task limits an owner set below the defaults when it profiles a member", async () => {
     const opts = await fixture();
