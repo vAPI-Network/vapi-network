@@ -268,6 +268,7 @@ async function sweepAboveCeilingLocked(args: SweepAboveCeilingArgs): Promise<Cei
       if (reconciled !== undefined) return reconciled;
       pending = undefined;
     }
+    if (sameAddress(target, address)) return skipped(args.account, "own_wallet");
 
     // Network and registry waits above can make the first policy snapshot
     // stale. Reload the cap and balance together immediately before planning
@@ -351,7 +352,10 @@ async function executePendingSweep(input: {
   // receipt exists (or this sweep already returned unknown), only resume.
   const resume = pending.status === "unknown" || hasJournal;
   const storedTarget = getAddress(pending.target ?? owner);
-  if (!resume && !sameAddress(storedTarget, currentTarget)) {
+  if (
+    !resume &&
+    (!sameAddress(storedTarget, currentTarget) || sameAddress(storedTarget, address))
+  ) {
     await clearPendingSweep(args.store, args.account, pending.nonce);
     return undefined;
   }

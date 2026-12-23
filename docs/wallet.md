@@ -322,7 +322,7 @@ The first command prints the current values and where they come from. Raising ei
 
 Every option of one command is checked before anything is stored, so a command with one invalid option changes nothing, and every stored change is written to `audit.log`. A limit above 1,000,000 USD is refused. A `--max-per-task` above the live size limit of the Tasks contract on Base (5,000 USDC today) is stored, with a note that it has no effect above that limit; the note is skipped when the limit cannot be read.
 
-An account keeps a small working balance. After a settled paid call and whenever the status screen opens, the client attempts an automatic ceiling sweep to the linked owner, or to the treasury for a swarm member. Excess below 0.10 USDC is not swept. The per-day spend cap is the floor, so a 5 USDC ceiling with an 8 USDC daily cap sweeps down to 8 USDC.
+An account keeps a small working balance. After a settled paid call and whenever the status screen opens, the client attempts an automatic ceiling sweep to the linked owner, or to the treasury for a swarm member. When the sweep would return funds to the account's own wallet, the client skips it. Excess below 0.10 USDC is not swept. The per-day spend cap is the floor, so a 5 USDC ceiling with an 8 USDC daily cap sweeps down to 8 USDC.
 
 The ceiling is 5 USDC for new and existing accounts unless the terminal sets another value. `--ceiling off` disables automatic sweeps.
 

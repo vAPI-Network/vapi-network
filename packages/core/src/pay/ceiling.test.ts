@@ -638,6 +638,167 @@ describe("ceiling sweep", () => {
     expect(ceilingFloorApplies(null, 8_000_000n)).toBe(false);
   });
 
+  it("skips a new sweep to its own wallet without attempting a transfer or auditing a failure", async () => {
+    const fixture = await makeFixture({ owner: ACCOUNT_ADDRESS });
+    const transfer = vi.fn<CeilingTransfer>(async () => {
+      throw new TransferError("recipient_not_allowed", "The recipient is the sending account.");
+    });
+    const warn = vi.fn();
+    const updatePending = vi.spyOn(fixture.store, "updateCeilingSweepPending");
+
+    const result = await sweepAboveCeiling({
+      ...fixture.args,
+      balanceReader: balanceReader(6_000_000n),
+      transfer,
+      warn,
+    });
+
+    expect.soft(result).toEqual({ account: "agent", status: "skipped", reason: "own_wallet" });
+    expect.soft(transfer).not.toHaveBeenCalled();
+    expect.soft(await readAuditLog(fixture.home)).toEqual([]);
+    expect.soft(updatePending).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    expect(fixture.store.ceilingSweepPending("agent")).toBeUndefined();
+  });
+
+  it.each([
+    { destination: "its own wallet", target: ACCOUNT_ADDRESS },
+    { destination: "its own wallet in a legacy plan", target: undefined },
+    { destination: "a former treasury", target: TREASURY },
+  ])("clears a pending plan to $destination and skips a self sweep", async ({ target }) => {
+    const fixture = await makeFixture({ owner: ACCOUNT_ADDRESS });
+    await fixture.store.updateCeilingSweepPending("agent", () => ({
+      owner: ACCOUNT_ADDRESS,
+      ...(target === undefined ? {} : { target }),
+      amountAtomic: "1000000",
+      nonce: `0x${"77".repeat(32)}`,
+      createdAt: new Date(NOW).toISOString(),
+      status: "planned",
+    }));
+    const transfer = vi.fn<CeilingTransfer>(async () => {
+      throw new TransferError("recipient_not_allowed", "The recipient is the sending account.");
+    });
+
+    const result = await sweepAboveCeiling({
+      ...fixture.args,
+      balanceReader: balanceReader(6_000_000n),
+      transfer,
+    });
+
+    expect.soft(result).toEqual({ account: "agent", status: "skipped", reason: "own_wallet" });
+    expect.soft(transfer).not.toHaveBeenCalled();
+    expect.soft(await readAuditLog(fixture.home)).toEqual([]);
+    await fixture.store.reload();
+    expect(fixture.store.ceilingSweepPending("agent")).toBeUndefined();
+  });
+
+  it("sweeps a self-owned member to its resolved treasury", async () => {
+    const fixture = await makeFixture({ owner: ACCOUNT_ADDRESS });
+    const resolveParent = vi.fn(async () => ({ account: "treasury" as const, address: TREASURY }));
+    const transfer = successfulTransfer();
+
+    await expect(
+      sweepAboveCeiling({
+        ...fixture.args,
+        balanceReader: balanceReader(6_000_000n),
+        resolveParent,
+        transfer,
+      }),
+    ).resolves.toMatchObject({ status: "swept", amountUsd: "1" });
+
+    expect(resolveParent).toHaveBeenCalledWith("agent");
+    expect(transfer).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ to: TREASURY, sweepParent: TREASURY, purpose: "sweep" }),
+    );
+  });
+
+  it.each([
+    { description: "an unknown self sweep", status: "unknown", target: ACCOUNT_ADDRESS },
+    { description: "a journaled self plan", status: "planned", target: ACCOUNT_ADDRESS },
+    { description: "a journaled treasury plan", status: "planned", target: TREASURY },
+  ] as const)(
+    "reconciles $description even when the current target is its own wallet",
+    async ({ status, target }) => {
+      const fixture = await makeFixture({ owner: ACCOUNT_ADDRESS });
+      const nonce = `0x${"77".repeat(32)}` as const;
+      await fixture.store.updateCeilingSweepPending("agent", () => ({
+        owner: ACCOUNT_ADDRESS,
+        target,
+        amountAtomic: "1000000",
+        nonce,
+        createdAt: new Date(NOW).toISOString(),
+        status,
+      }));
+      if (status === "planned") await appendTransferJournal(fixture.home, nonce, target);
+      const transfer = vi.fn<CeilingTransfer>(async (args) => ({
+        ...transferResult(args.from, args.to, args.amountUsd),
+        status: "unknown",
+        nonce,
+        txHash: null,
+      }));
+
+      await expect(sweepAboveCeiling({ ...fixture.args, transfer })).resolves.toMatchObject({
+        status: "unknown",
+        reason: "transfer_unknown",
+      });
+
+      expect(transfer).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ to: target, resume: nonce }),
+      );
+      expect(fixture.store.ceilingSweepPending("agent")).toMatchObject({
+        target,
+        nonce,
+        status: "unknown",
+      });
+    },
+  );
+
+  it.each(["not_linked", "ceiling_off", "below_threshold", "throttled", "pending_owner_changed"])(
+    "checks %s before resolving a self sweep target",
+    async (reason) => {
+      const fixture = await makeFixture({
+        owner: ACCOUNT_ADDRESS,
+        ...(reason === "not_linked" ? { accounts: [{ name: "agent", linked: false }] } : {}),
+        ...(reason === "ceiling_off" ? { ceilingAtomic: null } : {}),
+      });
+      if (reason === "throttled")
+        await fixture.store.claimCeilingSweepAttempt("agent", new Date(NOW));
+      if (reason === "pending_owner_changed") {
+        await fixture.store.updateCeilingSweepPending("agent", () => ({
+          owner: OWNER,
+          target: ACCOUNT_ADDRESS,
+          amountAtomic: "1000000",
+          nonce: `0x${"77".repeat(32)}`,
+          createdAt: new Date(NOW).toISOString(),
+          status: "planned",
+        }));
+      }
+      const resolveParent = vi.fn(async () => undefined);
+      const transfer = successfulTransfer();
+
+      await expect(
+        sweepAboveCeiling({
+          ...fixture.args,
+          balanceReader: balanceReader(reason === "below_threshold" ? 5_000_000n : 6_000_000n),
+          resolveParent,
+          transfer,
+        }),
+      ).resolves.toMatchObject({
+        status: reason === "pending_owner_changed" ? "unknown" : "skipped",
+        reason,
+      });
+
+      expect(resolveParent).not.toHaveBeenCalled();
+      expect(transfer).not.toHaveBeenCalled();
+      if (reason === "pending_owner_changed") {
+        expect(fixture.store.ceilingSweepPending("agent")).toMatchObject({
+          owner: OWNER,
+          status: "planned",
+        });
+      }
+    },
+  );
+
   it("routes a new sweep to its resolved parent and persists that target", async () => {
     const fixture = await makeFixture();
     const parent = { account: "treasury" as const, address: TREASURY };
@@ -774,6 +935,7 @@ describe("ceiling sweep", () => {
 type FixtureOptions = {
   perDayAtomic?: string;
   ceilingAtomic?: string | null;
+  owner?: `0x${string}`;
   serverOwner?: `0x${string}` | null;
   siblingStatus?: "active" | "revoked";
   now?: () => number;
@@ -786,7 +948,7 @@ async function makeFixture(options: FixtureOptions = {}) {
   const link: AgentLink = {
     apiBase: API_BASE,
     clientId: "agent_client",
-    owner: OWNER,
+    owner: options.owner ?? OWNER,
     label: "agent",
     scopes: ["mcp:call"],
     linkedAt: "2026-09-29T09:00:00.000Z",
@@ -821,7 +983,7 @@ async function makeFixture(options: FixtureOptions = {}) {
   );
   const secrets = memorySecretStore();
   const store = await WalletStore.open(home, { secrets });
-  const serverOwner = options.serverOwner === undefined ? OWNER : options.serverOwner;
+  const serverOwner = options.serverOwner === undefined ? link.owner : options.serverOwner;
   const fetchSiblingsImpl = vi.fn<CeilingSiblingsFetcher>(async ({ account }) => ({
     owner: serverOwner,
     siblings: [sibling(account, options.siblingStatus ?? "active")],

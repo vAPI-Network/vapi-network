@@ -22,6 +22,7 @@ sentence under it is the summary shown on the
 
 ### Fixed
 
+- Automatic ceiling sweeps skip accounts whose sweep destination is their own wallet.
 - `--help` and `-h` show usage for every CLI command and verb without running it. A standalone `-h` now opens help even where a command accepts free text. `vapi claude --help` and `vapi codex --help` show the launcher's usage; a help flag after the tool's own arguments is still forwarded to the tool.
 - `vapi report --send`, `vapi task fund` and local `tasks.fund` honor `allowPrivateNetwork` when uploading a report or funding Tasks escrow with x402. Previously, a proxy DNS answer could block those requests even with the setting enabled.
 - Local MCP `docs.search` and `docs.read`, and the SDK's documentation, Router and linked-account requests now use the configured network policy. Previously, their fallback transport still blocked private DNS answers.
