@@ -84,6 +84,13 @@ describe("getWallet gas balances", () => {
     expect(f.methods.sort()).toEqual(["eth_call", "eth_getBalance"]);
   });
 
+  it("reads a zero-padded gas result as its value", async () => {
+    const f = rpc({ gasResult: "0x00" });
+    expect((await getWallet(address, getDefaultConfig({}), f)).balances).toEqual([
+      { ...baseRow, gasAtomic: "0", gas: "0" },
+    ]);
+  });
+
   it.each(["", "12", 12, "0x"])(
     "treats a malformed gas result %j as unreadable",
     async (gasResult) => {
