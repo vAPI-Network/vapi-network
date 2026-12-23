@@ -21,14 +21,15 @@ export async function mcpCommand(
   });
   const paths = getVapiPaths();
   const store = await openWalletStore(dependencies);
+  const config = await loadConfig(paths.config);
   if (store.names().length === 0) {
     await startStdioServer({
+      config,
       env: getEnvironment(dependencies),
       ...(dependencies.fetchImpl === undefined ? {} : { fetchImpl: dependencies.fetchImpl }),
     });
     return;
   }
-  const config = await loadConfig(paths.config);
   // Resolving the wallet prints nothing: an MCP server owns stdout.
   const target = await targetWallet(parsed, dependencies);
   // Read the passphrase and unlock before connecting stdio, so a prompt can

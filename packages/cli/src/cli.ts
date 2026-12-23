@@ -168,6 +168,7 @@ const MORE_USAGE = `  vapi accounts [--all] [--json]
   vapi unlock [--account <name>] [--json]
   vapi lock [--account <name> | --all] [--json]
   vapi report "<what happened>" [--include-addresses] [--send] [--json]
+    --send sends the report privately to vAPI, and the GitHub link opens a public issue with the message in its title.
   vapi auth set-key [--json]
   vapi auth status [--json]
   vapi auth clear [--json]

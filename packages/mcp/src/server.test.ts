@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -7,14 +7,25 @@ import {
   SOLANA_MAINNET_CAIP2,
   VAPI_CLIENT_VERSION,
   SpendCapExceededError,
+  WalletStore,
+  assertPublicUrl,
   createKeystore,
+  createPublicFetch,
   getDefaultConfig,
+  memorySecretStore,
   readReceipts,
+  readSpendLedger,
   type MarketplaceDiscoveryPage,
   type MarketplaceHit,
 } from "@vapi-network/core";
 
-import { TaskOperationError } from "@vapi-network/core/tasks";
+import { agentSecretAccounts } from "@vapi-network/core/agent-link";
+import {
+  TaskOperationError,
+  createTasksClient,
+  missingTasksChain,
+  type TasksClient,
+} from "@vapi-network/core/tasks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -24,6 +35,11 @@ import { createVapiServer, toolError, type VapiServerOptions } from "./server.js
 import { SERVER_ICONS } from "./tool-presentation.js";
 import { MCP_APP_VIEWS, createViewLoader } from "./views.js";
 import { VapiCallError } from "./tools/call/call.js";
+
+vi.mock("@vapi-network/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@vapi-network/core")>();
+  return { ...actual, createPublicFetch: vi.fn(actual.createPublicFetch) };
+});
 
 const EXPERIMENTAL_TOOL_NAMES = [
   "accounts.send",
@@ -474,6 +490,176 @@ describe("Agent Cash MCP marketplace tools", () => {
     },
   );
 
+  it("uses the configured network policy for wallet-free documentation tools", async () => {
+    vi.mocked(createPublicFetch).mockImplementationOnce((guard) => async (input) => {
+      await assertPublicUrl(new URL(String(input)), guard);
+      return new Response("# Quickstart");
+    });
+    const server = createVapiServer({
+      config: { ...getDefaultConfig({}), allowPrivateNetwork: true },
+      env: { VAPI_DOCS_URL: "https://198.18.0.1" },
+    });
+
+    try {
+      await expect(
+        server.callTool({ name: "docs.read", arguments: { url: "/quickstart" } }),
+      ).resolves.toMatchObject({
+        structuredContent: { url: "https://198.18.0.1/quickstart.md", markdown: "# Quickstart" },
+      });
+    } finally {
+      vi.mocked(createPublicFetch).mockReset();
+      await server.close();
+    }
+  });
+
+  it.each([true, undefined])(
+    "x402 funding uses the MCP session network policy (allowPrivateNetwork=%s)",
+    async (allowPrivateNetwork) => {
+      const home = await mkdtemp(join(tmpdir(), "vapi-mcp-funding-"));
+      temporaryDirectories.push(home);
+      const secrets = memorySecretStore();
+      const store = await WalletStore.open(home, { secrets, env: {} });
+      const { account } = await store.importKey("main", PRIVATE_KEY);
+      const now = new Date("2026-10-08T12:00:00.000Z");
+      const apiBase = "https://198.18.0.1";
+      await store.setLink("main", {
+        apiBase,
+        clientId: "agent_main",
+        owner: account.address,
+        label: "main",
+        scopes: ["tasks"],
+        linkedAt: now.toISOString(),
+      });
+      await secrets.set(
+        agentSecretAccounts("main").tokens,
+        JSON.stringify({
+          accessToken: "main-token",
+          refreshToken: "refresh-token",
+          expiresAt: now.getTime() + 60 * 60 * 1000,
+          scopes: ["tasks"],
+        }),
+      );
+      const id = "11111111-1111-4111-8111-111111111111";
+      const milestoneId = "22222222-2222-4222-8222-222222222222";
+      const url = `${apiBase}/v1/tasks/${id}/fund`;
+      const config = { ...getDefaultConfig({}), allowPrivateNetwork };
+      const network = "eip155:8453";
+      const asset = config.networks[network]!.usdc as Hex;
+      const payTo = "0x2222222222222222222222222222222222222222";
+      const amount = "100000";
+      const milestone = {
+        id: milestoneId,
+        workOrderId: id,
+        escrowState: "created",
+        network,
+        asset: `${network}/erc20:${asset}`,
+        escrowContract: payTo,
+        amountBaseUnits: amount,
+      };
+      const funding = vi.fn(async (request: Request) => {
+        expect(request.url).toBe(url);
+        if (request.headers.has("payment-signature")) {
+          milestone.escrowState = "locked";
+          return new Response(null, {
+            headers: {
+              "payment-response": Buffer.from(
+                JSON.stringify({ success: true, transaction: `0x${"ab".repeat(32)}` }),
+              ).toString("base64"),
+            },
+          });
+        }
+        return Response.json(
+          {
+            x402Version: 2,
+            resource: { url },
+            accepts: [
+              {
+                scheme: "exact",
+                network,
+                asset,
+                payTo,
+                amount,
+                maxTimeoutSeconds: 60,
+                extra: { name: "USD Coin", version: "2" },
+              },
+            ],
+          },
+          { status: 402 },
+        );
+      });
+      vi.mocked(createPublicFetch).mockImplementationOnce((guard) =>
+        fundedRpc(async (input, init) => {
+          const request = new Request(input, init);
+          await assertPublicUrl(new URL(request.url), guard);
+          return funding(request);
+        }),
+      );
+      const ledgerPath = join(home, "spend-ledger.json");
+      const server = createVapiServer({
+        account,
+        config,
+        store,
+        secretStore: secrets,
+        env: {},
+        agentLink: { apiBase },
+        ledgerPath,
+        tasks: {
+          now: () => now,
+          client: (options) =>
+            ({
+              ...createTasksClient(options),
+              getOrder: async () => ({
+                workOrder: {
+                  version: "work-order-view-v1",
+                  id,
+                  clientAddress: account.address,
+                  milestones: [milestone],
+                },
+              }),
+              deployment: async () => ({ configured: true, feeBp: 0 }),
+            }) as unknown as TasksClient,
+          chain: {
+            ...missingTasksChain,
+            available: true,
+            validateFunding: async () => ({
+              network,
+              asset,
+              payTo,
+              amount,
+              poster: account.address,
+            }),
+          },
+        },
+      });
+
+      try {
+        const fund = () => server.callTool({ name: "tasks.fund", arguments: { id, wait: false } });
+        const result = await fund();
+        if (allowPrivateNetwork) {
+          expect(result.isError, result.content[0]?.text).not.toBe(true);
+          expect(result.structuredContent).toMatchObject({ ok: true, method: "x402", milestoneId });
+          expect(
+            funding.mock.calls.map(([request]) => request.headers.has("payment-signature")),
+          ).toEqual([false, true]);
+          const retry = await fund();
+          expect(retry.isError).toBe(true);
+          expect(JSON.parse(retry.content[0]!.text)).toMatchObject({
+            code: "funding_already_funded",
+          });
+          expect(funding).toHaveBeenCalledTimes(2);
+          expect((await readSpendLedger(ledgerPath, now)).spentAtomic).toBe(amount);
+        } else {
+          expect(result).toMatchObject({ isError: true });
+          expect(funding).not.toHaveBeenCalled();
+          expect((await readSpendLedger(ledgerPath, now)).spentAtomic).toBe("0");
+        }
+      } finally {
+        vi.mocked(createPublicFetch).mockReset();
+        await server.close();
+      }
+    },
+  );
+
   it("offers includeUnverified on call.search and tells call.pay to prefer verified listings", async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const { client, server } = await connectedServer(fetchImpl);
@@ -860,20 +1046,50 @@ describe("Agent Cash MCP marketplace tools", () => {
       reportsDirectory: join(directory, "reports"),
     });
 
+    const message = "payment failed " + "x".repeat(9_985);
     const result = await server.callTool({
       name: "support.report",
-      arguments: { message: "payment failed" },
+      arguments: { message },
     });
 
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent).toMatchObject({
       issueUrl: expect.stringContaining("title=payment%20failed"),
-      report: { message: "payment failed", receiptIds: [] },
+      report: { message, receiptIds: [] },
     });
     const path = (result.structuredContent as { path: string }).path;
-    expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ message: "payment failed" });
+    expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ message });
     expect(fetchImpl).not.toHaveBeenCalled();
     await server.close();
+  });
+
+  it("returns a support report tool error for a 2,001-character upload without writing or sending", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "vapi-mcp-report-"));
+    temporaryDirectories.push(directory);
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const server = createVapiServer({
+      account: privateKeyToAccount(PRIVATE_KEY),
+      config: getDefaultConfig(),
+      fetchImpl,
+      receiptsPath: join(directory, "receipts.jsonl"),
+      reportsDirectory: join(directory, "reports"),
+    });
+
+    try {
+      const result = await server.callTool({
+        name: "support.report",
+        arguments: { message: "x".repeat(2_001), send: true },
+      });
+
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual([
+        { type: "text", text: expect.stringMatching(/2,000.*2,001.*in parts/i) },
+      ]);
+      expect(fetchImpl).not.toHaveBeenCalled();
+      await expect(readdir(directory)).resolves.toEqual([]);
+    } finally {
+      await server.close();
+    }
   });
 
   it("searches all marketplace kinds and refuses to call a cached Work result", async () => {

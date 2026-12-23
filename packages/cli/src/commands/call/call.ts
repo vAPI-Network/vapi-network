@@ -1,7 +1,6 @@
 import {
   MARKETPLACE_EXECUTION_METHODS,
   checkReceiptSettlement,
-  createPublicFetch,
   drainCeilingSweeps,
   formatListingFee,
   getVapiPaths,
@@ -44,7 +43,13 @@ import {
   parseJson,
   requiredPositional,
 } from "../../args.js";
-import { output, readConfig, type CliDependencies, type CliIo } from "../../cli-context.js";
+import {
+  commandFetch,
+  output,
+  readConfig,
+  type CliDependencies,
+  type CliIo,
+} from "../../cli-context.js";
 import { registryBaseUrl } from "../../registry.js";
 import {
   getSecretStore,
@@ -181,6 +186,7 @@ export async function payCommand(
     ...(maxPriceUsd ? { maxPriceUsd } : {}),
     ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
   };
+  const fetchImpl = commandFetch(dependencies, config);
   const call = createCallPort({
     config,
     fetchImpl: dependencies.fetchImpl,
@@ -193,13 +199,11 @@ export async function payCommand(
           secrets: getSecretStore(dependencies),
           wallets: wallet.store,
           wallet: wallet.name,
-          ...(dependencies.fetchImpl === undefined ? {} : { fetchImpl: dependencies.fetchImpl }),
+          fetchImpl,
         }),
       ledgerPath: paths.ledger,
       receiptsPath: paths.receipts,
-      fetchImpl:
-        dependencies.fetchImpl ??
-        createPublicFetch({ allowPrivateNetwork: config.allowPrivateNetwork ?? false }),
+      fetchImpl,
       ceilingSweep: {
         account: wallet.name,
         auditHome: wallet.store.home,
@@ -212,7 +216,7 @@ export async function payCommand(
             config,
             signal,
             resolveParent: swarmParentResolver(wallet.store.home),
-            ...(dependencies.fetchImpl === undefined ? {} : { fetchImpl: dependencies.fetchImpl }),
+            fetchImpl,
             ...(dependencies.ceiling?.balanceReader === undefined
               ? {}
               : { balanceReader: dependencies.ceiling.balanceReader }),
@@ -324,9 +328,7 @@ export async function checkCommand(
     throw new UsageError(`--method must be one of ${MARKETPLACE_EXECUTION_METHODS.join(", ")}.`);
   }
   const config = await readConfig(getVapiPaths().config, io);
-  const fetchImpl =
-    dependencies.fetchImpl ??
-    createPublicFetch({ allowPrivateNetwork: config.allowPrivateNetwork ?? false });
+  const fetchImpl = commandFetch(dependencies, config);
   let report: Awaited<ReturnType<typeof checkX402>>;
   try {
     report = await checkX402(new URL(url), { method, fetchImpl });
