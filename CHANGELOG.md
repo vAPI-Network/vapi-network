@@ -12,8 +12,13 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+## 0.23.0 - 2026-12-23
+
+This release protects wallet limits during concurrent account changes and requires a person at a terminal to approve higher limits or sweep funds to a different address.
+
 ### Breaking
 
+- The CLI requires a person at a terminal outside an agent session to raise any spend cap, ceiling or task limit on an existing account, turn its ceiling off, or remove a profile that would leave it with higher task limits. A refused command leaves every limit unchanged.
 - `vapi sweep` now requires a person in a terminal to send USDC or ETH to an address other than the account's linked owner. Scripts, CI and agent sessions can omit the address or pass the linked owner's address. Run sweeps to any other address yourself in a terminal.
 
 ### Added
@@ -22,7 +27,6 @@ sentence under it is the summary shown on the
 
 ### Fixed
 
-- The CLI requires a person at a terminal outside an agent session to raise any spend cap, ceiling or task limit on an existing account, turn its ceiling off, or remove a profile that would leave it with higher task limits. A refused command leaves every limit unchanged.
 - A linked rename keeps cap reductions made during a keychain prompt. Agent setup checks which account it created before publishing initial limits.
 - Account removal refuses a replacement made during confirmation and keeps the key and saved limits together if registration changes fail.
 - Interrupted account creation, import and restore keep the requested limits. A slow vault operation leaves other accounts free to save link approvals.
