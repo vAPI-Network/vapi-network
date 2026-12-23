@@ -3,15 +3,12 @@ import {
   chmod,
   lstat,
   mkdir,
-  open,
   readdir,
   readFile,
   rename,
-  stat,
   unlink,
   writeFile,
 } from "node:fs/promises";
-import type { FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { z } from "zod";
@@ -20,7 +17,7 @@ import {
   AccountMovementLockedError,
   withAccountMovementLocks,
 } from "../pay/account-movement-lock.js";
-import { withFileLock, writeJsonAtomic } from "../atomic-file.js";
+import { FileLockedError, withFileLock, writeJsonAtomic } from "../atomic-file.js";
 import { appendAudit, type AuditRecord } from "../audit.js";
 import {
   DEFAULT_CEILING_ATOMIC,
@@ -31,7 +28,7 @@ import {
   type SpendCaps,
   type WalletTaskPolicy,
 } from "../config.js";
-import { isAlreadyExists, isMissingFile } from "../errno.js";
+import { isMissingFile } from "../errno.js";
 import { deriveEvmPrivateKey, phraseToSeed } from "./hd.js";
 import {
   KeystoreError,
@@ -185,6 +182,20 @@ export const walletRegistrySchema = z.object({
 export type WalletEntry = z.infer<typeof walletEntrySchema>;
 export type WalletRegistry = z.infer<typeof walletRegistrySchema>;
 
+const registrationSchema = z.strictObject({
+  operation: z.enum(["create", "import", "restore", "migrate"]),
+  name: walletNameSchema,
+  entry: walletEntrySchema,
+  address: z
+    .string()
+    .regex(/^0x[0-9a-f]{40}$/iu)
+    .optional(),
+  vaultCreatedAt: z.iso.datetime().optional(),
+  removedAt: z.iso.datetime().optional(),
+});
+
+type Registration = z.infer<typeof registrationSchema>;
+
 export type WalletCeilingCaps = {
   ceilingAtomic: bigint | null;
   effectiveCeilingAtomic: bigint | null;
@@ -296,6 +307,7 @@ type VaultOpenOptions =
  * wallets/<name>.json   0.5 keystores awaiting migration
  * wallets.migrated/     migrated 0.5 keystores, retained as encrypted backups
  * wallets/.trash/       removed accounts and their registry sidecars
+ * wallets/.pending/     registration intents with public account metadata
  * audit.log             append-only local audit trail
  * ```
  */
@@ -334,29 +346,27 @@ export class WalletStore {
       store.registry = await store.readRegistry({ metadataOnly: true });
       return store;
     }
-    await store.migrateLegacyLayout();
     await store.reload();
-    const storedVault = await store.readVaultUnlocked();
-    if (storedVault !== undefined) {
-      await store.registerMissingVaultAccounts(storedVault.accounts);
+    await store.recoverAccounts();
+    if (!(await pathExists(store.pendingPath(DEFAULT_WALLET_NAME)))) {
+      await store.migrateLegacyLayout();
     }
-
-    if ((await legacyKeystoreNames(home)).length > 0) {
+    for (const name of await legacyKeystoreNames(home)) {
+      if (await pathExists(store.pendingPath(name))) continue;
       try {
-        await store.withVault({ create: true }, async ({ vault }) => {
-          const migration = await migrateKeystores({
-            home,
-            vault,
-            resolvePassphrase: store.passphraseResolver,
-            audit: store.audit,
-            now: () => store.now(),
+        await withAccountMutationLocks(home, [name], "your vapi command", async () => {
+          if (await pathExists(store.pendingPath(name))) return;
+          await store.withVault({ create: true }, async ({ vault }) => {
+            const migration = await migrateKeystores({
+              home,
+              vault,
+              only: [name],
+              resolvePassphrase: store.passphraseResolver,
+              audit: store.audit,
+              now: () => store.now(),
+            });
+            if (migration.imported.length) await store.recoverAccount(name);
           });
-          if (migration.imported.length > 0) {
-            const imported = new Set(migration.imported);
-            await store.registerMissingVaultAccounts(
-              vault.accounts().filter((account) => imported.has(account.name)),
-            );
-          }
         });
       } catch (error) {
         if (!isLockedVaultError(error)) throw error;
@@ -544,29 +554,33 @@ export class WalletStore {
         await this.reload();
         const path = await this.prepareNewWallet(nameToCreate);
         const entry = this.newEntry(options);
-        const { account, recoveryPhrase } = await this.withVault(
-          { create: true, ...(options.phrase === undefined ? {} : { phrase: options.phrase }) },
-          async ({ vault, created }) => {
-            if (created || options.phrase === undefined) {
-              await vault.deriveAccount(nameToCreate);
-            } else {
-              const seed = phraseToSeed(options.phrase);
-              try {
-                await vault.importAccount(
-                  nameToCreate,
-                  deriveEvmPrivateKey(seed, "m/44'/60'/0'/0/0"),
-                );
-              } finally {
-                seed.fill(0);
-              }
-            }
-            return {
-              account: await vault.signer(nameToCreate),
-              recoveryPhrase: await vault.phrase(),
-            };
-          },
+        const { account, recoveryPhrase } = await this.registerAccount(
+          { operation: "create", name: nameToCreate, entry },
+          async (bind) =>
+            this.withVault(
+              { create: true, ...(options.phrase === undefined ? {} : { phrase: options.phrase }) },
+              async ({ vault, created }) => {
+                if (created || options.phrase === undefined) {
+                  await vault.deriveAccount(nameToCreate, bind);
+                } else {
+                  const seed = phraseToSeed(options.phrase);
+                  try {
+                    await vault.importAccount(
+                      nameToCreate,
+                      deriveEvmPrivateKey(seed, "m/44'/60'/0'/0/0"),
+                      bind,
+                    );
+                  } finally {
+                    seed.fill(0);
+                  }
+                }
+                return {
+                  account: await vault.signer(nameToCreate),
+                  recoveryPhrase: await vault.phrase(),
+                };
+              },
+            ),
         );
-        await this.registerWallet(nameToCreate, entry);
         return {
           name: nameToCreate,
           path,
@@ -594,18 +608,23 @@ export class WalletStore {
         await this.reload();
         const path = await this.prepareNewWallet(nameToImport);
         const entry = this.newEntry(options);
-        const account = await this.withVault({ create: true }, async ({ vault }) => {
-          try {
-            await vault.importAccount(nameToImport, validated);
-          } catch (error) {
-            if (error instanceof VaultError && error.code === "bad_key") {
-              throw new KeystoreError("The imported private key is not valid.", { cause: error });
-            }
-            throw error;
-          }
-          return await vault.signer(nameToImport);
-        });
-        await this.registerWallet(nameToImport, entry);
+        const account = await this.registerAccount(
+          { operation: "import", name: nameToImport, entry },
+          async (bind) =>
+            this.withVault({ create: true }, async ({ vault }) => {
+              try {
+                await vault.importAccount(nameToImport, validated, bind);
+              } catch (error) {
+                if (error instanceof VaultError && error.code === "bad_key") {
+                  throw new KeystoreError("The imported private key is not valid.", {
+                    cause: error,
+                  });
+                }
+                throw error;
+              }
+              return await vault.signer(nameToImport);
+            }),
+        );
         return { name: nameToImport, path, entry, account };
       },
     );
@@ -647,21 +666,30 @@ export class WalletStore {
 
     const legacyExists = await pathExists(wallet.path);
     if (legacyExists) {
-      const signer = await this.withVault({ create: true }, async ({ vault }) => {
-        const migration = await migrateKeystores({
-          home: this.home,
-          vault,
-          resolvePassphrase: async () => passphrase,
-          audit: this.audit,
-          now: () => this.now(),
-          only: [wallet.name],
-        });
-        if (migration.imported.includes(wallet.name)) return await vault.signer(wallet.name);
-        const needsPassphrase = migration.skipped.some(
-          (candidate) => candidate.name === wallet.name && candidate.reason === "passphrase_needed",
-        );
-        return needsPassphrase ? await unlockKeystore(passphrase, wallet.path) : undefined;
-      });
+      const signer = await withAccountMutationLocks(
+        this.home,
+        [wallet.name],
+        "your vapi command",
+        async () => {
+          await this.assertNoIntent(wallet.name);
+          return await this.withVault({ create: true }, async ({ vault }) => {
+            const migration = await migrateKeystores({
+              home: this.home,
+              vault,
+              resolvePassphrase: async () => passphrase,
+              audit: this.audit,
+              now: () => this.now(),
+              only: [wallet.name],
+            });
+            if (migration.imported.includes(wallet.name)) return await vault.signer(wallet.name);
+            const needsPassphrase = migration.skipped.some(
+              (candidate) =>
+                candidate.name === wallet.name && candidate.reason === "passphrase_needed",
+            );
+            return needsPassphrase ? await unlockKeystore(passphrase, wallet.path) : undefined;
+          });
+        },
+      );
       if (signer !== undefined) return signer;
     }
     throw new KeystoreError(`No key for wallet ${wallet.name} in the vault.`);
@@ -1018,6 +1046,8 @@ export class WalletStore {
             `vapi accounts rename ${source} ${target}`,
             async () => {
               await this.reload();
+              await this.assertNoIntent(source);
+              await this.assertNoIntent(target);
               this.assertNoPendingRouterPurchase(source);
               return await this.renameWithMovementLocksHeld(source, target, options);
             },
@@ -1128,9 +1158,17 @@ export class WalletStore {
     try {
       return await this.withRouterPurchaseLock(account, async () => {
         return await withAccountMovementLocks(this.home, [account], undefined, async () => {
-          await this.reload();
-          this.assertNoPendingRouterPurchase(account);
-          return await this.removeWithMovementLockHeld(account, options);
+          return await withAccountMutationLocks(
+            this.home,
+            [account],
+            `vapi accounts remove ${account}`,
+            async () => {
+              await this.assertNoIntent(account);
+              await this.reload();
+              this.assertNoPendingRouterPurchase(account);
+              return await this.removeWithMovementLockHeld(account, options);
+            },
+          );
         });
       });
     } catch (error) {
@@ -1238,31 +1276,37 @@ export class WalletStore {
       throw new KeystoreError(`A keystore already exists at ${path}. Refusing to overwrite it.`);
     }
     const storedAccount = await readTrashedVaultAccount(trashed.path);
-    if (storedAccount !== undefined) {
-      await this.withVault(
-        { create: false, missingMessage: `No vault exists to restore wallet ${target}.` },
-        async ({ key }) =>
-          await reinstateVaultAccount({ path: this.vaultPath, key, account: storedAccount }),
-      );
-      await unlink(trashed.path);
-      this.dropVaultCache();
-      const legacyTrashedPath = trashed.path.replace(/\.json$/u, ".legacy.json");
-      if (await pathExists(legacyTrashedPath)) {
-        await mkdir(this.walletsDirectory, { recursive: true, mode: 0o700 });
-        await rename(legacyTrashedPath, path);
-        if (!(await lstat(path)).isSymbolicLink()) await chmod(path, 0o600);
-      }
-    } else {
-      await mkdir(this.walletsDirectory, { recursive: true, mode: 0o700 });
-      await rename(trashed.path, path);
-      await chmod(path, 0o600);
+    if (storedAccount && storedAccount.name !== target)
+      throw new KeystoreError("The removed account name does not match.");
+    const address = storedAccount?.address ?? (await readKeystoreSummary(trashed.path)).address;
+    if (!address) throw new KeystoreError("The removed account has no address.");
+    if (!trashed.entry && (await pathExists(entrySidecarPath(trashed.path)))) {
+      throw new KeystoreError(`The saved limits for ${target} could not be read.`);
     }
-    await unlink(entrySidecarPath(trashed.path)).catch(() => undefined);
     const entry = trashed.entry ?? this.newEntry({});
-    await this.update((registry) => {
-      registry.wallets[target] = entry;
-      registry.default ??= target;
-    });
+    await this.registerAccount(
+      {
+        operation: "restore",
+        name: target,
+        address,
+        entry,
+        removedAt: trashed.removedAt,
+        vaultCreatedAt: storedAccount?.createdAt,
+      },
+      async () => {
+        if (storedAccount !== undefined) {
+          await this.withVault(
+            { create: false, missingMessage: `No vault exists to restore wallet ${target}.` },
+            async ({ key }) =>
+              await reinstateVaultAccount({ path: this.vaultPath, key, account: storedAccount }),
+          );
+          this.dropVaultCache();
+        } else {
+          await rename(trashed.path, path);
+          await chmod(path, 0o600);
+        }
+      },
+    );
     return { name: target, path, entry };
   }
 
@@ -1309,19 +1353,41 @@ export class WalletStore {
     const target = this.pathFor(DEFAULT_WALLET_NAME);
     if (await pathExists(target)) return { moved: false };
 
-    await mkdir(this.walletsDirectory, { recursive: true, mode: 0o700 });
-    await rename(legacyPath, target);
-    await chmod(target, 0o600);
-
-    const spendCaps = await readConfiguredSpendCaps(getVapiPaths(this.home).config);
-    await this.update((registry) => {
-      registry.wallets[DEFAULT_WALLET_NAME] ??= {
-        createdAt: keystoreCreatedAt(info),
-        spendCaps,
-      };
-      registry.default ??= DEFAULT_WALLET_NAME;
-    });
-    return { moved: true, from: legacyPath, to: target };
+    return await withAccountMutationLocks(
+      this.home,
+      [DEFAULT_WALLET_NAME],
+      "your vapi command",
+      async () => {
+        if (!(await pathExists(legacyPath)) || (await pathExists(target))) return { moved: false };
+        const spendCaps = await readConfiguredSpendCaps(getVapiPaths(this.home).config);
+        const entry = { createdAt: keystoreCreatedAt(info), spendCaps };
+        const move = async () => {
+          await mkdir(this.walletsDirectory, { recursive: true, mode: 0o700 });
+          await rename(legacyPath, target);
+          await chmod(target, 0o600);
+        };
+        await this.reload();
+        if (this.has(DEFAULT_WALLET_NAME)) {
+          await this.assertNoIntent(DEFAULT_WALLET_NAME);
+          await move();
+          if (!this.defaultName)
+            await this.update((registry) => {
+              registry.default ??= DEFAULT_WALLET_NAME;
+            });
+        } else {
+          await this.registerAccount(
+            {
+              operation: "migrate",
+              name: DEFAULT_WALLET_NAME,
+              entry,
+              address: (await readKeystoreSummary(legacyPath)).address,
+            },
+            move,
+          );
+        }
+        return { moved: true, from: legacyPath, to: target };
+      },
+    );
   }
 
   private now(): Date {
@@ -1352,10 +1418,182 @@ export class WalletStore {
     return path;
   }
 
-  private async registerWallet(name: string, entry: WalletEntry): Promise<void> {
-    await this.update((registry) => {
+  private get pendingDirectory(): string {
+    return join(this.walletsDirectory, ".pending");
+  }
+
+  private pendingPath(name: WalletName): string {
+    return join(this.pendingDirectory, name + ".json");
+  }
+
+  private async assertNoIntent(name: WalletName): Promise<void> {
+    const path = this.pendingPath(name);
+    if (await pathExists(path)) {
+      throw new KeystoreError(
+        `Account ${name} has an unfinished change. Check ${path} before retrying.`,
+      );
+    }
+  }
+
+  // The account lock spans all three steps. A keychain prompt must never hold
+  // the registry lock and block e.g. a link approval for another swarm member.
+  private async registerAccount<T>(
+    intent: Registration,
+    install: (bind: (account: VaultAccount) => Promise<void>) => Promise<T>,
+  ): Promise<T> {
+    const { name } = intent;
+    const pending = this.pendingPath(name);
+    intent = registrationSchema.parse(intent);
+    await withRegistryLock(this.registryPath, async () => {
+      await this.assertNoIntent(name);
+      const registry = await this.readRegistry();
+      if (ownWalletEntry(registry.wallets, name) || (await this.hasVaultAccount(name))) {
+        throw new KeystoreError(`Wallet ${name} already exists. Choose another name.`);
+      }
+      await writeJsonAtomic(pending, intent);
+    });
+    try {
+      const result = await install(async ({ address, createdAt }) => {
+        // Persist the public identity before the vault publishes the new key.
+        intent = { ...intent, address, vaultCreatedAt: createdAt };
+        await writeJsonAtomic(pending, registrationSchema.parse(intent));
+      });
+      if (!(await this.finishRegistration(intent, false))) {
+        throw new KeystoreError(`The account for ${name} changed during registration.`);
+      }
+      await unlink(pending);
+      return result;
+    } catch (error) {
+      if (!(await this.hasVaultAccount(name)) && !(await pathExists(this.pathFor(name)))) {
+        await unlink(pending);
+        throw error;
+      }
+      throw new KeystoreError(
+        `The key for ${name} was saved. The next vapi command finishes registration using ${pending}.`,
+        { cause: error },
+      );
+    }
+  }
+
+  private async finishRegistration(intent: Registration, recovery: boolean): Promise<boolean> {
+    const { name, entry, operation, address, vaultCreatedAt, removedAt } = intent;
+    const path = this.pathFor(name);
+    const trash =
+      removedAt === undefined ? undefined : join(this.trashDirectory, `${name}-${removedAt}.json`);
+    const account = (await this.readVaultUnlocked())?.accounts.find((a) => a.name === name);
+    if (vaultCreatedAt !== undefined) {
+      if (!account || account.address !== address || account.createdAt !== vaultCreatedAt) {
+        return false;
+      }
+      if (trash !== undefined) {
+        const legacy = trash.replace(/\.json$/u, ".legacy.json");
+        if ((await pathExists(legacy)) && !(await pathExists(path))) {
+          await rename(legacy, path);
+          if (!(await lstat(path)).isSymbolicLink()) await chmod(path, 0o600);
+        }
+      }
+    } else {
+      if (operation !== "restore" && operation !== "migrate") return false;
+      if (account || !(await pathExists(path)) || (trash && (await pathExists(trash)))) {
+        return false;
+      }
+      const current = (await readKeystoreSummary(path)).address;
+      if (!current && address) throw new KeystoreError(`Could not read the address for ${name}.`);
+      if (current !== address) return false;
+    }
+    await withRegistryLock(this.registryPath, async () => {
+      const registry = await this.readRegistry();
+      if (ownWalletEntry(registry.wallets, name)) {
+        this.registry = registry;
+        return;
+      }
       registry.wallets[name] = entry;
       registry.default ??= name;
+      await this.writeRegistry(registry);
+      if (recovery) {
+        await this.audit({
+          event: operation === "migrate" ? "vault.migrate" : `wallet.${operation}`,
+          wallet: name,
+          tty: false,
+          detail: `Recovered interrupted account ${operation}.`,
+        });
+      }
+    });
+    if (trash !== undefined) {
+      await removeIfPresent(trash);
+      await removeIfPresent(entrySidecarPath(trash));
+    }
+    return true;
+  }
+
+  private async recoverAccounts(): Promise<void> {
+    const files = await readdir(this.pendingDirectory).catch((error: unknown) => {
+      if (isMissingFile(error)) return [];
+      throw error;
+    });
+    const candidates = new Set(
+      files
+        .filter((f) => f.endsWith(".json"))
+        .map((f) => f.slice(0, -5))
+        .filter(isWalletName),
+    );
+    for (const account of (await this.readVaultUnlocked())?.accounts ?? []) {
+      if (!this.has(account.name)) candidates.add(assertWalletName(account.name));
+    }
+    for (const name of candidates) {
+      // A concurrent registration owns its own publication. Opening another
+      // account need not wait for that registration's prompt.
+      try {
+        await withFileLock(
+          join(this.home, `.account-${name}.lock`),
+          async () => {
+            await this.recoverAccount(name);
+          },
+          { timeoutMs: 100 },
+        );
+      } catch (error) {
+        if (!(error instanceof FileLockedError)) throw error;
+      }
+    }
+    if (candidates.size) await this.reload();
+  }
+
+  // Called under the account lock, including after legacy migration. Always
+  // read the intent again here before considering the old orphan fallback.
+  private async recoverAccount(name: WalletName): Promise<void> {
+    const pending = this.pendingPath(name);
+    if (await pathExists(pending)) {
+      // A damaged record blocks only its own name. Never treat that key as a
+      // legacy orphan: its requested limits may be lower than the defaults.
+      let value: unknown;
+      try {
+        value = JSON.parse(await readFile(pending, "utf8"));
+      } catch {
+        return;
+      }
+      const parsed = registrationSchema.safeParse(value);
+      if (!parsed.success || parsed.data.name !== name) return;
+      const { operation, address, vaultCreatedAt, removedAt } = parsed.data;
+      if ((operation === "restore") !== (removedAt !== undefined)) return;
+      if (operation === "restore" || operation === "migrate") {
+        if (!address) return;
+        if (!vaultCreatedAt && (await pathExists(this.pathFor(name)))) {
+          // A transient read failure must not discard the only copy of the limits.
+          if ((await readKeystoreSummary(this.pathFor(name))).address === undefined) return;
+        }
+      }
+      if ((!address || !vaultCreatedAt) && (await this.hasVaultAccount(name))) return;
+      const finished = await this.finishRegistration(parsed.data, true);
+      await unlink(pending);
+      if (finished) return;
+    }
+    const account = (await this.readVaultUnlocked())?.accounts.find((a) => a.name === name);
+    if (!account || this.has(name)) return;
+    await this.update((registry) => {
+      if (!ownWalletEntry(registry.wallets, name)) {
+        registry.wallets[name] = { ...this.newEntry({}), createdAt: account.createdAt };
+        registry.default ??= name;
+      }
     });
   }
 
@@ -1370,36 +1608,6 @@ export class WalletStore {
       if (error instanceof VaultError && error.code === "not_found") return undefined;
       throw error;
     }
-  }
-
-  private async registerMissingVaultAccounts(accounts: readonly VaultAccount[]): Promise<void> {
-    const candidates = accounts
-      .filter((account) => !this.has(account.name))
-      .map((account) => assertWalletName(account.name));
-    if (candidates.length === 0) return;
-    await withAccountMutationLocks(this.home, candidates, "your vapi command", async () => {
-      await this.reload();
-      const currentVault = await this.readVaultUnlocked();
-      if (currentVault === undefined) return;
-      const candidateNames = new Set(candidates);
-      const missing = currentVault.accounts.filter(
-        (account) => candidateNames.has(account.name) && !this.has(account.name),
-      );
-      if (missing.length === 0) return;
-      await this.update((registry) => {
-        for (const account of missing) {
-          const name = assertWalletName(account.name);
-          if (!Object.hasOwn(registry.wallets, name)) {
-            registry.wallets[name] = {
-              createdAt: account.createdAt,
-              spendCaps: { ...DEFAULT_SPEND_CAPS },
-              ceilingAtomic: DEFAULT_CEILING_ATOMIC.toString(),
-            };
-          }
-        }
-        registry.default ??= Object.keys(registry.wallets)[0] as WalletName | undefined;
-      });
-    });
   }
 
   private async withVault<T>(
@@ -1983,6 +2191,14 @@ async function removeAgentSecrets(secrets: SecretStore, accounts: AgentSecretSet
   await secrets.remove(accounts.routerBalance);
 }
 
+async function removeIfPresent(path: string): Promise<void> {
+  try {
+    await unlink(path);
+  } catch (error) {
+    if (!isMissingFile(error)) throw error;
+  }
+}
+
 async function pathExists(path: string): Promise<boolean> {
   try {
     await lstat(path);
@@ -1995,38 +2211,19 @@ async function pathExists(path: string): Promise<boolean> {
 
 /** Serializes registry read-modify-write transactions across CLI and MCP processes. */
 async function withRegistryLock<T>(path: string, operation: () => Promise<T>): Promise<T> {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const lockPath = `${path}.lock`;
-  const deadline = Date.now() + 2_000;
-  let handle: FileHandle | undefined;
-
-  while (!handle) {
-    try {
-      handle = await open(lockPath, "wx", 0o600);
-    } catch (error) {
-      if (!isAlreadyExists(error)) throw error;
-      await removeStaleRegistryLock(lockPath);
-      if (Date.now() >= deadline) {
-        throw new KeystoreError("Timed out waiting for the wallet registry lock.");
-      }
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
-
+  const lockedMessage = `Timed out waiting for the wallet registry lock. If no vAPI command is running, remove ${lockPath} and its .stale.* files and retry.`;
   try {
-    return await operation();
-  } finally {
-    await handle.close().catch(() => undefined);
-    await unlink(lockPath).catch(() => undefined);
-  }
-}
-
-async function removeStaleRegistryLock(path: string): Promise<void> {
-  try {
-    const metadata = await stat(path);
-    if (Date.now() - metadata.mtimeMs > 30_000) await unlink(path);
+    return await withFileLock(lockPath, operation, {
+      timeoutMs: 2_000,
+      lockedMessage,
+      legacyStaleAfterMs: 30_000,
+    });
   } catch (error) {
-    if (!isMissingFile(error)) throw error;
+    if (error instanceof FileLockedError && error.message === lockedMessage) {
+      throw new KeystoreError(lockedMessage);
+    }
+    throw error;
   }
 }
 
