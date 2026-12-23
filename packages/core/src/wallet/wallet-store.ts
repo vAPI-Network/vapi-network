@@ -196,6 +196,41 @@ const registrationSchema = z.strictObject({
 
 type Registration = z.infer<typeof registrationSchema>;
 
+const removalSchema = z.strictObject({
+  operation: z.literal("remove"),
+  name: walletNameSchema,
+  address: z.string().regex(/^0x[0-9a-f]{40}$/iu),
+  createdAt: z.iso.datetime(),
+  removedAt: z.iso.datetime(),
+  vaultCreatedAt: z.iso.datetime().optional(),
+});
+type Removal = z.infer<typeof removalSchema>;
+
+function changedAccount(name: string) {
+  return new KeystoreError(
+    `Wallet ${name} changed while waiting for removal. Inspect it and retry.`,
+  );
+}
+
+function removalEntry(
+  registry: WalletRegistry,
+  intent: Removal,
+  allowDefault = false,
+): WalletEntry {
+  const entry = ownWalletEntry(registry.wallets, intent.name);
+  if (entry?.createdAt !== intent.createdAt) throw changedAccount(intent.name);
+  if (!allowDefault && registry.default === intent.name) {
+    throw new KeystoreError(
+      `Wallet ${intent.name} is the default wallet. Choose another default first with vapi accounts use <name>.`,
+    );
+  }
+  return entry;
+}
+
+function legacyTrashPath(trash: string): string {
+  return trash.replace(/\.json$/u, ".legacy.json");
+}
+
 export type WalletCeilingCaps = {
   ceilingAtomic: bigint | null;
   effectiveCeilingAtomic: bigint | null;
@@ -239,6 +274,8 @@ export type TrashedWallet = {
   removedAt: string;
   path: string;
   entry?: WalletEntry;
+  /** A temporary default selected while importing a replacement. */
+  fallbackDefault?: WalletName;
 };
 
 /** Reads the USDC balance of an address, so `remove` can refuse a funded wallet. */
@@ -250,6 +287,7 @@ type WalletRenameOptions = {
 };
 
 type WalletRemoveOptions = {
+  expectedAccount?: { createdAt: string; address?: string };
   force?: boolean;
   balanceReader?: WalletBalanceReader;
   allowDefault?: boolean;
@@ -318,7 +356,6 @@ export class WalletStore {
   private readonly passphraseResolver: PassphraseResolver;
   private readonly audit: (record: AuditRecord) => Promise<unknown>;
   private cachedVault: VaultEntry | undefined;
-  private balanceProbe: WalletBalanceReader | undefined;
 
   private constructor(
     /** The config home these wallets live under. */
@@ -695,10 +732,13 @@ export class WalletStore {
     throw new KeystoreError(`No key for wallet ${wallet.name} in the vault.`);
   }
 
-  async setDefault(name: string): Promise<WalletRegistry> {
+  async setDefault(name: string, expectedDefault?: string): Promise<WalletRegistry> {
     const wallet = this.resolve({ name });
     return await this.update((registry) => {
-      registry.default = wallet.name;
+      if (ownWalletEntry(registry.wallets, wallet.name)?.createdAt !== wallet.entry.createdAt)
+        throw new KeystoreError(`Wallet ${wallet.name} changed. Inspect it and retry.`);
+      if (expectedDefault === undefined || registry.default === expectedDefault)
+        registry.default = wallet.name;
     });
   }
 
@@ -1149,12 +1189,15 @@ export class WalletStore {
    * `wallets/.trash/`. The default wallet and a wallet that still holds USDC
    * are refused unless forced.
    *
-   * `allowDefault` exists for one caller: `vapi import --replace`, which puts a
-   * new wallet under the same name back in place immediately afterwards, so the
-   * machine is never left without a default. `vapi accounts remove` never sets it.
+   * Only `vapi import --replace` may remove the default. Select a surviving
+   * account until the replacement succeeds, including during crash recovery.
    */
   async remove(name: string, options: WalletRemoveOptions = {}): Promise<TrashedWallet> {
     const account = assertWalletName(name.trim());
+    const expectedAccount = options.expectedAccount ?? {
+      createdAt: this.resolve({ name: account }).entry.createdAt,
+      address: await this.readAddress(account),
+    };
     try {
       return await this.withRouterPurchaseLock(account, async () => {
         return await withAccountMovementLocks(this.home, [account], undefined, async () => {
@@ -1166,7 +1209,10 @@ export class WalletStore {
               await this.assertNoIntent(account);
               await this.reload();
               this.assertNoPendingRouterPurchase(account);
-              return await this.removeWithMovementLockHeld(account, options);
+              return await this.removeWithMovementLockHeld(account, {
+                ...options,
+                expectedAccount,
+              });
             },
           );
         });
@@ -1190,63 +1236,200 @@ export class WalletStore {
       );
     }
     await assertAccountNameUnreferenced(this.home, wallet.name, "remove");
+    const address = await this.readAddress(wallet.name);
+    if (
+      options.expectedAccount?.createdAt !== wallet.entry.createdAt ||
+      options.expectedAccount.address !== address
+    )
+      throw changedAccount(account);
+    if (address === undefined)
+      throw new KeystoreError(
+        `Cannot read the address for wallet ${account}. Check ${wallet.path} before removing it.`,
+      );
     if (options.force !== true && options.balanceReader) {
-      const address = await this.readAddress(wallet.name);
-      if (address) {
-        const balance = await options.balanceReader(address);
-        if (balance > 0n) {
-          throw new KeystoreError(
-            `Wallet ${wallet.name} (${address}) still holds ${balance} atomic USDC. Move the funds out with vapi sweep first, or re-run with --force.`,
-          );
-        }
+      const balance = await options.balanceReader(address);
+      if (balance > 0n) {
+        throw new KeystoreError(
+          `Wallet ${wallet.name} (${address}) still holds ${balance} atomic USDC. Move the funds out with vapi sweep first, or re-run with --force.`,
+        );
       }
     }
 
     const removedAt = this.now().toISOString();
-    await mkdir(this.trashDirectory, { recursive: true, mode: 0o700 });
-    const trashedPath = join(this.trashDirectory, `${wallet.name}-${removedAt}.json`);
-    const storedAccount = (await this.readVaultUnlocked())?.accounts.find(
-      (candidate) => candidate.name === wallet.name,
-    );
-    if (storedAccount !== undefined) {
-      await this.withVault(
-        { create: false, missingMessage: `No key for wallet ${wallet.name} in the vault.` },
-        async ({ vault }) => {
-          this.balanceProbe =
-            options.force === true || options.balanceReader === undefined
-              ? async () => 0n
-              : options.balanceReader;
-          try {
-            await writeJsonFile(trashedPath, storedAccount);
-            try {
-              await vault.removeAccount(wallet.name);
-            } catch (error) {
-              await unlink(trashedPath).catch(() => undefined);
-              throw error;
-            }
-          } finally {
-            this.balanceProbe = undefined;
-          }
-        },
-      );
-      if (await pathExists(wallet.path)) {
-        const legacyTrashedPath = join(
-          this.trashDirectory,
-          `${wallet.name}-${removedAt}.legacy.json`,
+    const trash = join(this.trashDirectory, `${account}-${removedAt}.json`);
+    const sidecar = entrySidecarPath(trash);
+    const stored = (await this.readVaultUnlocked())?.accounts.find((a) => a.name === account);
+    const legacy = stored ? legacyTrashPath(trash) : trash;
+    const pending = this.pendingPath(account);
+    const intent: Removal = {
+      operation: "remove",
+      name: account,
+      address,
+      createdAt: wallet.entry.createdAt,
+      removedAt,
+      vaultCreatedAt: stored?.createdAt,
+    };
+
+    // Refuse a busy registry before touching either key. Keep the movement and
+    // account locks across both commits, but let other accounts save approvals.
+    await withRegistryLock(this.registryPath, async () => {
+      const registry = await this.readRegistry();
+      const entry = removalEntry(registry, intent, options.allowDefault);
+      if ((await this.readAddress(account)) !== address) throw changedAccount(account);
+      if ((await pathExists(trash)) || (await pathExists(sidecar)) || (await pathExists(legacy))) {
+        throw new KeystoreError(
+          `Trash already contains files for wallet ${account} at ${removedAt}. Retry shortly.`,
         );
-        const legacyMetadata = await lstat(wallet.path);
-        await rename(wallet.path, legacyTrashedPath);
-        if (!legacyMetadata.isSymbolicLink()) await chmod(legacyTrashedPath, 0o600);
       }
-    } else {
-      await rename(wallet.path, trashedPath);
-      await chmod(trashedPath, 0o600);
-    }
-    await writeJsonFile(entrySidecarPath(trashedPath), wallet.entry);
-    await this.update((registry) => {
-      delete registry.wallets[wallet.name];
+      await writeJsonAtomic(pending, removalSchema.parse(intent));
+      try {
+        await writeJsonAtomic(sidecar, entry);
+      } catch (error) {
+        await unlink(pending);
+        throw error;
+      }
     });
-    return { name: wallet.name, removedAt, path: trashedPath, entry: wallet.entry };
+    let vaultRemoved = false;
+    let legacyRemoved = false;
+    let result: Pick<TrashedWallet, "entry" | "fallbackDefault">;
+    try {
+      if (!stored || (await pathExists(wallet.path))) {
+        const metadata = await lstat(wallet.path);
+        await rename(wallet.path, legacy);
+        legacyRemoved = true;
+        if (!metadata.isSymbolicLink()) await chmod(legacy, 0o600);
+      }
+      if (stored) {
+        await writeJsonAtomic(trash, stored);
+        await this.withVault(
+          { create: false, missingMessage: `No key for wallet ${account} in the vault.` },
+          async ({ vault }) => {
+            await vault.removeAccount(
+              account,
+              stored,
+              options.force === true || !options.balanceReader
+                ? async () => 0n
+                : options.balanceReader,
+            );
+          },
+        );
+        vaultRemoved = true;
+      }
+      result = await this.publishRemoval(intent, trash, options.allowDefault);
+    } catch (error) {
+      try {
+        if (vaultRemoved && stored) {
+          await this.withVault(
+            { create: false, missingMessage: `No vault exists to restore wallet ${account}.` },
+            async ({ key }) =>
+              reinstateVaultAccount({ path: this.vaultPath, key, account: stored }),
+          );
+          this.dropVaultCache();
+        }
+        if (legacyRemoved) {
+          if (await pathExists(wallet.path)) throw changedAccount(account);
+          await rename(legacy, wallet.path);
+        }
+        if (stored) {
+          const current = (await this.readVaultUnlocked())?.accounts.find(
+            (a) => a.name === account,
+          );
+          if (current?.address !== stored.address || current.createdAt !== stored.createdAt)
+            throw changedAccount(account);
+          await removeIfPresent(trash);
+        }
+        await removeIfPresent(sidecar);
+        await unlink(pending);
+      } catch (undoError) {
+        throw new KeystoreError(
+          `Account ${account} is still registered. Its key is in trash or only partly restored. The next vapi command checks ${pending} to finish recovery.`,
+          { cause: new AggregateError([error, undoError]) },
+        );
+      }
+      throw error;
+    }
+    await unlink(pending);
+    return { name: account, removedAt, path: trash, ...result };
+  }
+
+  private async publishRemoval(
+    intent: Removal,
+    trash: string,
+    allowDefault = false,
+  ): Promise<Pick<TrashedWallet, "entry" | "fallbackDefault">> {
+    return await withRegistryLock(this.registryPath, async () => {
+      const registry = await this.readRegistry();
+      const entry = removalEntry(registry, intent, allowDefault);
+      if (
+        (await this.hasVaultAccount(intent.name)) ||
+        (await pathExists(this.pathFor(intent.name)))
+      )
+        throw changedAccount(intent.name);
+      // A limit or link can change while the vault is busy. Restore must see
+      // the last committed settings, never the copy from before confirmation.
+      await writeJsonAtomic(entrySidecarPath(trash), entry);
+      delete registry.wallets[intent.name];
+      const wasDefault = registry.default === intent.name;
+      if (wasDefault) registry.default = Object.keys(registry.wallets)[0];
+      await this.writeRegistry(registry);
+      return {
+        entry,
+        ...(wasDefault && registry.default ? { fallbackDefault: registry.default } : {}),
+      };
+    });
+  }
+
+  private async recoverRemoval(intent: Removal): Promise<void> {
+    const { name, removedAt, address, createdAt, vaultCreatedAt } = intent;
+    const trash = join(this.trashDirectory, `${name}-${removedAt}.json`);
+    const path = this.pathFor(name);
+    const pending = this.pendingPath(name);
+    const registry = await this.readRegistry();
+    const entry = ownWalletEntry(registry.wallets, name);
+    if (entry?.createdAt !== createdAt) {
+      // Already committed or replaced. Keep the backup.
+      await unlink(pending);
+      return;
+    }
+    if (entry.routerPendingPurchase) return;
+    const current = (await this.readVaultUnlocked())?.accounts.find((a) => a.name === name);
+    if (current || (await pathExists(path))) {
+      if (current && current.address === address && current.createdAt === vaultCreatedAt) {
+        const legacy = legacyTrashPath(trash);
+        if (await pathExists(legacy)) {
+          if (await pathExists(path)) return;
+          await rename(legacy, path);
+        }
+        await removeIfPresent(trash);
+        await removeIfPresent(entrySidecarPath(trash));
+      } else if (
+        !current &&
+        vaultCreatedAt === undefined &&
+        !(await pathExists(trash)) &&
+        (await readKeystoreSummary(path)).address === address
+      ) {
+        await removeIfPresent(entrySidecarPath(trash));
+      }
+      await unlink(pending);
+      return;
+    }
+    if (vaultCreatedAt !== undefined) {
+      const backup = await readTrashedVaultAccount(trash);
+      if (
+        backup?.name !== name ||
+        backup.address !== address ||
+        backup.createdAt !== vaultCreatedAt
+      )
+        return;
+    } else if ((await readKeystoreSummary(trash)).address !== address) return;
+    await this.publishRemoval(intent, trash, true);
+    await this.audit({
+      event: "wallet.remove",
+      wallet: name,
+      tty: false,
+      detail: "Recovered interrupted removal.",
+    });
+    await unlink(pending);
   }
 
   /** Brings the most recently removed wallet of that name back. */
@@ -1486,7 +1669,7 @@ export class WalletStore {
         return false;
       }
       if (trash !== undefined) {
-        const legacy = trash.replace(/\.json$/u, ".legacy.json");
+        const legacy = legacyTrashPath(trash);
         if ((await pathExists(legacy)) && !(await pathExists(path))) {
           await rename(legacy, path);
           if (!(await lstat(path)).isSymbolicLink()) await chmod(path, 0o600);
@@ -1541,7 +1724,26 @@ export class WalletStore {
       if (!this.has(account.name)) candidates.add(assertWalletName(account.name));
     }
     for (const name of candidates) {
-      await this.tryStartupLock(name, () => this.recoverAccount(name));
+      // Read only to choose the lock order. Re-read under the name lock.
+      const pending = await readPending(this.pendingPath(name));
+      if (!removalSchema.safeParse(pending).success) {
+        await this.tryStartupLock(name, () => this.recoverAccount(name));
+        continue;
+      }
+      const lockedMessage = `Account ${name} is busy with a Router purchase.`;
+      try {
+        await withFileLock(
+          `${this.routerPurchasePath(name)}.purchase.lock`,
+          async () =>
+            withAccountMovementLocks(this.home, [name], 100, async () =>
+              this.tryStartupLock(name, () => this.recoverAccount(name, true)),
+            ),
+          { timeoutMs: 100, lockedMessage },
+        );
+      } catch (error) {
+        if (error instanceof AccountMovementLockedError) continue;
+        if (!(error instanceof FileLockedError && error.message === lockedMessage)) throw error;
+      }
     }
     if (candidates.size) await this.reload();
   }
@@ -1562,15 +1764,15 @@ export class WalletStore {
 
   // Called under the account lock, including after legacy migration. Always
   // read the intent again here before considering the old orphan fallback.
-  private async recoverAccount(name: WalletName): Promise<void> {
+  private async recoverAccount(name: WalletName, movementLocked = false): Promise<void> {
     const pending = this.pendingPath(name);
     if (await pathExists(pending)) {
       // A damaged record blocks only its own name. Never treat that key as a
       // legacy orphan: its requested limits may be lower than the defaults.
-      let value: unknown;
-      try {
-        value = JSON.parse(await readFile(pending, "utf8"));
-      } catch {
+      const value = await readPending(pending);
+      const removal = removalSchema.safeParse(value);
+      if (removal.success) {
+        if (movementLocked && removal.data.name === name) await this.recoverRemoval(removal.data);
         return;
       }
       const parsed = registrationSchema.safeParse(value);
@@ -1661,8 +1863,6 @@ export class WalletStore {
         path: this.vaultPath,
         key,
         now: () => this.now(),
-        balanceOf: async (address: `0x${string}`) =>
-          this.balanceProbe === undefined ? 0n : await this.balanceProbe(address),
       };
       const vault =
         stored === undefined
@@ -2191,6 +2391,14 @@ async function removeAgentSecrets(secrets: SecretStore, accounts: AgentSecretSet
   await secrets.remove(accounts.tokens);
   await secrets.remove(accounts.routerStake);
   await secrets.remove(accounts.routerBalance);
+}
+
+async function readPending(path: string): Promise<unknown> {
+  try {
+    return JSON.parse(await readFile(path, "utf8"));
+  } catch {
+    return undefined;
+  }
 }
 
 async function removeIfPresent(path: string): Promise<void> {

@@ -22,6 +22,7 @@ sentence under it is the summary shown on the
 
 ### Fixed
 
+- Account removal refuses a replacement made during confirmation and keeps the key and saved limits together if registration changes fail.
 - Interrupted account creation, import and restore keep the requested limits. A slow vault operation leaves other accounts free to save link approvals.
 - A command waiting for a file lock now keeps the lock in place if it cannot verify who holds it. Recovery stops at the wait deadline.
 - Automatic ceiling sweeps skip accounts whose sweep destination is their own wallet.

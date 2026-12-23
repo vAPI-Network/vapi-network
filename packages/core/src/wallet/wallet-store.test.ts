@@ -1,3 +1,4 @@
+import * as fs from "node:fs/promises";
 import {
   lstat,
   mkdir,
@@ -57,6 +58,9 @@ import {
   type AgentLink,
   type WalletStoreOptions,
 } from "./wallet-store.js";
+
+vi.mock("node:fs/promises", { spy: true });
+const { rename: realRename } = await vi.importActual<typeof fs>("node:fs/promises");
 
 function deferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -443,6 +447,242 @@ describe("account registration", () => {
     await store.setSpendCaps("agent", spendCaps);
     expect((await openStore(home)).entry("agent")?.spendCaps).toEqual(spendCaps);
     await expect(stat(pending(home))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});
+
+describe("safe account removal", () => {
+  const caps = { perCallAtomic: "17", perDayAtomic: "42" };
+  const writeFailure = new Error("registry write failed");
+  const undoFailure = new Error("vault undo failed");
+
+  it("leaves the key and registry untouched when another process holds the registry", async () => {
+    const home = await makeHome();
+    const store = await openStore(home);
+    await store.create("main", { phrase: TEST_PHRASE });
+    await store.importKey("agent", PRIVATE_KEY, { spendCaps: caps });
+    const before = await readFile(join(home, "vault.json"), "utf8");
+    const holder = await holdRegistry(home);
+    try {
+      await expect(store.remove("agent", { force: true })).rejects.toThrow("wallets.json.lock");
+      expect((await readFile(join(home, "vault.json"), "utf8")) === before).toBe(true);
+      expect(await store.listTrash()).toEqual([]);
+    } finally {
+      await holder.release();
+    }
+    const reopened = await openStore(home);
+    expect(reopened.entry("agent")?.spendCaps).toEqual(caps);
+    expect((await reopened.unlock("agent", "")).address).toBe(LEGACY_ADDRESS);
+  }, 15_000);
+
+  it.skipIf(process.platform === "win32")(
+    "flushes the encrypted backup before dropping the key",
+    async () => {
+      const home = await makeHome();
+      const store = await openStore(home);
+      await store.create("main", { phrase: TEST_PHRASE });
+      await store.importKey("agent", PRIVATE_KEY);
+      __setAtomicFileTestHooks({
+        beforeDirectorySync: async (directory) => {
+          if (directory === store.trashDirectory && (await store.listTrash()).length)
+            throw writeFailure;
+        },
+      });
+      await expect(store.remove("agent", { force: true })).rejects.toBe(writeFailure);
+      expect((await store.unlock("agent", "")).address).toBe(LEGACY_ADDRESS);
+      expect(await store.listTrash()).toEqual([]);
+    },
+  );
+
+  it("rolls back when another process takes the registry before publication", async () => {
+    const home = await makeHome();
+    const store = await openStore(home);
+    await store.create("main", { phrase: TEST_PHRASE });
+    await store.importKey("agent", PRIVATE_KEY, { spendCaps: caps });
+    let holder: Awaited<ReturnType<typeof holdRegistry>> | undefined;
+    let probes = 0;
+    try {
+      await expect(
+        store.remove("agent", {
+          balanceReader: async () => {
+            if (++probes === 2) holder = await holdRegistry(home);
+            return 0n;
+          },
+        }),
+      ).rejects.toThrow("wallets.json.lock");
+    } finally {
+      await holder?.release();
+    }
+    expect((await store.unlock("agent", "")).address).toBe(LEGACY_ADDRESS);
+    expect(await store.listTrash()).toEqual([]);
+    expect((await openStore(home)).entry("agent")?.spendCaps).toEqual(caps);
+  }, 15000);
+
+  it("keeps an account selected during the balance check", async () => {
+    const home = await makeHome();
+    const store = await openStore(home);
+    await store.create("main", { phrase: TEST_PHRASE });
+    await store.importKey("agent", PRIVATE_KEY);
+    const other = await openStore(home);
+    await expect(
+      store.remove("agent", {
+        balanceReader: async () => {
+          await other.setDefault("agent");
+          return 0n;
+        },
+      }),
+    ).rejects.toThrow("default wallet");
+    expect((await store.unlock("agent", "")).address).toBe(LEGACY_ADDRESS);
+    expect((await openStore(home)).defaultName).toBe("agent");
+  });
+
+  it(
+    "puts the legacy keystore back when publication fails",
+    async () => {
+      const { home } = await legacyHome({ spendCaps: caps });
+      const store = await openStore(home, { resolvePassphrase: async () => undefined });
+      using failed = vi.spyOn(fs, "rename").mockImplementation(async (source, target) => {
+        if (target === store.registryPath) throw writeFailure;
+        await realRename(source, target);
+      });
+      await expect(store.remove("main", { force: true, allowDefault: true })).rejects.toBe(
+        writeFailure,
+      );
+      failed.mockRestore();
+      expect((await unlockKeystore(PASSPHRASE, store.pathFor("main"))).address).toBe(
+        LEGACY_ADDRESS,
+      );
+      expect(await store.listTrash()).toEqual([]);
+    },
+    SLOW,
+  );
+
+  it("restores the key and removes staged trash after a registry write fails", async () => {
+    const home = await makeHome();
+    const store = await openStore(home);
+    await store.create("main", { phrase: TEST_PHRASE });
+    await store.importKey("agent", PRIVATE_KEY, { spendCaps: caps });
+    using failed = vi.spyOn(fs, "rename").mockImplementation(async (source, target) => {
+      if (target === store.registryPath) throw writeFailure;
+      await realRename(source, target);
+    });
+    await expect(store.remove("agent", { force: true })).rejects.toBe(writeFailure);
+    failed.mockRestore();
+    expect((await store.unlock("agent", "")).address).toBe(LEGACY_ADDRESS);
+    expect(await store.listTrash()).toEqual([]);
+    expect((await openStore(home)).entry("agent")?.spendCaps).toEqual(caps);
+  });
+
+  it("saves the latest limits on removal without locking out approvals during the vault step", async () => {
+    const home = await makeHome();
+    const store = await openStore(home);
+    await store.create("main", { phrase: TEST_PHRASE });
+    await store.create("agent");
+    const other = await openStore(home);
+    let probes = 0;
+    await store.remove("agent", {
+      balanceReader: async () => {
+        if (++probes === 2) {
+          await other.setLabel("main", "saved");
+          await other.setSpendCaps("agent", caps);
+        }
+        return 0n;
+      },
+    });
+    expect(probes).toBe(2);
+    expect((await store.restore("agent")).entry.spendCaps).toEqual(caps);
+    expect(store.entry("main")?.label).toBe("saved");
+  });
+
+  it.each([false, true])(
+    "replays default removal and repairs selection (home alias: %s)",
+    async (useAlias) => {
+      const home = await makeHome();
+      const store = await openStore(home);
+      await store.create("main", { phrase: TEST_PHRASE, spendCaps: caps });
+      await store.create("other");
+      let registryFailed = false;
+      using rename = vi.spyOn(fs, "rename").mockImplementation(async (source, target) => {
+        if (target === store.registryPath) {
+          registryFailed = true;
+          throw writeFailure;
+        }
+        if (registryFailed && target === join(home, "vault.json")) throw undoFailure;
+        await realRename(source, target);
+      });
+      await expect(store.remove("main", { allowDefault: true, force: true })).rejects.toThrow(
+        /next vapi command/iu,
+      );
+      rename.mockRestore();
+      const alias = useAlias ? join(await makeHome(), "alias") : home;
+      if (useAlias) await symlink(home, alias, process.platform === "win32" ? "junction" : "dir");
+      const reopened = await openStore(alias, { secrets: secretsFor(home) });
+      expect(reopened.has("main")).toBe(false);
+      expect(reopened.resolve({ env: {} }).name).toBe("other");
+      expect((await reopened.restore("main")).entry.spendCaps).toEqual(caps);
+    },
+  );
+
+  it(
+    "reinstates a migrated keystore on open when removal only undid the vault change",
+    async () => {
+      const home = await makeHome();
+      const store = await openStore(home);
+      await store.create("main", { phrase: TEST_PHRASE });
+      await store.importKey("agent", PRIVATE_KEY, { spendCaps: caps });
+      const archived = join(home, "wallets.migrated", "agent.json");
+      const legacy = store.pathFor("agent");
+      await createKeystoreFromPrivateKey(PASSPHRASE, archived, { privateKey: PRIVATE_KEY });
+      await mkdir(store.walletsDirectory, { recursive: true });
+      await symlink(join("..", "wallets.migrated", "agent.json"), legacy);
+      using rename = vi.spyOn(fs, "rename").mockImplementation(async (source, target) => {
+        if (target === store.registryPath) throw writeFailure;
+        if (target === legacy) throw undoFailure;
+        await realRename(source, target);
+      });
+      await expect(store.remove("agent", { force: true })).rejects.toThrow(/next vapi command/iu);
+      rename.mockRestore();
+      await expect(lstat(legacy)).rejects.toMatchObject({ code: "ENOENT" });
+      const reopened = await openStore(home);
+      expect(reopened.entry("agent")?.spendCaps).toEqual(caps);
+      expect((await unlockKeystore(PASSPHRASE, legacy)).address).toBe(LEGACY_ADDRESS);
+      expect(await reopened.listTrash()).toEqual([]);
+      expect(await readdir(join(home, "wallets", ".pending"))).toEqual([]);
+    },
+    SLOW,
+  );
+
+  it("keeps a replacement vault key if removal rollback cannot reinstate the original", async () => {
+    const home = await makeHome();
+    const store = await openStore(home);
+    await store.create("main", { phrase: TEST_PHRASE });
+    const original = await store.importKey("agent", PRIVATE_KEY);
+    const registry = await readFile(store.registryPath, "utf8");
+    using rename = vi.spyOn(fs, "rename").mockImplementation(async (source, target) => {
+      if (target === store.registryPath) throw writeFailure;
+      await realRename(source, target);
+    });
+    const reinstate = vaultModule.reinstateVaultAccount;
+    using replaced = vi
+      .spyOn(vaultModule, "reinstateVaultAccount")
+      .mockImplementationOnce(async (args) => {
+        const vault = await vaultModule.openVault({ path: args.path, key: args.key });
+        await vault.deriveAccount("agent");
+        return await reinstate(args);
+      });
+
+    await expect(store.remove("agent", { force: true })).rejects.toThrow(/key is in trash/iu);
+    expect(replaced).toHaveBeenCalledOnce();
+    expect(rename).toHaveBeenCalled();
+    const replacement = await store.readAddress("agent");
+    expect(replacement).toMatch(/^0x/u);
+    expect(replacement).not.toBe(original.account.address);
+
+    const reopened = await openStore(home);
+    expect(await reopened.readAddress("agent")).toBe(replacement);
+    expect(await readFile(reopened.registryPath, "utf8")).toBe(registry);
+    expect(await readdir(join(home, "wallets", ".pending"))).toEqual([]);
+    expect(await reopened.listTrash()).toHaveLength(1);
+    expect(await readAuditLog(home)).toEqual([]);
   });
 });
 

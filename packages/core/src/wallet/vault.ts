@@ -83,7 +83,11 @@ export interface Vault {
     privateKey: `0x${string}`,
     beforeAdd?: BeforeAdd,
   ): Promise<VaultAccount>;
-  removeAccount(name: string): Promise<void>;
+  removeAccount(
+    name: string,
+    expected?: VaultAccount,
+    balanceOf?: VaultOptions["balanceOf"],
+  ): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   signer(name: string): Promise<VapiPaymentAccount>;
   phrase(): Promise<string>;
@@ -239,20 +243,35 @@ class DeviceVault implements Vault {
     }
   }
 
-  async removeAccount(name: string): Promise<void> {
+  async removeAccount(
+    name: string,
+    expected?: VaultAccount,
+    balanceOf = this.balanceOf,
+  ): Promise<void> {
     try {
       await this.update(async (file) => {
         const account = file.accounts.find((candidate) => candidate.name === name);
         if (!account) {
           throw new VaultError("not_found", "No vault account has that name.");
         }
-        if (!this.balanceOf) {
+        if (
+          expected !== undefined &&
+          (account.address !== expected.address ||
+            account.createdAt !== expected.createdAt ||
+            account.kind !== expected.kind ||
+            (account.kind === "derived" &&
+              expected.kind === "derived" &&
+              account.index !== expected.index))
+        ) {
+          throw new VaultError("name_taken", "The vault account changed before removal.");
+        }
+        if (!balanceOf) {
           throw new VaultError(
             "has_balance",
             "The account balance could not be verified, so the key was not removed.",
           );
         }
-        if ((await this.balanceOf(account.address)) > 0n) {
+        if ((await balanceOf(account.address)) > 0n) {
           throw new VaultError(
             "has_balance",
             "This account still has a balance. Run vapi sweep before removing it.",

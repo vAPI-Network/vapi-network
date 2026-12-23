@@ -615,6 +615,7 @@ export async function accountsRemoveCommand(
   const config = await loadConfig(getVapiPaths().config, process.env, { notice: io.stderr });
   const readBalance = baseUsdcBalanceReader(config, dependencies);
   const trashed = await store.remove(account.name, {
+    expectedAccount: { createdAt: account.entry.createdAt, address },
     balanceReader: async (walletAddress) => {
       const balance = await readBalance(walletAddress);
       if (balance > 0n) {

@@ -1,7 +1,10 @@
+import { fork } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { build } from "esbuild";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -312,6 +315,73 @@ describe("vapi accounts rename, use, remove, and the wallet alias", () => {
       default: "analyst",
     });
   });
+
+  it("refuses to remove an account replaced in another process during confirmation", async () => {
+    const home = await initializedHome("vapi-accounts-replaced-during-confirmation-");
+    const store = await WalletStore.open(home, { secrets: testSecretStore(home) });
+    const original = await store.importKey("retire", PRIVATE_KEYS[0]);
+    const script = join(home, "replace-account.cjs");
+    await build({
+      bundle: true,
+      platform: "node",
+      format: "cjs",
+      outfile: script,
+      stdin: {
+        resolveDir: import.meta.dirname,
+        contents: `
+          const { WalletStore } = require("../../../../core/src/wallet/wallet-store.js");
+          process.once("message", async ({ home, entries, replacementKey }) => {
+            try {
+              const secrets = { available: true, get: async (name) => entries[name] };
+              const store = await WalletStore.open(home, { secrets });
+              await store.remove("retire", { force: true });
+              const replacement = await store.importKey("retire", replacementKey);
+              process.send(replacement.account.address);
+            } catch (error) {
+              console.error(error);
+              process.exitCode = 1;
+            } finally {
+              process.disconnect();
+            }
+          });
+        `,
+      },
+    });
+    const child = fork(script, [], { execArgv: [], env: { HOME: home, VAPI_HOME: home } });
+    const exited = once(child, "exit");
+    let replacement: unknown;
+    const captured = captureIo();
+    try {
+      const { prompts } = scriptedPrompts({});
+      expect(
+        await runCli(["accounts", "remove", "retire"], captured.io, {
+          ...baseDependencies(),
+          interactive: true,
+          prompts: {
+            ...prompts,
+            async line() {
+              const result = once(child, "message", { signal: AbortSignal.timeout(10_000) });
+              child.send({
+                home,
+                entries: testSecretEntries(home),
+                replacementKey: PRIVATE_KEYS[1],
+              });
+              [replacement] = await Promise.race([result, exited]);
+              expect(replacement).toMatch(/^0x/u);
+              expect(replacement).not.toBe(original.account.address);
+              return "retire";
+            },
+          },
+        }),
+      ).toBe(1);
+      expect(captured.stderr).toEqual([expect.stringMatching(/retire changed/iu)]);
+      expect(await store.readAddress("retire")).toBe(replacement);
+      expect(await store.listTrash()).toHaveLength(1);
+    } finally {
+      child.kill();
+      await exited;
+    }
+  }, 15_000);
 
   it("rewrites a funded refusal and removes a zero-balance account after typed confirmation", async () => {
     await initializedHome("vapi-accounts-remove-");
