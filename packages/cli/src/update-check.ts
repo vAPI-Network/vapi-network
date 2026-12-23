@@ -5,6 +5,7 @@ import { createPublicFetch, getVapiPaths } from "@vapi-network/core";
 
 import { runCli } from "./cli.js";
 import { type CliDependencies, type CliIo } from "./cli-context.js";
+import { findSubcommandHelp } from "./command-help.js";
 import { CLI_VERSION } from "./version.js";
 
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1_000;
@@ -30,7 +31,10 @@ export async function runCliWithUpdateCheck(
   dependencies: CliDependencies = {},
   options: UpdateCheckOptions = {},
 ): Promise<number> {
-  const notice = checkForUpdate({ ...options, env: options.env ?? dependencies.env, argv });
+  const notice =
+    findSubcommandHelp(argv) === undefined
+      ? checkForUpdate({ ...options, env: options.env ?? dependencies.env, argv })
+      : undefined;
   const code = await runCli(argv, io, dependencies);
   const message = await notice;
   if (message) io.stderr(message);

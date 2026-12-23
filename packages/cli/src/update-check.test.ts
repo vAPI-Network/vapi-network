@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -27,6 +27,7 @@ function enabled(home: string, fetchImpl: typeof fetch, now = 1_800_000_000_000)
 
 afterEach(async () => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   await Promise.all(homes.splice(0).map((home) => rm(home, { recursive: true, force: true })));
 });
 
@@ -171,6 +172,57 @@ describe("checkForUpdate", () => {
 });
 
 describe("runCliWithUpdateCheck", () => {
+  it("skips the update check for subcommand help on a terminal", async () => {
+    const home = await tempHome();
+    vi.stubEnv("VAPI_HOME", home);
+    const commandAccess = vi.fn((): never => {
+      throw new Error("Help reached the login command");
+    });
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(response({ version: "0.100.0" }));
+    const stderr = vi.fn();
+    const code = await runCliWithUpdateCheck(
+      ["login", "--help"],
+      { stdout: vi.fn(), stderr },
+      {
+        env: { VAPI_HOME: home },
+        fetchImpl: commandAccess,
+        prompts: { secret: commandAccess, line: commandAccess },
+        secretStore: {
+          available: true,
+          platform: "darwin",
+          description: "Test secret store",
+          get: commandAccess,
+          has: commandAccess,
+          set: commandAccess,
+          remove: commandAccess,
+        },
+      },
+      enabled(home, fetchImpl),
+    );
+    expect(commandAccess).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(await readdir(home)).toEqual([]);
+    expect(stderr).not.toHaveBeenCalled();
+    expect(code).toBe(0);
+  });
+
+  it.each(["help", "--help"])(
+    "keeps checking for updates on bare %s on a terminal",
+    async (help) => {
+      const home = await tempHome();
+      const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(response({ version: CLI_VERSION }));
+      expect(
+        await runCliWithUpdateCheck(
+          [help],
+          { stdout: vi.fn(), stderr: vi.fn() },
+          {},
+          enabled(home, fetchImpl),
+        ),
+      ).toBe(0);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("prints command output before the update notice and preserves the exit code", async () => {
     const home = await tempHome();
     const events: string[] = [];

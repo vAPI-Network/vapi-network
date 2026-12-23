@@ -12,6 +12,14 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Added
+
+- `vapi balance`, local `wallet.balance` and `wallet.list` show gas alongside USDC on each configured network. Arc pays gas in USDC.
+
+### Fixed
+
+- `--help` and `-h` show usage for every CLI command and verb without running it. A standalone `-h` now opens help even where a command accepts free text. `vapi claude --help` and `vapi codex --help` show the launcher's usage; a help flag after the tool's own arguments is still forwarded to the tool.
+
 ## 0.22.2 - 2026-12-21
 
 The CLI, SDK and local MCP server refuse a payment the account cannot cover before signing, and open task searches return complete pages.
