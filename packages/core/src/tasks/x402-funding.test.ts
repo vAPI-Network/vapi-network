@@ -6,6 +6,7 @@ import { privateKeyToAccount } from "viem/accounts";
 
 import { fundedRpc } from "../../test/fixtures/funded-rpc.js";
 import { getDefaultConfig } from "../config.js";
+import { assertPublicUrl, createPublicFetch } from "../pay/net-guard.js";
 import { readSpendLedger, reserveSpend } from "../pay/spend-policy.js";
 import { EIP3009_AUTHORIZATION_TYPES } from "../pay/x402.js";
 import { fundTask } from "./actions.js";
@@ -19,8 +20,14 @@ const ID = "11111111-1111-4111-8111-111111111111";
 const ESCROW = "0x2222222222222222222222222222222222222222";
 const MILESTONE = "22222222-2222-4222-8222-222222222222";
 const NOW = new Date("2026-10-08T12:00:00.000Z");
+vi.mock("../pay/net-guard.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../pay/net-guard.js")>();
+  return { ...actual, createPublicFetch: vi.fn(actual.createPublicFetch) };
+});
+
 const roots: string[] = [];
 afterEach(async () => {
+  vi.mocked(createPublicFetch).mockReset();
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
@@ -166,6 +173,43 @@ class ReceiverDependentFundingAdapter {
 }
 
 describe("standard x402 task funding (recorded T26 contract)", () => {
+  it.each([true, undefined])(
+    "guards the funding transport and paid request with allowPrivateNetwork=%s",
+    async (allowPrivateNetwork) => {
+      const { context, input, fetchImpl: paidRequest } = await fixture();
+      const { fetchImpl: stub, ...options } = input;
+      const lookup = async (hostname: string) =>
+        hostname === "tasks.example" ? ["198.18.0.1"] : ["93.184.216.34"];
+      if (allowPrivateNetwork === undefined) delete options.config.allowPrivateNetwork;
+      else options.config.allowPrivateNetwork = allowPrivateNetwork;
+      vi.mocked(createPublicFetch)
+        .mockClear()
+        .mockImplementation((guard) => async (...args) => {
+          const [request] = args;
+          const url = new URL(request instanceof Request ? request.url : request);
+          await assertPublicUrl(url, guard);
+          return stub(...args);
+        });
+
+      const result = fundTaskWithX402(context, { ...options, lookup });
+      if (allowPrivateNetwork) {
+        await expect(result).resolves.toMatchObject({ ok: true, method: "x402" });
+        expect(paidRequest).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ url: `https://tasks.example/v1/tasks/${ID}/fund` }),
+        );
+      } else {
+        await expect(result).rejects.toMatchObject({
+          cause: { name: "NetworkGuardError", reason: "blocked" },
+        });
+        expect(paidRequest).not.toHaveBeenCalled();
+      }
+      expect(createPublicFetch).toHaveBeenCalledExactlyOnceWith({
+        allowPrivateNetwork: allowPrivateNetwork ?? false,
+        lookup,
+      });
+    },
+  );
+
   it.each([402, 404])(
     "preserves an SDK adapter's receiver for a funding probe returning %s",
     async (status) => {

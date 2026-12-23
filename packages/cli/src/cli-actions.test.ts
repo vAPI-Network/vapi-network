@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { SecretStore } from "@vapi-network/core";
+import { getDefaultConfig, type SecretStore } from "@vapi-network/core";
 import type { Action, ActionContext, Runtime, VapiServerOptions } from "@vapi-network/mcp";
 
 const runActionCalls = vi.hoisted(() => [] as string[]);
@@ -217,6 +217,23 @@ describe("CLI action register", () => {
     const [options] = startStdioServer.mock.calls[0] as unknown as [VapiServerOptions];
     expect(options.runtimeForStop?.("local")).toBe(runtime);
     expect(resolveRuntime).toHaveBeenCalledWith("local", process.env.VAPI_HOME);
+  });
+
+  it("passes the configured network policy to the docs-only MCP server", async () => {
+    const home = await mkdtemp(join(tmpdir(), "vapi-mcp-docs-"));
+    temporaryDirectories.push(home);
+    process.env.VAPI_HOME = home;
+    await writeFile(
+      join(home, "config.json"),
+      JSON.stringify({ ...getDefaultConfig({}), allowPrivateNetwork: true }),
+    );
+
+    expect(await runCli(["mcp"], captureIo().io, { secretStore: dependencies.secretStore })).toBe(
+      0,
+    );
+    expect(startStdioServer).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ config: expect.objectContaining({ allowPrivateNetwork: true }) }),
+    );
   });
 });
 

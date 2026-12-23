@@ -7,6 +7,7 @@ import {
   WalletStore,
   askDocs,
   assertWalletName,
+  createPublicFetch,
   readDocs,
   getVapiPaths,
   loadConfig,
@@ -131,11 +132,14 @@ export async function createVapiClient(options: VapiClientOptions = {}): Promise
   const requestedName = typeof options.account === "string" ? options.account : options.wallet;
   const injected = typeof options.account === "object" ? options.account : undefined;
   const secrets = options.secretStore ?? createSecretStore({ home });
-  const docs = docsNamespace(options.fetch, env);
   const [config, wallets] = await Promise.all([
     loadConfig(paths.config, env),
     WalletStore.open(paths.directory, { secrets, env }),
   ]);
+  const fetchImpl =
+    options.fetch ??
+    createPublicFetch({ allowPrivateNetwork: config.allowPrivateNetwork ?? false });
+  const docs = docsNamespace(fetchImpl, env);
   if (injected === undefined && requestedName === undefined && wallets.names().length === 0) {
     return docsOnlyClient(docs);
   }
@@ -197,7 +201,7 @@ export async function createVapiClient(options: VapiClientOptions = {}): Promise
       wallets,
       wallet: selected.name,
       ...(injected === undefined ? {} : { payer: injected.address }),
-      ...(options.fetch === undefined ? {} : { fetchImpl: options.fetch }),
+      fetchImpl,
     });
   const requireAccountLink = async (): Promise<void> => {
     if (injected === undefined) return;
@@ -223,7 +227,7 @@ export async function createVapiClient(options: VapiClientOptions = {}): Promise
         account: selected.name,
         config,
         signal,
-        ...(options.fetch === undefined ? {} : { fetchImpl: options.fetch }),
+        fetchImpl,
         unlock: async () => await account(),
       }),
   });
@@ -232,7 +236,7 @@ export async function createVapiClient(options: VapiClientOptions = {}): Promise
     secrets,
     wallets,
     wallet: selected.name,
-    ...(options.fetch === undefined ? {} : { fetchImpl: options.fetch }),
+    fetchImpl,
     refill: {
       account,
       config,
@@ -300,7 +304,7 @@ export async function createVapiClient(options: VapiClientOptions = {}): Promise
         await requireAccountLink();
         return await listRouterModels({
           apiBase: registryUrlFromDiscovery(config.marketplaceDiscoveryUrl, env),
-          ...(options.fetch === undefined ? {} : { fetchImpl: options.fetch }),
+          fetchImpl,
         });
       },
       async usage() {
@@ -373,11 +377,8 @@ export async function createVapiClient(options: VapiClientOptions = {}): Promise
   };
 }
 
-function docsNamespace(fetchImpl: typeof fetch | undefined, env: NodeJS.ProcessEnv) {
-  const requestOptions = {
-    env,
-    ...(fetchImpl === undefined ? {} : { fetchImpl }),
-  };
+function docsNamespace(fetchImpl: typeof fetch, env: NodeJS.ProcessEnv) {
+  const requestOptions = { env, fetchImpl };
   return {
     async search(query: string, options: { limit?: number } = {}) {
       return await searchDocs(query, { ...requestOptions, ...options });
