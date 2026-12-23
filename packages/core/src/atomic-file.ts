@@ -18,7 +18,14 @@ export interface WriteJsonAtomicOptions {
 export interface FileLockOptions {
   timeoutMs?: number;
   lockedMessage?: string;
+  /** Stale window shared with older clients that write empty locks and ignore ownership. */
+  legacyStaleAfterMs?: number;
 }
+
+type LockAttempt = {
+  deadline: number;
+  options: FileLockOptions;
+};
 
 interface AtomicFileTestHooks {
   beforeDirectorySync?: (directory: string) => void | Promise<void>;
@@ -91,6 +98,20 @@ export async function withFileLock<T>(
 ): Promise<T> {
   await mkdir(dirname(lockPath), { recursive: true, mode: 0o700 });
   const deadline = Date.now() + (options.timeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS);
+  const attempt = {
+    deadline,
+    options: {
+      ...options,
+      lockedMessage:
+        options.lockedMessage ??
+        `Timed out waiting for the file lock at ${lockPath}. Remove it only when no vAPI command is running.`,
+    },
+  };
+  const { legacyStaleAfterMs } = options;
+  const heartbeatMs =
+    legacyStaleAfterMs === undefined
+      ? LOCK_HEARTBEAT_MS
+      : Math.min(LOCK_HEARTBEAT_MS, legacyStaleAfterMs / 3);
   const ownerRecord = {
     pid: process.pid,
     token: randomBytes(16).toString("hex"),
@@ -108,12 +129,13 @@ export async function withFileLock<T>(
           await candidate.writeFile(owner, "utf8");
           await candidate.sync();
           await atomicFileTestHooks?.afterLockCreate?.(lockPath);
-          if (await lockTakeoverInProgress(lockPath)) {
+          // A legacy takeover can displace an empty candidate before its owner is written.
+          if ((await lockTakeoverInProgress(lockPath)) || (await candidate.stat()).nlink === 0) {
             await candidate.close();
-            await removeOwnedLock(lockPath, [owner]);
-            await removeAbandonedLockTombs(lockPath);
+            await removeOwnedLock(lockPath, [owner], attempt);
+            await removeAbandonedLockTombs(lockPath, legacyStaleAfterMs);
             if (Date.now() >= deadline) {
-              throw new FileLockedError(options.lockedMessage);
+              throw new FileLockedError(attempt.options.lockedMessage);
             }
             await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
             continue;
@@ -121,14 +143,14 @@ export async function withFileLock<T>(
           handle = candidate;
         } catch (error) {
           await candidate.close().catch(() => undefined);
-          await removeOwnedLock(lockPath, [owner]).catch(() => undefined);
+          await removeOwnedLock(lockPath, [owner], attempt).catch(() => undefined);
           throw error;
         }
       } catch (error) {
         if (!isAlreadyExists(error)) throw error;
-        await removeStaleLock(lockPath);
+        await removeStaleLock(lockPath, attempt);
         if (Date.now() >= deadline) {
-          throw new FileLockedError(options.lockedMessage);
+          throw new FileLockedError(attempt.options.lockedMessage);
         }
         await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
       }
@@ -144,7 +166,7 @@ export async function withFileLock<T>(
   const heartbeat = setInterval(() => {
     const time = new Date();
     void ownedHandle.utimes(time, time).catch(() => undefined);
-  }, LOCK_HEARTBEAT_MS);
+  }, heartbeatMs);
   heartbeat.unref();
 
   try {
@@ -160,7 +182,7 @@ export async function withFileLock<T>(
           await ownedHandle.close();
           await atomicFileTestHooks?.afterLockHandleClose?.(lockPath);
         } finally {
-          await removeOwnedLock(lockPath, [owner, releasedOwner]);
+          await removeOwnedLock(lockPath, [owner, releasedOwner], attempt);
         }
       }
     } catch {
@@ -170,19 +192,20 @@ export async function withFileLock<T>(
   }
 }
 
-async function removeStaleLock(path: string): Promise<void> {
+async function removeStaleLock(path: string, attempt: LockAttempt): Promise<void> {
   try {
     const owner = await readFile(path, "utf8");
     if (lockOwnerReleased(owner)) {
-      await removeOwnedLock(path, [owner]);
+      await removeOwnedLock(path, [owner], attempt);
       return;
     }
-    const metadata = await stat(path);
-    if (Date.now() - metadata.mtimeMs <= LOCK_STALE_AFTER_MS) return;
-    const pid = lockOwnerPid(owner);
-    if (pid !== undefined && processIsAlive(pid)) return;
+    if (
+      !lockOwnerAbandoned(owner, (await stat(path)).mtimeMs, attempt.options.legacyStaleAfterMs)
+    ) {
+      return;
+    }
     await atomicFileTestHooks?.beforeStaleLockBreak?.(path);
-    await removeOwnedLock(path, [owner], true);
+    await removeOwnedLock(path, [owner], attempt, true);
   } catch (error) {
     if (!isMissingFile(error)) throw error;
   }
@@ -191,6 +214,7 @@ async function removeStaleLock(path: string): Promise<void> {
 async function removeOwnedLock(
   path: string,
   owners: readonly string[],
+  attempt: LockAttempt,
   staleDeadOwner = false,
 ): Promise<void> {
   const tombPath = `${path}.stale.${randomBytes(16).toString("hex")}`;
@@ -198,10 +222,13 @@ async function removeOwnedLock(
     await rename(path, tombPath);
   } catch (error) {
     if (isMissingFile(error)) {
-      await removeOwnedTombs(path, owners);
+      // A stale observation does not authorize deleting another waiter's tomb.
+      if (!staleDeadOwner) await removeOwnedTombs(path, owners);
       const currentOwner = await readFile(path, "utf8").catch(() => undefined);
       if (currentOwner !== undefined && owners.includes(currentOwner)) {
-        await removeOwnedLock(path, owners, staleDeadOwner);
+        if (Date.now() >= attempt.deadline)
+          throw new FileLockedError(attempt.options.lockedMessage);
+        await removeOwnedLock(path, owners, attempt, staleDeadOwner);
       }
       return;
     }
@@ -210,20 +237,36 @@ async function removeOwnedLock(
 
   let pendingError: unknown;
   let renamedOwner: string | undefined;
+  let mismatched = false;
+  let restore = false;
   try {
     await atomicFileTestHooks?.afterLockRename?.(tombPath);
     renamedOwner = await readFile(tombPath, "utf8");
-    if (!owners.includes(renamedOwner) && !lockOwnerReleased(renamedOwner)) {
-      await atomicFileTestHooks?.afterMismatchedLockRename?.(path);
-      const currentOwner = await readFile(tombPath, "utf8");
-      if (!lockOwnerReleased(currentOwner)) await restoreRenamedLock(path, tombPath);
-      await atomicFileTestHooks?.afterMismatchedLockRestore?.(path);
+    if (!lockOwnerReleased(renamedOwner)) {
+      if (!owners.includes(renamedOwner)) {
+        mismatched = true;
+        await atomicFileTestHooks?.afterMismatchedLockRename?.(path);
+        restore = !lockOwnerReleased(await readFile(tombPath, "utf8"));
+      } else if (staleDeadOwner) {
+        // A holder in another PID namespace may have refreshed the inode since the first read.
+        restore = !lockOwnerAbandoned(
+          renamedOwner,
+          (await stat(tombPath)).mtimeMs,
+          attempt.options.legacyStaleAfterMs,
+        );
+      }
     }
   } catch (error) {
     if (isMissingFile(error)) return;
     pendingError = error;
+    restore = true;
   }
 
+  // Keep the tomb as a barrier to new holders until the original inode is back at path.
+  if (restore) await restoreRenamedLock(path, tombPath, attempt);
+  if (mismatched && pendingError === undefined) {
+    await atomicFileTestHooks?.afterMismatchedLockRestore?.(path);
+  }
   try {
     await atomicFileTestHooks?.beforeTombUnlink?.(tombPath);
     await unlink(tombPath);
@@ -232,7 +275,7 @@ async function removeOwnedLock(
       !tombUnlinkTolerated(
         error,
         renamedOwner !== undefined &&
-          (lockOwnerReleased(renamedOwner) || staleDeadOwner) &&
+          (lockOwnerReleased(renamedOwner) || (staleDeadOwner && !restore)) &&
           owners.includes(renamedOwner),
       ) &&
       pendingError === undefined
@@ -248,22 +291,17 @@ async function lockTakeoverInProgress(path: string): Promise<boolean> {
   return (await readdir(dirname(path))).some((entry) => entry.startsWith(prefix));
 }
 
-async function removeAbandonedLockTombs(path: string): Promise<void> {
+async function removeAbandonedLockTombs(path: string, legacyStaleAfterMs?: number): Promise<void> {
   const directory = dirname(path);
   const prefix = `${basename(path)}.stale.`;
   for (const entry of await readdir(directory)) {
     if (!entry.startsWith(prefix)) continue;
     const tombPath = join(directory, entry);
-    const [metadata, owner] = await Promise.all([
-      stat(tombPath).catch(() => undefined),
-      readFile(tombPath, "utf8").catch(() => undefined),
-    ]);
+    const owner = await readFile(tombPath, "utf8").catch(() => undefined);
+    const metadata = await stat(tombPath).catch(() => undefined);
     if (metadata === undefined || owner === undefined) continue;
-    const pid = lockOwnerPid(owner);
     const abandoned =
-      lockOwnerReleased(owner) ||
-      (Date.now() - metadata.mtimeMs > LOCK_STALE_AFTER_MS &&
-        (pid === undefined || !processIsAlive(pid)));
+      lockOwnerReleased(owner) || lockOwnerAbandoned(owner, metadata.mtimeMs, legacyStaleAfterMs);
     if (!abandoned) continue;
     await unlink(tombPath).catch((error: unknown) => {
       if (!tombUnlinkTolerated(error, true)) throw error;
@@ -288,7 +326,11 @@ async function removeOwnedTombs(path: string, owners: readonly string[]): Promis
   }
 }
 
-async function restoreRenamedLock(path: string, tombPath: string): Promise<void> {
+async function restoreRenamedLock(
+  path: string,
+  tombPath: string,
+  attempt: LockAttempt,
+): Promise<void> {
   while (true) {
     try {
       await link(tombPath, path);
@@ -296,7 +338,10 @@ async function restoreRenamedLock(path: string, tombPath: string): Promise<void>
     } catch (error) {
       if (isMissingFile(error)) return;
       if (!isAlreadyExists(error)) throw error;
-      await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
+      const remaining = attempt.deadline - Date.now();
+      if (remaining <= 0) throw new FileLockedError(attempt.options.lockedMessage);
+      await new Promise((resolve) => setTimeout(resolve, Math.min(LOCK_RETRY_MS, remaining)));
+      if (Date.now() >= attempt.deadline) throw new FileLockedError(attempt.options.lockedMessage);
     }
   }
 }
@@ -315,6 +360,14 @@ function lockOwnerReleased(owner: string): boolean {
   } catch {
     return false;
   }
+}
+
+function lockOwnerAbandoned(owner: string, mtimeMs: number, legacyStaleAfterMs?: number): boolean {
+  const pid = lockOwnerPid(owner);
+  return (
+    Date.now() - mtimeMs > (legacyStaleAfterMs ?? LOCK_STALE_AFTER_MS) &&
+    (pid === undefined || !processIsAlive(pid))
+  );
 }
 
 export function processIsAlive(pid: number): boolean {

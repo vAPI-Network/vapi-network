@@ -1,11 +1,12 @@
+import * as fs from "node:fs/promises";
 import {
-  mkdir,
   mkdtemp,
   readdir,
   readFile,
   rename,
   rm,
   stat,
+  unlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -20,6 +21,43 @@ import {
   withFileLock,
   writeJsonAtomic,
 } from "./atomic-file.js";
+
+import { holdInChild } from "./child-process.fixture.js";
+
+vi.mock("node:fs/promises", { spy: true });
+const realReadFile = (await vi.importActual<typeof fs>("node:fs/promises")).readFile;
+
+function pausePoint() {
+  let entered!: () => void;
+  let resume!: () => void;
+  const reached = new Promise<void>((resolve) => (entered = resolve));
+  const released = new Promise<void>((resolve) => (resume = resolve));
+  return {
+    reached,
+    resume,
+    async pause() {
+      entered();
+      await released;
+    },
+  };
+}
+
+function startHolder(directory: string) {
+  return holdInChild(
+    directory,
+    import.meta.dirname,
+    `
+    import { once } from "node:events";
+    import { withFileLock, writeJsonAtomic } from "./atomic-file.ts";
+    await withFileLock("state.lock", async () => {
+      const done = once(process, "disconnect");
+      process.send("locked");
+      await done;
+      await writeJsonAtomic("state.json", { writer: "holder" });
+    }, { legacyStaleAfterMs: 30000 });
+  `,
+  );
+}
 
 const temporaryDirectories: string[] = [];
 
@@ -152,40 +190,210 @@ describe("withFileLock", () => {
     expect(await readdir(directory)).toEqual([]);
   });
 
-  it("still rejects a candidate tomb read error other than ENOENT after attempting its unlink", async () => {
+  it("restores an unreadable live lock and lets its holder finish writing", async () => {
     const directory = await temporaryDirectory();
     const lockPath = join(directory, "state.lock");
-    const ownTomb = `${lockPath}.stale.own`;
-    const otherOwner = JSON.stringify({ pid: process.pid, token: "other" });
-    let unreadableTomb: string | undefined;
-    const beforeTombUnlink = vi.fn(async (tombPath: string) => {
-      // Removing the directory lets unlink return ENOENT, preserving the read error.
-      if (tombPath === unreadableTomb) await rm(tombPath, { recursive: true });
+    const statePath = join(directory, "state.json");
+    const stale = JSON.stringify({ pid: 999_999_999, token: "old" });
+    await writeFile(lockPath, stale);
+    const past = new Date(Date.now() - 121_000);
+    await utimes(lockPath, past, past);
+    const failure = Object.assign(new Error("too many open files"), { code: "EMFILE" });
+    let unreadableTomb = "";
+    using read = vi.spyOn(fs, "readFile").mockImplementation(async (path, options) => {
+      if (path === unreadableTomb) throw failure;
+      return await realReadFile(path, options);
     });
+    let holder: Awaited<ReturnType<typeof holdInChild>> | undefined;
+    let owner = "";
     __setAtomicFileTestHooks({
-      afterLockCreate: async () => {
-        await rename(lockPath, ownTomb);
-        await writeFile(lockPath, otherOwner, { encoding: "utf8", flag: "wx" });
+      beforeStaleLockBreak: async () => {
+        await unlink(lockPath);
+        holder = await startHolder(directory);
+        owner = await readFile(lockPath, "utf8");
       },
-      afterMismatchedLockRename: async () => {
-        const entries = await readdir(directory);
-        const tomb = entries.find(
-          (entry) => entry.startsWith("state.lock.stale.") && entry !== "state.lock.stale.own",
-        );
-        expect(tomb).toBeDefined();
-        unreadableTomb = join(directory, tomb!);
-        await rm(unreadableTomb);
-        await mkdir(unreadableTomb);
+      afterLockRename: (path) => {
+        unreadableTomb ||= path;
       },
-      beforeTombUnlink,
     });
     const operation = vi.fn(async () => "acquired");
+    try {
+      await expect(withFileLock(lockPath, operation)).rejects.toBe(failure);
+      expect(read).toHaveBeenCalledWith(unreadableTomb, "utf8");
+      expect(await readFile(lockPath, "utf8")).toBe(owner);
+      await expect(withFileLock(lockPath, operation, { timeoutMs: 30 })).rejects.toBeInstanceOf(
+        FileLockedError,
+      );
+      expect(operation).not.toHaveBeenCalled();
+    } finally {
+      await holder?.release();
+    }
+    expect(await readFile(statePath, "utf8")).toContain('"writer": "holder"');
+  });
 
-    await expect(withFileLock(lockPath, operation)).rejects.toMatchObject({ code: "EISDIR" });
-    expect(unreadableTomb).toBeDefined();
-    expect(beforeTombUnlink).toHaveBeenCalledWith(unreadableTomb);
+  it("protects a fresh holder invisible to the waiter and a suspended visible holder", async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, "state.lock");
+    const holder = await startHolder(directory);
+    const operation = vi.fn(async () => "acquired");
+    const options = { timeoutMs: 60, legacyStaleAfterMs: 30_000 };
+    try {
+      const owner = await readFile(path, "utf8");
+      expect(JSON.parse(owner).pid).toBe(holder.child.pid);
+      __setAtomicFileTestHooks({ isProcessAlive: () => false });
+      const fresh = new Date(Date.now() - 29_000);
+      await utimes(path, fresh, fresh);
+      await expect(withFileLock(path, operation, options)).rejects.toThrow("state.lock");
+      __setAtomicFileTestHooks(undefined);
+      if (process.platform !== "win32") holder.child.kill("SIGSTOP");
+      const old = new Date(Date.now() - 31_000);
+      await utimes(path, old, old);
+      await expect(withFileLock(path, operation, options)).rejects.toThrow("no vAPI command");
+      expect(await readFile(path, "utf8")).toBe(owner);
+      expect(operation).not.toHaveBeenCalled();
+    } finally {
+      if (process.platform !== "win32") holder.child.kill("SIGCONT");
+      await holder.release();
+    }
+    await expect(withFileLock(path, operation)).resolves.toBe("acquired");
+  });
+
+  it.each([30_000, 120_000])(
+    "keeps a fresh unseen owner until the %i ms stale window elapses",
+    async (window) => {
+      const directory = await temporaryDirectory();
+      const lockPath = join(directory, "state.lock");
+      const owner = JSON.stringify({ pid: 999_999_999, token: "unseen" });
+      const options = {
+        timeoutMs: 35,
+        ...(window === 30_000 ? { legacyStaleAfterMs: window } : {}),
+      };
+      const operation = vi.fn(async () => "acquired");
+      __setAtomicFileTestHooks({ isProcessAlive: () => false });
+      await writeFile(lockPath, owner);
+      const fresh = new Date(Date.now() - window + 1_000);
+      await utimes(lockPath, fresh, fresh);
+      await expect(withFileLock(lockPath, operation, options)).rejects.toBeInstanceOf(
+        FileLockedError,
+      );
+      expect(await readFile(lockPath, "utf8")).toBe(owner);
+      expect(operation).not.toHaveBeenCalled();
+      const stale = new Date(Date.now() - window - 1_000);
+      await utimes(lockPath, stale, stale);
+      await expect(withFileLock(lockPath, operation, { ...options, timeoutMs: 500 })).resolves.toBe(
+        "acquired",
+      );
+    },
+  );
+
+  it("keeps an unseen owner that refreshes between stale detection and takeover", async () => {
+    const directory = await temporaryDirectory();
+    const lockPath = join(directory, "state.lock");
+    const owner = JSON.stringify({ pid: 999_999_999, token: "unseen" });
+    await writeFile(lockPath, owner);
+    const past = new Date(Date.now() - 31_000);
+    await utimes(lockPath, past, past);
+    __setAtomicFileTestHooks({
+      isProcessAlive: () => false,
+      beforeStaleLockBreak: async () => {
+        const now = new Date();
+        await utimes(lockPath, now, now);
+      },
+    });
+    const operation = vi.fn(async () => "acquired");
+    await expect(
+      withFileLock(lockPath, operation, { timeoutMs: 40, legacyStaleAfterMs: 30_000 }),
+    ).rejects.toBeInstanceOf(FileLockedError);
+    expect(await readFile(lockPath, "utf8")).toBe(owner);
     expect(operation).not.toHaveBeenCalled();
-    expect(await readdir(directory)).toEqual([]);
+  });
+
+  it("keeps a refreshed owner's tomb while a second stale waiter tries to take over", async () => {
+    const directory = await temporaryDirectory();
+    const lockPath = join(directory, "state.lock");
+    const owner = JSON.stringify({ pid: 999_999_999, token: "unseen" });
+    await writeFile(lockPath, owner);
+    const past = new Date(Date.now() - 31_000);
+    await utimes(lockPath, past, past);
+    const firstBreak = pausePoint();
+    const secondBreak = pausePoint();
+    const firstRename = pausePoint();
+    let breaks = 0;
+    let tombPath = "";
+    __setAtomicFileTestHooks({
+      isProcessAlive: () => false,
+      beforeStaleLockBreak: async () => {
+        if (++breaks === 1) await firstBreak.pause();
+        else await secondBreak.pause();
+      },
+      afterLockRename: async (path) => {
+        if (tombPath !== "") return;
+        tombPath = path;
+        await firstRename.pause();
+      },
+    });
+    const options = { timeoutMs: 200, legacyStaleAfterMs: 30_000 };
+    const operation = vi.fn(async () => "acquired");
+    const first = withFileLock(lockPath, operation, options).catch((error: unknown) => error);
+    let second: Promise<unknown> | undefined;
+    try {
+      await firstBreak.reached;
+      second = withFileLock(lockPath, operation, options).catch((error: unknown) => error);
+      await secondBreak.reached;
+      const now = new Date();
+      await utimes(lockPath, now, now);
+      firstBreak.resume();
+      await firstRename.reached;
+      secondBreak.resume();
+      expect(await second).toBeInstanceOf(FileLockedError);
+      expect(await readFile(tombPath, "utf8")).toBe(owner);
+      firstRename.resume();
+      expect(await first).toBeInstanceOf(FileLockedError);
+      expect(await readFile(lockPath, "utf8")).toBe(owner);
+      expect(operation).not.toHaveBeenCalled();
+    } finally {
+      firstBreak.resume();
+      secondBreak.resume();
+      firstRename.resume();
+      await Promise.allSettled([first, second]);
+    }
+  });
+
+  it("leaves a displaced lock in its tomb when restoration reaches the deadline", async () => {
+    const directory = await temporaryDirectory();
+    const lockPath = join(directory, "state.lock");
+    const stale = JSON.stringify({ pid: 999_999_999, token: "old" });
+    const live = JSON.stringify({ pid: process.pid, token: "live" });
+    const occupied = JSON.stringify({ pid: process.pid, token: "occupied" });
+    await writeFile(lockPath, stale);
+    const past = new Date(Date.now() - 121_000);
+    await utimes(lockPath, past, past);
+    let tombPath = "";
+    __setAtomicFileTestHooks({
+      beforeStaleLockBreak: () => writeFile(lockPath, live),
+      afterLockRename: (path) => {
+        tombPath = path;
+      },
+      afterMismatchedLockRename: () => writeFile(lockPath, occupied, { flag: "wx" }),
+      isProcessAlive: (pid) => pid === process.pid,
+    });
+    const operation = vi.fn(async () => "acquired");
+    const attempt = withFileLock(lockPath, operation, { timeoutMs: 40 }).catch(
+      (error: unknown) => error,
+    );
+    try {
+      const result = await Promise.race([
+        attempt,
+        new Promise((resolve) => setTimeout(resolve, 300, "still waiting")),
+      ]);
+      expect(result).toBeInstanceOf(FileLockedError);
+      expect(await readFile(lockPath, "utf8")).toBe(occupied);
+      expect(await readFile(tombPath, "utf8")).toBe(live);
+      expect(operation).not.toHaveBeenCalled();
+    } finally {
+      await rm(lockPath, { force: true });
+      await attempt;
+    }
   });
 
   it.each(["EPERM", "EBUSY"])(
