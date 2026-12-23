@@ -8,6 +8,7 @@ import { createPublicFetch, type LookupFn } from "./pay/net-guard.js";
 import { readReceipts } from "./pay/receipts.js";
 
 export const VAPI_CLIENT_VERSION = "0.22.2";
+export const MAX_SUPPORT_REPORT_SEND_MESSAGE_LENGTH = 2_000;
 
 export type SupportSystemInfo = {
   platform: string;
@@ -62,6 +63,11 @@ export async function createSupportReport(
 ): Promise<CreateSupportReportResult> {
   const message = options.message.trim();
   if (!message) throw new Error("Support report message must not be empty.");
+  if (options.send && message.length > MAX_SUPPORT_REPORT_SEND_MESSAGE_LENGTH) {
+    throw new Error(
+      `Support report message exceeds the ${MAX_SUPPORT_REPORT_SEND_MESSAGE_LENGTH.toLocaleString("en-US")}-character limit for sending (${message.length.toLocaleString("en-US")} characters). Send the report in parts.`,
+    );
+  }
 
   const paths = getVapiPaths();
   const reportsDirectory = options.reportsDirectory ?? join(paths.directory, "reports");

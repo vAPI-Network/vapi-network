@@ -67,7 +67,16 @@ describe("wallet.list", () => {
             perCallUsd: "0.1",
             perDayUsd: "1",
           },
-          balances: [{ network: "eip155:8453", usdcAtomic: "0", usdc: "0" }],
+          balances: [
+            {
+              network: "eip155:8453",
+              usdcAtomic: "0",
+              usdc: "0",
+              gasSymbol: "ETH",
+              gasAtomic: "0",
+              gas: "0",
+            },
+          ],
         },
         {
           name: "agent",

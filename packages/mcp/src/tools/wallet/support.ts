@@ -1,4 +1,8 @@
-import { createSupportReport, getVapiPaths } from "@vapi-network/core";
+import {
+  MAX_SUPPORT_REPORT_SEND_MESSAGE_LENGTH,
+  createSupportReport,
+  getVapiPaths,
+} from "@vapi-network/core";
 import { z } from "zod";
 
 import { asStructuredToolResult } from "../../tool-result.js";
@@ -30,7 +34,14 @@ export const supportReportTool = {
   description:
     "Write a privacy-preserving bug report locally. Upload only when send is explicitly true.",
   inputSchema: {
-    message: z.string().trim().min(1).max(10_000),
+    message: z
+      .string()
+      .trim()
+      .min(1)
+      .max(10_000)
+      .describe(
+        `Report message. Sending to vAPI allows up to ${MAX_SUPPORT_REPORT_SEND_MESSAGE_LENGTH.toLocaleString("en-US")} characters after trimming.`,
+      ),
     includeAddresses: z.boolean().optional(),
     send: z.boolean().optional(),
   },

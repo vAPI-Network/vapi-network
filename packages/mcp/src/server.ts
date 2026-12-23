@@ -452,8 +452,10 @@ export class VapiMcpServer implements ToolRegistrar {
 export function createVapiServer(options: VapiServerOptions = {}) {
   const accountsLifecycle = new AbortController();
   const server = new VapiMcpServer(() => accountsLifecycle.abort());
+  const allowPrivateNetwork = options.config?.allowPrivateNetwork ?? false;
+  const guardedFetch = options.fetchImpl ?? createPublicFetch({ allowPrivateNetwork });
   const docs = createDocsTools({
-    ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+    fetchImpl: guardedFetch,
     ...(options.env === undefined ? {} : { env: options.env }),
   });
   server.registerTool("docs.search", docsSearchTool, async (input) =>
@@ -477,9 +479,6 @@ export function createVapiServer(options: VapiServerOptions = {}) {
     passphrase: options.passphrase,
     secretStore: secrets,
   });
-  const guardedFetch =
-    options.fetchImpl ??
-    createPublicFetch({ allowPrivateNetwork: config.allowPrivateNetwork ?? false });
   const apiBase = options.agentLink?.apiBase ?? agentApiBase(config, options.env);
   server.useViews(createViewLoader({ registryUrl: apiBase, fetchImpl: guardedFetch }));
   const approvals = createLinkApprovals(guardedFetch);
@@ -552,6 +551,7 @@ export function createVapiServer(options: VapiServerOptions = {}) {
     session,
     secrets,
     wallets: options.store,
+    allowPrivateNetwork,
     fetchImpl: guardedFetch,
     apiBase,
     ...(options.ledgerPath === undefined ? {} : { ledgerPath: options.ledgerPath }),

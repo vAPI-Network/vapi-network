@@ -165,7 +165,7 @@ export async function fundTaskWithX402(
       const transport =
         input.fetchImpl ??
         createPublicFetch({
-          allowPrivateNetwork: false,
+          allowPrivateNetwork: input.config.allowPrivateNetwork ?? false,
           ...(input.lookup ? { lookup: input.lookup } : {}),
         });
       const paymentId = context.randomUUID();
@@ -211,7 +211,7 @@ export async function fundTaskWithX402(
           fetchImpl: transport,
           send: async (request) => {
             await assertPublicUrl(new URL(request.url), {
-              allowPrivateNetwork: false,
+              allowPrivateNetwork: input.config.allowPrivateNetwork ?? false,
               ...(input.lookup ? { lookup: input.lookup } : {}),
             });
             const response = await transport(

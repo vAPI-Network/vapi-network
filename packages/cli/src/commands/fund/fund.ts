@@ -247,11 +247,18 @@ function formatWallet(wallet: Awaited<ReturnType<typeof getWallet>>): string {
 }
 
 function formatBalanceLines(wallet: Awaited<ReturnType<typeof getWallet>>): string[] {
-  return wallet.balances.map((entry) =>
-    entry.error
-      ? `${entry.name} (${entry.network}): unavailable — ${entry.error}`
-      : `${entry.name} (${entry.network}): ${entry.usdc} USDC (${entry.usdcAtomic} atomic)`,
-  );
+  return wallet.balances.map((entry) => {
+    const network = `${entry.name} (${entry.network})`;
+    if (entry.error) return `${network}: unavailable — ${entry.error}`;
+    const usdc = `${entry.usdc} USDC (${entry.usdcAtomic} atomic)`;
+    if (entry.gasSymbol === null) return `${network}: ${usdc}`;
+    const gas = usesUsdcGas(entry.network)
+      ? `gas paid in ${entry.gasSymbol}`
+      : entry.gas === null
+        ? `${entry.gasSymbol} balance could not be read`
+        : `${entry.gas} ${entry.gasSymbol} (${entry.gasAtomic} atomic)`;
+    return `${network}: ${usdc}, ${gas}`;
+  });
 }
 
 function formatFund(address: string, url: string, opened: boolean): string {
