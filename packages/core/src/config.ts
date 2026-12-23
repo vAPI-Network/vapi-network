@@ -459,13 +459,13 @@ export async function loadConfig(
   const parsed: VapiConfig = configSchema.parse(JSON.parse(raw));
   parsed.registryFallbacks ??= DEFAULT_REGISTRY_FALLBACKS.map((fallback) => ({ ...fallback }));
   parsed.tasksEscrowFactoryOverrides ??= {};
-  // Retired hosts are repaired in memory only; `vapi init` owns the file.
+  // Retired hosts are repaired in memory only; `vapi setup` owns the file.
   const migrated = rewriteLegacyRegistryUrls(parsed);
   const config = migrated.config;
   config.tasksEscrowFactoryOverrides ??= {};
   if (migrated.changes.length > 0 && options.notice) {
     options.notice(
-      `${formatLegacyRegistryRewrites(migrated.changes)}\nRun vapi init to write the new URLs to ${path}.`,
+      `${formatLegacyRegistryRewrites(migrated.changes)}\nRun vapi setup to write the new URLs to ${path}.`,
     );
   }
   const baseRpcUrl = source.BASE_RPC_URL?.trim();

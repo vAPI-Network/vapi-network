@@ -196,6 +196,7 @@ vapi accounts caps <name>
 vapi accounts distribute <amount> --from <account>
 vapi accounts distribute --resume <id>
 
+# Older names of the account commands, still accepted
 vapi wallet create <name>
 vapi wallet add <name>
 vapi wallet import <name>

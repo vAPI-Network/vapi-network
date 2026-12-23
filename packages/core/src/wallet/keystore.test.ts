@@ -150,7 +150,7 @@ describe("keystore export", () => {
     await expect(exportKeystoreKeys("wrong-passphrase", path)).rejects.toThrow(KeystoreError);
     await expect(
       exportKeystoreKeys("export-passphrase", join(directory, "absent.json")),
-    ).rejects.toThrow(/Run vapi init/);
+    ).rejects.toThrow(/Run vapi setup/);
   });
 
   it("reads the stored address without the passphrase", async () => {

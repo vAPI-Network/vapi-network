@@ -137,7 +137,7 @@ const cases: LockCase[] = [
           await writeFile(wallets.registryPath, JSON.stringify({ version: 1, wallets: {} }));
           return await wallets.setLink("main", link);
         },
-        expectedError: new KeystoreError("No wallet yet. Run vapi init."),
+        expectedError: new KeystoreError("No wallet yet. Run vapi setup."),
       };
     },
   },

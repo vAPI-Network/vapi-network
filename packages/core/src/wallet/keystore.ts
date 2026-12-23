@@ -557,7 +557,7 @@ async function readStoredKeystore(path: string): Promise<AnyVapiKeystore> {
     raw = await readFile(path, "utf8");
   } catch (error) {
     if (isMissingFile(error)) {
-      throw new KeystoreError(`No vAPI keystore found at ${path}. Run vapi init.`);
+      throw new KeystoreError(`No vAPI keystore found at ${path}. Run vapi setup.`);
     }
     throw error;
   }
@@ -566,7 +566,7 @@ async function readStoredKeystore(path: string): Promise<AnyVapiKeystore> {
 
 /**
  * The stored address, read without the passphrase. Only the encrypted key
- * material needs the passphrase, so `vapi init` can name the wallet it refuses
+ * material needs the passphrase, so `vapi setup` can name the wallet it refuses
  * to replace. Returns undefined for a missing or unreadable keystore.
  */
 export async function readKeystoreAddress(

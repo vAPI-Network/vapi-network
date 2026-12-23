@@ -443,7 +443,7 @@ export class WalletStore {
     const requested = selection.name?.trim() || environment.VAPI_WALLET?.trim() || undefined;
     const name = requested ?? this.registry.default;
     if (name === undefined) {
-      throw new KeystoreError("No wallet yet. Run vapi init.");
+      throw new KeystoreError("No wallet yet. Run vapi setup.");
     }
     assertWalletName(name);
     const entry = this.entry(name);
@@ -1765,7 +1765,7 @@ export function assertWalletName(value: string): WalletName {
 }
 
 function unknownWalletMessage(name: string, names: readonly string[]): string {
-  if (names.length === 0) return "No wallet yet. Run vapi init.";
+  if (names.length === 0) return "No wallet yet. Run vapi setup.";
   return `No wallet named ${name}. This machine has: ${[...names].sort().join(", ")}.`;
 }
 

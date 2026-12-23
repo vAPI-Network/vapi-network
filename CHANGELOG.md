@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Fixed
+
+- Messages that point to the first-run command name `vapi setup`, for example `No wallet yet. Run vapi setup.` They named `vapi init`, the earlier name, which still works and prints a notice. The CLI README, the configuration and SDK guides and the direct-URL example use the current command names too.
+
 ## 0.22.2 - 2026-12-21
 
 The CLI, SDK and local MCP server refuse a payment the account cannot cover before signing, and open task searches return complete pages.
