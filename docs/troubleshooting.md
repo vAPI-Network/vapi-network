@@ -47,7 +47,7 @@ vapi sweep <your-address> --asset eth
 
 ## Report a bug
 
-`vapi report "<what happened>"` writes a report file and prints a prefilled GitHub issue link. The report holds the message, the client version, OS and Node information and the newest five receipt ids. Addresses are included only with `--include-addresses`, and nothing is uploaded unless you add `--send`.
+`vapi report "<what happened>"` writes a local report file. `--send` sends the report privately to vAPI, and the GitHub link opens a public issue with the message in its title. The report holds the message, the client version, OS and Node information and the newest five receipt ids. Addresses are included only with `--include-addresses`.
 
 Never paste a recovery phrase, a private key, a vault password or a Router key into an issue. Questions about an account, points or a quest are answered on [Discord](https://discord.gg/vapinetwork) and [Telegram](https://t.me/vapinetwork), because maintainers cannot look up an account from a public issue.
 

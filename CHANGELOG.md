@@ -12,6 +12,14 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Fixed
+
+- `vapi report --send`, `vapi task fund` and local `tasks.fund` honor `allowPrivateNetwork` when uploading a report or funding Tasks escrow with x402. Previously, a proxy DNS answer could block those requests even with the setting enabled.
+- Local MCP `docs.search` and `docs.read`, and the SDK's documentation, Router and linked-account requests now use the configured network policy. Previously, their fallback transport still blocked private DNS answers.
+- `vapi pay` and `vapi agent run` use `allowPrivateNetwork` for linked-account requests during automatic balance ceiling sweeps. `vapi pay` also uses it for the agent-link check. Previously, those background requests could fail behind a proxy.
+- `vapi report --send` and local `support.report` refuse messages over 2,000 characters after trimming, before writing or uploading the report. Previously, the client could save the file and only discover the limit from an HTTP 400 response.
+- `vapi report` labels the GitHub link as public and explains that the message goes in the issue title. With `--send`, it reports whether vAPI accepted the private upload, including the HTTP status on refusal.
+
 ## 0.22.2 - 2026-12-21
 
 The CLI, SDK and local MCP server refuse a payment the account cannot cover before signing, and open task searches return complete pages.

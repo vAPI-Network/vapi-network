@@ -162,7 +162,7 @@ export async function buildAgentRunDeps(input: {
           config,
           signal,
           resolveParent: swarmParentResolver(target.store.home),
-          ...(dependencies.fetchImpl === undefined ? {} : { fetchImpl: dependencies.fetchImpl }),
+          fetchImpl: commandFetch(dependencies, config),
           ...(dependencies.ceiling?.balanceReader === undefined
             ? {}
             : { balanceReader: dependencies.ceiling.balanceReader }),
