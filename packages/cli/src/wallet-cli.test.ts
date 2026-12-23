@@ -226,7 +226,10 @@ describe("vapi accounts use, rename and caps", () => {
     expect(
       await runCli(["balance", "--json"], balance.io, { ...AGENT, fetchImpl: zeroBalanceRpc() }),
     ).toBe(0);
-    expect((JSON.parse(balance.stdout[0]!) as { wallet: string }).wallet).toBe("agent");
+    expect(JSON.parse(balance.stdout[0]!)).toMatchObject({
+      wallet: "agent",
+      balances: [{ network: "eip155:8453", gasSymbol: "ETH", gasAtomic: "0", gas: "0" }],
+    });
   });
 
   it("renames a wallet and its receipts together", async () => {
@@ -909,6 +912,7 @@ describe("migration of a 0.2.5 home", () => {
     expect(JSON.parse(balance.stdout[0]!)).toMatchObject({
       wallet: "main",
       address: created.account.address,
+      balances: [{ network: "eip155:8453", gasSymbol: "ETH", gasAtomic: "0", gas: "0" }],
     });
   });
 });

@@ -295,7 +295,10 @@ describe("vapi vault", () => {
 
     const read = captureIo();
     expect(await runCli(["balance", "--json"], read.io, baseDependencies())).toBe(0);
-    expect(JSON.parse(read.stdout[0]!)).toMatchObject({ wallet: "main" });
+    expect(JSON.parse(read.stdout[0]!)).toMatchObject({
+      wallet: "main",
+      balances: [{ network: "eip155:8453", gasSymbol: "ETH", gasAtomic: "0", gas: "0" }],
+    });
   });
 
   it("prints vault status as one line", async () => {

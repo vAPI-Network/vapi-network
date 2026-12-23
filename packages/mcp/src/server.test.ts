@@ -1013,6 +1013,7 @@ describe("Agent Cash MCP marketplace tools", () => {
 
     const accounts = await server.callTool({ name: "wallet.accounts" });
     const balance = await server.callTool({ name: "wallet.balance" });
+    const alias = await server.callTool({ name: "wallet" });
 
     expect(accounts.structuredContent).toMatchObject({
       accounts: [
@@ -1025,12 +1026,21 @@ describe("Agent Cash MCP marketplace tools", () => {
         },
       ],
     });
+    expect(balance.isError).not.toBe(true);
     expect(balance.structuredContent).toMatchObject({
       balances: [
-        { network: "eip155:8453", usdcAtomic: "0" },
-        { network: SOLANA_MAINNET_CAIP2, usdcAtomic: "0" },
+        { network: "eip155:8453", usdcAtomic: "0", gasSymbol: "ETH", gasAtomic: "0", gas: "0" },
+        {
+          network: SOLANA_MAINNET_CAIP2,
+          usdcAtomic: "0",
+          gasSymbol: "SOL",
+          gasAtomic: "0",
+          gas: "0",
+        },
       ],
     });
+    expect(alias.isError).not.toBe(true);
+    expect(alias.structuredContent).toEqual(balance.structuredContent);
     await server.close();
   });
 

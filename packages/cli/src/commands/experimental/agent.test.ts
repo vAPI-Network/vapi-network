@@ -1694,6 +1694,9 @@ describe("vapi agent lifecycle", () => {
           name: "Base",
           usdcAtomic: "2500000",
           usdc: "2.5",
+          gasSymbol: "ETH",
+          gasAtomic: "0",
+          gas: "0",
         },
       ],
     }));
