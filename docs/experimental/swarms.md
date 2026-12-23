@@ -56,6 +56,8 @@ An account name and its recorded address identify one swarm account. Every new m
 
 Capital commands reconcile a sender's unfinished automatic ceiling sweep before planning or resuming another leg. Automatic sweeps perform the reciprocal check under the same sender lock. They reconcile signed movement legs when possible and skip with `unfinished_movement` while an authorization may still settle. The standalone `vapi sweep` command uses the same sender lock and refuses until the movement resumes or is safely cancelled.
 
+Scripts, CI and agent sessions can use standalone `vapi sweep` to return funds to the linked owner, with or without the owner's address. A different destination, including a treasury address when it differs from the linked owner's, needs a person in a terminal.
+
 The relay accepts at most 50 USDC per transfer by default. Funding and sweep amounts above that limit become several legs in one durable movement. A retry resumes the unfinished leg and skips every sent leg. Before calling the relay, each fresh transfer appends its signed authorization and strictly syncs the receipt ledger file and parent directory. Directory sync is skipped on Windows. If sync fails, no relay request is sent. A successful failed-row append releases the reservation once and reports that no money moved. If that append also fails, the transfer returns `unknown`, keeps its reservation and can be resumed. Terminal receipt sync remains best effort.
 
 The `even` strategy splits whole cents and gives every remainder cent to the first linked member. Recipient ceilings can reduce a member's executable leg without reallocating that blocked amount.

@@ -312,7 +312,7 @@ describe("CLI JSON output", () => {
       await runCli(
         ["sweep", "0x2222222222222222222222222222222222222222", "--network", ARC_MAINNET_CAIP2],
         captured.io,
-        { fetchImpl: sweepRpc(transaction) },
+        { ...HUMAN, fetchImpl: sweepRpc(transaction) },
       ),
     ).toBe(0);
 
@@ -1984,6 +1984,7 @@ describe("vapi sweep destinations", () => {
     const captured = captureIo();
     expect(
       await runCli(["sweep", explicit, "--asset", "eth", "--json"], captured.io, {
+        ...HUMAN,
         sweepNativeEth,
       }),
     ).toBe(0);
@@ -2001,7 +2002,10 @@ describe("vapi sweep destinations", () => {
     });
     const captured = captureIo();
     expect(
-      await runCli(["sweep", explicit, "--asset", "eth"], captured.io, { sweepNativeEth }),
+      await runCli(["sweep", explicit, "--asset", "eth"], captured.io, {
+        ...HUMAN,
+        sweepNativeEth,
+      }),
     ).toBe(1);
     expect(captured.stderr).toEqual(["ETH balance too small"]);
   });
@@ -2034,7 +2038,7 @@ describe("vapi sweep destinations", () => {
     const sweepBack = successfulSweep();
     const captured = captureIo();
 
-    expect(await runCli(["sweep", explicit], captured.io, { sweepBack })).toBe(0);
+    expect(await runCli(["sweep", explicit], captured.io, { ...HUMAN, sweepBack })).toBe(0);
 
     expect(sweepBack.mock.calls[0]![0]).toMatchObject({ destination: explicit });
     expect(captured.stdout.join("\n")).not.toContain("your owner wallet");
@@ -2106,6 +2110,7 @@ describe("vapi sweep destinations", () => {
 
       expect(
         await runCli(["sweep", explicit, "--asset", asset], captured.io, {
+          ...HUMAN,
           sweepBack,
           sweepNativeEth,
         }),
@@ -2125,6 +2130,7 @@ describe("vapi sweep destinations", () => {
 
     expect(
       await runCli(["sweep", explicit, "--network", BASE_MAINNET_CAIP2], captured.io, {
+        ...HUMAN,
         sweepBack: failingGasSweep(),
       }),
     ).toBe(1);
@@ -2140,6 +2146,7 @@ describe("vapi sweep destinations", () => {
 
     expect(
       await runCli(["sweep", explicit, "--network", BASE_MAINNET_CAIP2, "--json"], captured.io, {
+        ...HUMAN,
         sweepBack: failingGasSweep(),
       }),
     ).toBe(1);
@@ -2170,7 +2177,7 @@ describe("vapi sweep destinations", () => {
       },
     );
 
-    expect(await runCli(["sweep", explicit], captured.io, { sweepBack })).toBe(1);
+    expect(await runCli(["sweep", explicit], captured.io, { ...HUMAN, sweepBack })).toBe(1);
 
     expect(captured.stderr).toEqual([friendlySweepGasMessage(address)]);
   });

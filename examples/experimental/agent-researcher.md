@@ -55,6 +55,6 @@ wallet on disk.
 
 ```bash
 vapi agent pause researcher
-vapi sweep 0xYOUR_OWNER_ADDRESS --account researcher
+vapi sweep --account researcher
 vapi agent revoke researcher
 ```
