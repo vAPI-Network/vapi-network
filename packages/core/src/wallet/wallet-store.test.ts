@@ -333,6 +333,80 @@ describe("account registration", () => {
     SLOW,
   );
 
+  it(
+    "skips a busy legacy account and lets a different account save",
+    async () => {
+      const { home } = await legacyHome({ spendCaps });
+      const unresolved = { resolvePassphrase: async () => undefined };
+      const store = await openStore(home, unresolved);
+      await store.create("other");
+      const holder = await holdInChild(
+        home,
+        import.meta.dirname,
+        `
+      import {once} from "node:events";
+      import {withFileLock} from "../atomic-file.ts";
+      await withFileLock(".account-main.lock",async()=>{
+        const done=once(process,"disconnect");process.send("ready");await done;
+      });
+    `,
+      );
+      try {
+        const reopened = await openStore(home);
+        await reopened.setLabel("other", "still available");
+        expect(await reopened.hasVaultAccount("main")).toBe(false);
+      } finally {
+        await holder.release();
+      }
+      const migrated = await openStore(home);
+      expect(migrated.entry("other")?.label).toBe("still available");
+      expect(migrated.entry("main")?.spendCaps).toEqual(spendCaps);
+      expect(await migrated.hasVaultAccount("main")).toBe(true);
+    },
+    SLOW,
+  );
+
+  it.each([false, true])(
+    "discards an intent interrupted before saving a key (bound: %s)",
+    async (bound) => {
+      const home = await makeHome();
+      const store = await openStore(home);
+      const { entry } = await store.create("main", { phrase: TEST_PHRASE });
+      await writeFile(
+        pending(home),
+        JSON.stringify({
+          name: "agent",
+          operation: "import",
+          entry,
+          ...(bound ? { address: LEGACY_ADDRESS, vaultCreatedAt: entry.createdAt } : {}),
+        }),
+      );
+      expect((await openStore(home)).names()).toEqual(["main"]);
+      await expect(stat(pending(home))).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
+
+  it(
+    "keeps the original trash on a locked vault restore",
+    async () => {
+      const home = await makeHome();
+      const store = await openStore(home);
+      await store.create("main", { phrase: TEST_PHRASE });
+      await store.create("agent", options);
+      const removed = await store.remove("agent", { force: true });
+      await protectVault({
+        path: join(home, "vault.json"),
+        secrets: secretsFor(home),
+        password: "test",
+      });
+      const locked = await openStore(home, { env: {} });
+      await expect(locked.restore("agent")).rejects.toThrow(VAULT_LOCKED_MESSAGE);
+      expect(await locked.listTrash()).toEqual([removed]);
+      await expect(stat(pending(home))).rejects.toMatchObject({ code: "ENOENT" });
+    },
+    SLOW,
+  );
+
   it("isolates a damaged record across starts without defaulting the affected account", async () => {
     const home = await makeHome();
     const store = await openStore(home);

@@ -354,7 +354,7 @@ export class WalletStore {
     for (const name of await legacyKeystoreNames(home)) {
       if (await pathExists(store.pendingPath(name))) continue;
       try {
-        await withAccountMutationLocks(home, [name], "your vapi command", async () => {
+        await store.tryStartupLock(name, async () => {
           if (await pathExists(store.pendingPath(name))) return;
           await store.withVault({ create: true }, async ({ vault }) => {
             const migration = await migrateKeystores({
@@ -1430,7 +1430,7 @@ export class WalletStore {
     const path = this.pendingPath(name);
     if (await pathExists(path)) {
       throw new KeystoreError(
-        `Account ${name} has an unfinished change. Check ${path} before retrying.`,
+        `Account ${name} has an unfinished change. Run vapi accounts list to finish it. If it persists, check ${path}.`,
       );
     }
   }
@@ -1541,21 +1541,23 @@ export class WalletStore {
       if (!this.has(account.name)) candidates.add(assertWalletName(account.name));
     }
     for (const name of candidates) {
-      // A concurrent registration owns its own publication. Opening another
-      // account need not wait for that registration's prompt.
-      try {
-        await withFileLock(
-          join(this.home, `.account-${name}.lock`),
-          async () => {
-            await this.recoverAccount(name);
-          },
-          { timeoutMs: 100 },
-        );
-      } catch (error) {
-        if (!(error instanceof FileLockedError)) throw error;
-      }
+      await this.tryStartupLock(name, () => this.recoverAccount(name));
     }
     if (candidates.size) await this.reload();
+  }
+
+  // A slow prompt or a fresh lock left by a crash should delay only that
+  // account. Never suppress errors from the migration or recovery itself.
+  private async tryStartupLock(name: WalletName, operation: () => Promise<void>): Promise<void> {
+    const lockedMessage = `Account ${name} is busy during startup.`;
+    try {
+      await withFileLock(join(this.home, `.account-${name}.lock`), operation, {
+        timeoutMs: 100,
+        lockedMessage,
+      });
+    } catch (error) {
+      if (!(error instanceof FileLockedError && error.message === lockedMessage)) throw error;
+    }
   }
 
   // Called under the account lock, including after legacy migration. Always
