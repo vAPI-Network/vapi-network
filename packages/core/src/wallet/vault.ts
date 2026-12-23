@@ -73,10 +73,16 @@ export type VaultOptions = {
   now?: () => Date;
 };
 
+type BeforeAdd = (account: VaultAccount) => Promise<void>;
+
 export interface Vault {
   accounts(): VaultAccount[];
-  deriveAccount(name: string): Promise<VaultAccount>;
-  importAccount(name: string, privateKey: `0x${string}`): Promise<VaultAccount>;
+  deriveAccount(name: string, beforeAdd?: BeforeAdd): Promise<VaultAccount>;
+  importAccount(
+    name: string,
+    privateKey: `0x${string}`,
+    beforeAdd?: BeforeAdd,
+  ): Promise<VaultAccount>;
   removeAccount(name: string): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   signer(name: string): Promise<VapiPaymentAccount>;
@@ -159,7 +165,7 @@ class DeviceVault implements Vault {
     return this.file.accounts.map(copyAccount);
   }
 
-  async deriveAccount(name: string): Promise<VaultAccount> {
+  async deriveAccount(name: string, beforeAdd?: BeforeAdd): Promise<VaultAccount> {
     try {
       return await this.update(async (file) => {
         assertAvailableName(file, name);
@@ -183,6 +189,7 @@ class DeviceVault implements Vault {
           address,
           createdAt: this.now().toISOString(),
         };
+        await beforeAdd?.(copyAccount(account));
         file.accounts.push(account);
         file.nextDerivedIndex = index + 1;
         return copyAccount(account);
@@ -192,7 +199,11 @@ class DeviceVault implements Vault {
     }
   }
 
-  async importAccount(name: string, privateKey: `0x${string}`): Promise<VaultAccount> {
+  async importAccount(
+    name: string,
+    privateKey: `0x${string}`,
+    beforeAdd?: BeforeAdd,
+  ): Promise<VaultAccount> {
     try {
       return await this.update(async (file) => {
         assertAvailableName(file, name);
@@ -219,6 +230,7 @@ class DeviceVault implements Vault {
         } finally {
           plaintext.fill(0);
         }
+        await beforeAdd?.(copyAccount(account));
         file.accounts.push(account);
         return copyAccount(account);
       });

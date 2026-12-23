@@ -340,6 +340,8 @@ vapi sweep --asset eth
 
 The `vapi accounts` family lists accounts, derives new accounts, imports keys, changes names, selects the default, removes accounts, restores removed accounts, and sets caps. Imported keys are not in the recovery phrase, so back up an imported key separately.
 
+If a command stops while adding, importing or restoring an account, run `vapi accounts list` again. After an abrupt stop, the account may stay busy for up to two minutes. If it is missing, wait that long and try again. The client checks the key against the saved account settings in `wallets/.pending/` and finishes registration with the original limits. The record contains no keys or recovery phrase. Keep it until registration finishes. If the record is damaged, other accounts remain available. Restore the record from a trusted copy before retrying that account.
+
 A trusted device is one the owner approved by selecting the trust checkbox on the consent page and setting an allowance. On that device, `vapi login`, `vapi accounts add`, and the MCP tool `accounts.add` link a new account without another approval when the request stays within the trusted scopes and allowance. Any other device receives the link code and waits for the owner to approve it.
 
 MCP uses `accounts.add` to create an account and `accounts.caps` to change caps. A chat can lower spend caps and the ceiling. Only the terminal can raise them or turn the ceiling off.

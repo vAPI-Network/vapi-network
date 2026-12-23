@@ -260,12 +260,12 @@ describe("swarm setup", () => {
     using open = vi.spyOn(vaultModule, "openVault").mockImplementation(async (args) => {
       const vault = await openVault(args);
       const derive = vault.deriveAccount.bind(vault);
-      vi.spyOn(vault, "deriveAccount").mockImplementation(async (name) => {
+      vi.spyOn(vault, "deriveAccount").mockImplementation(async (name, ...args) => {
         if (name === "team-lead-1") {
           treasuryApproved.resolve();
           await treasurySaved.promise;
         }
-        return await derive(name);
+        return await derive(name, ...args);
       });
       return vault;
     });

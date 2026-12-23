@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
+import { holdInChild } from "../child-process.fixture.js";
 import { readAuditLog } from "../audit.js";
 import { __setAtomicFileTestHooks } from "../atomic-file.js";
 import { withAccountMovementLock } from "../pay/account-movement-lock.js";
@@ -130,6 +131,320 @@ async function makeHome(): Promise<string> {
   temporaryDirectories.push(directory);
   return directory;
 }
+
+function holdRegistry(home: string) {
+  return holdInChild(
+    home,
+    import.meta.dirname,
+    `
+    import { once } from "node:events";
+    import { withFileLock } from "../atomic-file.ts";
+    await withFileLock("wallets.json.lock", async () => {
+      const done = once(process, "disconnect");
+      process.send("locked");
+      await done;
+    }, { legacyStaleAfterMs: 30000 });
+  `,
+  );
+}
+
+describe("account registration", () => {
+  const spendCaps = { perCallAtomic: "1", perDayAtomic: "2" };
+  const options = { spendCaps, label: "strict" };
+  const pending = (home: string) => join(home, "wallets", ".pending", "agent.json");
+
+  it.each(["create", "import", "restore"] as const)(
+    "%s waits for the registry before touching the key or trash",
+    async (operation) => {
+      const home = await makeHome();
+      const store = await openStore(home);
+      await store.create("main", { phrase: TEST_PHRASE });
+      if (operation === "restore") {
+        await store.create("agent", options);
+        await store.remove("agent", { force: true });
+      }
+      const vault = join(home, "vault.json");
+      const before = await readFile(vault, "utf8");
+      const trash = await store.listTrash();
+      const holder = await holdRegistry(home);
+      try {
+        const changes = {
+          create: () => store.create("agent", options),
+          import: () => store.importKey("agent", PRIVATE_KEY, options),
+          restore: () => store.restore("agent"),
+        };
+        await expect(changes[operation]()).rejects.toThrow("wallet registry lock");
+        expect((await readFile(vault, "utf8")) === before).toBe(true);
+        expect(await store.listTrash()).toEqual(trash);
+        await expect(stat(pending(home))).rejects.toMatchObject({ code: "ENOENT" });
+      } finally {
+        await holder.release();
+      }
+      expect((await openStore(home)).names()).toEqual(["main"]);
+    },
+    15_000,
+  );
+
+  it.each(["create", "import", "restore"] as const)(
+    "replays %s after another process blocks publication, preserving limits and unrelated updates",
+    async (operation) => {
+      const home = await makeHome();
+      const store = await openStore(home);
+      await store.create("main", { phrase: TEST_PHRASE });
+      if (operation === "restore") {
+        await store.create("agent", options);
+        await store.setCeiling("agent", 9n);
+        await store.remove("agent", { force: true });
+      }
+      const other = await openStore(home);
+      let holder: Awaited<ReturnType<typeof holdRegistry>> | undefined;
+      __setAtomicFileTestHooks({
+        beforeLockAttempt: async (path) => {
+          if (
+            path !== store.registryPath + ".lock" ||
+            holder ||
+            !(await store.hasVaultAccount("agent"))
+          )
+            return;
+          __setAtomicFileTestHooks(undefined);
+          await other.setLabel("main", "saved during registration");
+          holder = await holdRegistry(home);
+        },
+      });
+      const changes = {
+        create: () => store.create("agent", options),
+        import: () => store.importKey("agent", PRIVATE_KEY, options),
+        restore: () => store.restore("agent"),
+      };
+      try {
+        await expect(changes[operation]()).rejects.toThrow(/next vapi command/iu);
+        expect(holder).toBeDefined();
+        const raw = await readFile(pending(home), "utf8");
+        expect(raw).not.toContain(PRIVATE_KEY.slice(2));
+        expect(raw).not.toContain(TEST_PHRASE);
+        expect(raw).not.toContain('"key"');
+        expect(JSON.parse(raw)).toMatchObject({ operation, name: "agent", entry: options });
+        expect(await fileMode(pending(home))).toBe(0o600);
+      } finally {
+        await holder?.release();
+      }
+      const reopened = await openStore(home);
+      expect(reopened.entry("main")?.label).toBe("saved during registration");
+      expect(reopened.defaultName).toBe("main");
+      expect(reopened.entry("agent")).toMatchObject(options);
+      if (operation === "restore") expect(reopened.entry("agent")?.ceilingAtomic).toBe("9");
+      expect(await reopened.listTrash()).toEqual([]);
+      expect((await reopened.unlock("agent", "")).address).toBe(
+        await reopened.readAddress("agent"),
+      );
+      expect((await readAuditLog(home)).some((line) => line.event === "wallet." + operation)).toBe(
+        true,
+      );
+      await expect(stat(pending(home))).rejects.toMatchObject({ code: "ENOENT" });
+    },
+    15_000,
+  );
+
+  it(
+    "keeps configured caps when the single-keystore migration is interrupted",
+    async () => {
+      const { home, paths } = await legacyHome({ spendCaps });
+      const registry = join(home, "wallets.json.lock");
+      let attempts = 0;
+      __setAtomicFileTestHooks({
+        beforeLockAttempt: (path) => {
+          if (path === registry && ++attempts === 2) throw new Error("interrupted");
+        },
+      });
+      await expect(openStore(home)).rejects.toThrow(/next vapi command/iu);
+      __setAtomicFileTestHooks(undefined);
+      await expect(stat(paths.keystore)).rejects.toMatchObject({ code: "ENOENT" });
+      const reopened = await openStore(home);
+      expect(reopened.entry("main")?.spendCaps).toEqual(spendCaps);
+      expect((await reopened.unlock("main", "")).address).toBe(LEGACY_ADDRESS);
+    },
+    SLOW,
+  );
+
+  it(
+    "does not lock the registry on normal starts with an unmigrated keystore",
+    async () => {
+      const { home } = await legacyHome({ spendCaps });
+      const unresolved = { resolvePassphrase: async () => undefined };
+      await openStore(home, unresolved);
+      const holder = await holdRegistry(home);
+      try {
+        const reopened = await openStore(home, unresolved);
+        expect(reopened.entry("main")?.spendCaps).toEqual(spendCaps);
+        expect(await reopened.hasVaultAccount("main")).toBe(false);
+      } finally {
+        await holder.release();
+      }
+    },
+    SLOW,
+  );
+
+  it("keeps an active registration private while opening and saving another account", async () => {
+    const home = await makeHome();
+    const store = await openStore(home);
+    await store.create("main", { phrase: TEST_PHRASE });
+    const holder = await holdInChild(
+      home,
+      import.meta.dirname,
+      `
+      import {once} from "node:events";
+      import {withFileLock,writeJsonAtomic} from "../atomic-file.ts";
+      await withFileLock(".account-agent.lock",async()=>{
+        await writeJsonAtomic("wallets/.pending/agent.json",{name:"agent",operation:"create",entry:{createdAt:new Date().toISOString(),spendCaps:{perCallAtomic:"1",perDayAtomic:"2"}}});
+        const done=once(process,"disconnect");process.send("ready");await done;
+      });
+    `,
+    );
+    try {
+      const reopened = await openStore(home);
+      await reopened.setLabel("main", "unblocked");
+      await expect(stat(pending(home))).resolves.toBeDefined();
+    } finally {
+      await holder.release();
+    }
+    expect((await openStore(home)).entry("main")?.label).toBe("unblocked");
+    await expect(stat(pending(home))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it(
+    "keeps an interrupted legacy restore and its limits together",
+    async () => {
+      const { home } = await legacyHome({ spendCaps });
+      const store = await openStore(home, { resolvePassphrase: async () => undefined });
+      await store.remove("main", { force: true, allowDefault: true });
+      let attempts = 0;
+      __setAtomicFileTestHooks({
+        beforeLockAttempt: (path) => {
+          if (path === store.registryPath + ".lock" && ++attempts === 2) throw new Error("blocked");
+        },
+      });
+      await expect(store.restore("main")).rejects.toThrow(/next vapi command/iu);
+      __setAtomicFileTestHooks(undefined);
+      const recovered = await openStore(home);
+      expect(recovered.entry("main")?.spendCaps).toEqual(spendCaps);
+      expect((await recovered.unlock("main", "")).address).toBe(LEGACY_ADDRESS);
+      expect(await recovered.listTrash()).toEqual([]);
+    },
+    SLOW,
+  );
+
+  it(
+    "skips a busy legacy account and lets a different account save",
+    async () => {
+      const { home } = await legacyHome({ spendCaps });
+      const unresolved = { resolvePassphrase: async () => undefined };
+      const store = await openStore(home, unresolved);
+      await store.create("other");
+      const holder = await holdInChild(
+        home,
+        import.meta.dirname,
+        `
+      import {once} from "node:events";
+      import {withFileLock} from "../atomic-file.ts";
+      await withFileLock(".account-main.lock",async()=>{
+        const done=once(process,"disconnect");process.send("ready");await done;
+      });
+    `,
+      );
+      try {
+        const reopened = await openStore(home);
+        await reopened.setLabel("other", "still available");
+        expect(await reopened.hasVaultAccount("main")).toBe(false);
+      } finally {
+        await holder.release();
+      }
+      const migrated = await openStore(home);
+      expect(migrated.entry("other")?.label).toBe("still available");
+      expect(migrated.entry("main")?.spendCaps).toEqual(spendCaps);
+      expect(await migrated.hasVaultAccount("main")).toBe(true);
+    },
+    SLOW,
+  );
+
+  it.each([false, true])(
+    "discards an intent interrupted before saving a key (bound: %s)",
+    async (bound) => {
+      const home = await makeHome();
+      const store = await openStore(home);
+      const { entry } = await store.create("main", { phrase: TEST_PHRASE });
+      await writeFile(
+        pending(home),
+        JSON.stringify({
+          name: "agent",
+          operation: "import",
+          entry,
+          ...(bound ? { address: LEGACY_ADDRESS, vaultCreatedAt: entry.createdAt } : {}),
+        }),
+      );
+      expect((await openStore(home)).names()).toEqual(["main"]);
+      await expect(stat(pending(home))).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
+
+  it(
+    "keeps the original trash on a locked vault restore",
+    async () => {
+      const home = await makeHome();
+      const store = await openStore(home);
+      await store.create("main", { phrase: TEST_PHRASE });
+      await store.create("agent", options);
+      const removed = await store.remove("agent", { force: true });
+      await protectVault({
+        path: join(home, "vault.json"),
+        secrets: secretsFor(home),
+        password: "test",
+      });
+      const locked = await openStore(home, { env: {} });
+      await expect(locked.restore("agent")).rejects.toThrow(VAULT_LOCKED_MESSAGE);
+      expect(await locked.listTrash()).toEqual([removed]);
+      await expect(stat(pending(home))).rejects.toMatchObject({ code: "ENOENT" });
+    },
+    SLOW,
+  );
+
+  it("isolates a damaged record across starts without defaulting the affected account", async () => {
+    const home = await makeHome();
+    const store = await openStore(home);
+    await store.create("main", { phrase: TEST_PHRASE });
+    const before = store.snapshot();
+    await store.create("agent", options);
+    await writeFile(store.registryPath, JSON.stringify(before));
+    await mkdir(join(home, "wallets", ".pending"), { recursive: true });
+    await writeFile(pending(home), "{");
+    for (let i = 0; i < 2; i++) {
+      const reopened = await openStore(home);
+      expect(reopened.names()).toEqual(["main"]);
+      await expect(reopened.create("agent")).rejects.toThrow(/agent.json/u);
+      expect(await readFile(pending(home), "utf8")).toBe("{");
+    }
+  });
+
+  it("does not reapply a completed intent over a later cap reduction", async () => {
+    const home = await makeHome();
+    const store = await openStore(home);
+    await store.create("agent", { phrase: TEST_PHRASE });
+    const account = (await readVaultFileUnlocked(join(home, "vault.json"))).accounts[0]!;
+    await mkdir(join(home, "wallets", ".pending"), { recursive: true });
+    await writeFile(
+      pending(home),
+      JSON.stringify({
+        name: "agent",
+        operation: "create",
+        entry: store.entry("agent"),
+        address: account.address,
+        vaultCreatedAt: account.createdAt,
+      }),
+    );
+    await store.setSpendCaps("agent", spendCaps);
+    expect((await openStore(home)).entry("agent")?.spendCaps).toEqual(spendCaps);
+    await expect(stat(pending(home))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});
 
 function pauseSigner() {
   const started = deferred();
