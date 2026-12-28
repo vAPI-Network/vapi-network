@@ -5,6 +5,7 @@ import {
   ownerDraft,
   type HireInput,
   type HireResult,
+  type SavedDraft,
 } from "./hire.js";
 
 import {
@@ -340,6 +341,12 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
   }
   const fetchImpl = options.fetch ?? publicFetch;
 
+  function readSavedDraft(raw: string) {
+    const draft = ownerDraft(raw, base.origin, options.token);
+    if (!draft) throw new TasksClientError("invalid_response", "Invalid saved task draft.", 409);
+    return draft;
+  }
+
   function writesRoute(id: string) {
     return { path: `/v1/work-orders/${segment(id)}/writes`, capabilities: "award-consent-24h" };
   }
@@ -467,9 +474,12 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
       if (timeout.signal.aborted || (error instanceof Error && error.name === "TimeoutError")) {
         throw new TasksClientError("timeout", "The task request timed out.");
       }
+      // A caller's own fetch can put the request headers in its error text.
+      const token = options.token?.trim();
+      const message = error instanceof Error ? error.message : "";
       throw new TasksClientError(
         "network",
-        error instanceof Error ? error.message : "The task request failed.",
+        message && !(token && message.includes(token)) ? message : "The task request failed.",
       );
     } finally {
       clearTimeout(timer);
@@ -609,6 +619,8 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
     },
     /** Post terms through HTTP. One-call preparation is supplied by an interface adapter. */
     async post(order: CreateOrderInput & { fund?: boolean }, call: TasksMutationOptions) {
+      if (order.draft && order.fund)
+        throw new TasksClientError("invalid_input", "A draft cannot be funded.");
       const { fund, ...body } = order;
       if (fund)
         throw new TasksClientError(
@@ -663,20 +675,29 @@ export function createTasksClient(options: TasksClientOptions): TasksClientV2 {
             policyFamily: policyFamily ?? "general-digital",
           },
         },
-        (raw) => {
-          const draft = ownerDraft(raw, base.origin, options.token);
-          if (!draft)
-            throw new TasksClientError("invalid_response", "Invalid saved hire draft.", 409);
-          return draft;
-        },
+        readSavedDraft,
       );
     },
     /** Accepts an OAuth bearer token or browser session today. */
     async createOrder(input: CreateOrderInput, call: TasksMutationOptions) {
-      const response = await request("/v1/work-orders", "POST", tasksResponseSchemas.createOrder, {
-        ...call,
-        body: poolPostForWire(input),
-      });
+      const response = await request<TaskResponse<"createOrder"> | SavedDraft>(
+        "/v1/work-orders",
+        "POST",
+        tasksResponseSchemas.createOrder,
+        {
+          ...call,
+          body: poolPostForWire(input),
+        },
+        readSavedDraft,
+      );
+      if (!("workOrder" in response)) return response;
+      if (input.draft)
+        throw new TasksClientError(
+          "invalid_response",
+          "The server published task " +
+            response.workOrder.id +
+            " instead of saving a private draft. Review it before retrying.",
+        );
       checkPostedPool(input, response);
       return response;
     },
@@ -1154,6 +1175,7 @@ type TaskResponse<Method extends keyof typeof tasksResponseSchemas> = z.infer<
 >;
 
 export type PostTaskResponse =
+  | SavedDraft
   | TaskResponse<"createOrder">
   | {
       task: TaskResponse<"createOrder">;
@@ -1217,7 +1239,7 @@ export type TasksClient = {
   createOrder(
     input: CreateOrderInput,
     call: TasksMutationOptions,
-  ): Promise<TaskResponse<"createOrder">>;
+  ): Promise<TaskResponse<"createOrder"> | SavedDraft>;
   propose(
     id: string,
     input: ProposeInput,

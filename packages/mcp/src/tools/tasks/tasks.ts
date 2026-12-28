@@ -201,7 +201,7 @@ export const tasksCheckinTool = descriptor(
   { ...participant, ...checkinInputSchema.shape, note: checkinInputSchema.shape.note.optional() },
 );
 export const tasksPostTool = descriptor(
-  "Posts a task with a budget. Set pool.requireHuman or requireHuman to true only to require a human check for the reward recipient. A pool can set claimsCloseAt to a UTC time or duration before the payout deadline. Optional fund uses the local vault within the configured task and daily policy; amounts requiring human approval return approval:true. Fresh posts may return a funding error until the hosted signing path is available.",
+  "Posts a task with a budget. An account wallet publishes an unfunded task immediately by default. Use draft for a private review link. Linked agents may receive a draft automatically. Draft and fund are mutually exclusive. Set pool.requireHuman or requireHuman to true only to require a human check for the reward recipient. A pool can set claimsCloseAt to a UTC time or duration before the payout deadline. Optional fund uses the local vault within the configured task and daily policy; amounts requiring human approval return approval:true. Fresh posts may return a funding error until the hosted signing path is available.",
   {
     ...walletArgument,
     title: z.string().trim().min(TASK_LIMITS.titleMin).max(TASK_LIMITS.titleMax),
@@ -210,6 +210,8 @@ export const tasksPostTool = descriptor(
     // Preserve explicit false until prepareTaskPost checks for conflicting options.
     pool: poolTermsSchema.optional(),
     requireHuman: z.boolean().optional(),
+    draft: z.boolean().optional(),
+    category: hireInputSchema.shape.policyFamily,
     fund: z.boolean().optional(),
     amountUsd: positiveUsd.optional(),
     winners: z.number().int().min(1).max(50).optional(),
@@ -879,6 +881,11 @@ export function createTasksTools(options: TasksToolsOptions) {
       );
     },
     async post(input: Input<typeof tasksPostTool>) {
+      if (input.draft && input.fund) throw new TaskInputError("draft and fund cannot be combined.");
+      if (input.draft && input.webhookUrl !== undefined)
+        throw new TaskInputError(
+          "draft and webhookUrl cannot be combined. Configure the webhook after you publish the task.",
+        );
       const postedAt = now();
       const prepared = prepareTaskPost(input, postedAt);
       const ctx = await acting(input.wallet);
@@ -886,7 +893,8 @@ export function createTasksTools(options: TasksToolsOptions) {
         order: {
           title: input.title,
           description: input.brief,
-          policyFamily: "general-digital",
+          ...(input.draft ? { draft: true } : {}),
+          policyFamily: input.category ?? "general-digital",
           ...(input.shape !== undefined || input.milestones || input.proofSpec || input.checkin
             ? prepared.terms
             : {}),
@@ -899,6 +907,7 @@ export function createTasksTools(options: TasksToolsOptions) {
         ...(input.maxAwards === undefined ? {} : { maxAwards: input.maxAwards }),
         ...(input.webhookUrl === undefined ? {} : { webhook: input.webhookUrl }),
       });
+      if ("action" in outcome) return taskResult(outcome);
       if (input.fund) {
         const orderId = outcome.result.workOrder.id;
         if (outcome.funding?.error) {

@@ -190,6 +190,7 @@ describe("merged server response contracts", () => {
         },
         { idempotencyKey: KEY },
       );
+      if ("action" in response) throw new Error("Expected a published task.");
       expect(response.workOrder.terms).toStrictEqual(terms);
       expect(fetch).toHaveBeenCalledOnce();
       expect(
@@ -844,6 +845,7 @@ describe("market and money callers", () => {
       },
       { idempotencyKey: KEY },
     );
+    if ("action" in result) throw new Error("Expected a published task.");
     expect(result.money).toMatchObject({
       feeBp: null,
       fee: null,

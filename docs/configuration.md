@@ -56,6 +56,8 @@ The raw file may also contain an `apiKey` fallback on platforms without an OS se
 
 The `device` field in `config.json` names the device sent with link requests, uses 1 to 32 lowercase letters, digits, or dashes, and is written from the hostname on first use.
 
+On a proxy-only machine, start Node.js 22.21 or later with `NODE_USE_ENV_PROXY=1` and `HTTPS_PROXY` set. If local DNS fails or returns no addresses, the proxy can resolve the built-in registry and Router HTTPS origins unless `NO_PROXY` bypasses the proxy for that host. TLS still verifies the destination hostname. A private address in any answer blocks the request. Custom origins still need local DNS.
+
 `allowPrivateNetwork` applies to every request the CLI makes to vAPI, including sign-in, Router, Tasks and cloud backup, as well as to discovery. A machine whose DNS answers with proxy addresses such as `198.18.0.0/15`, as behind a local proxy or a container egress gateway, needs it too; it turns the address check off for every destination, so only set it on a machine you trust.
 
 Edit the `config.json` the client generated. It already contains
@@ -146,6 +148,10 @@ If the retry returns a normal 402 quote, the usual spend-policy and payment flow
 continues. If the resource is free after sign-in, the result has
 `outcome: "signed_in"` and the local receipt records `amountAtomic: "0"`.
 
+## Unattended setup
+
+When you run `vapi setup` without a terminal or in an agent session, check the vault path it prints. The default is `~/.vapi/vault.json`. Set `VAPI_HOME` to a directory that survives a restart before setup. In a container, mount persistent storage there. Before funding, finish a backup. Run `vapi backup` yourself in a private terminal and store the recovery phrase securely, or complete `vapi backup --cloud`.
+
 ## Metrics and bug reports
 
 vAPI measures call and discovery health locally and uploads nothing. Receipts
@@ -169,3 +175,5 @@ prints that path plus a prefilled GitHub issue URL. Reports contain the message,
 client version, OS and Node information, and only the newest five receipt IDs.
 Wallet and payee addresses are included only with `--include-addresses`; amounts
 never are. Nothing is uploaded unless `--send` is explicit.
+
+When a private upload succeeds, keep the `reportId` if vAPI returns one. A failed upload prints the local file path. You can still read that file even if DNS failed.

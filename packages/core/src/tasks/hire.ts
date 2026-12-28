@@ -35,5 +35,5 @@ export function ownerDraft(raw: string, origin: string, token?: string) {
   if (url !== origin + "/orders/" + draftId) return;
   return { action: "draft_saved" as const, draftId, url };
 }
-export type HireResult =
-  z.output<typeof hiredOrderSchema> | NonNullable<ReturnType<typeof ownerDraft>>;
+export type SavedDraft = NonNullable<ReturnType<typeof ownerDraft>>;
+export type HireResult = z.output<typeof hiredOrderSchema> | SavedDraft;

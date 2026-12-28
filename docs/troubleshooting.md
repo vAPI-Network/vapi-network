@@ -18,7 +18,7 @@ The failures people report most often, with the cause and the fix. Check your ve
 | `The agent wallet signature was rejected.`                               | vAPI did not accept the sign-in message the agent account signed.                                              | Run `vapi login` again. If it repeats, report it with the client version.     |
 | `The owner denied the agent link.`                                       | The owner pressed deny on the link page.                                                                       | Run `vapi login` again and approve.                                           |
 
-Behind an egress proxy, run vapi with `NODE_USE_ENV_PROXY=1` (Node.js 22.21 or later), for example `NODE_USE_ENV_PROXY=1 vapi login`. Node.js then sends HTTPS requests through `HTTPS_PROXY`; without that variable it ignores the proxy, and the message says so. vapi still looks each host up on the machine before it connects, so `api.vapinetwork.ai` must resolve there even when the proxy carries the traffic.
+On a proxy-only machine, start Node.js 22.21 or later with `NODE_USE_ENV_PROXY=1` and `HTTPS_PROXY` set. If local DNS fails or returns no addresses, the proxy can resolve the built-in registry and Router HTTPS origins unless `NO_PROXY` bypasses the proxy for that host. TLS still verifies the destination hostname. A private address in any answer blocks the request. Custom origins still need local DNS.
 
 Some agent sandboxes send traffic through an egress proxy that refuses OAuth token requests. The message then carries an error code vAPI does not issue, such as `refresh_rejected`, often with HTTP 502. vAPI cannot change that proxy. Run `vapi login` on your own computer, or in a sandbox that allows requests to `api.vapinetwork.ai`.
 

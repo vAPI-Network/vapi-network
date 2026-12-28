@@ -2591,6 +2591,42 @@ describe("vapi task", () => {
     expect(result.value).toMatchObject({ error: { code: "task_not_found" } });
   });
 
+  it("rejects draft funding before reading the brief or making a request", async () => {
+    const { client, dependencies } = await fixture();
+    dependencies.readStdin = vi.fn();
+    const result = await invoke([...postArgs, "--draft", "--fund"], dependencies);
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({ ok: false, error: { code: "usage_error" } });
+    expect(JSON.stringify(result.value)).toMatch(/--draft.*--fund/u);
+    expect(dependencies.readStdin).not.toHaveBeenCalled();
+    expect(client.deployment).not.toHaveBeenCalled();
+  });
+  it.each([true, false])(
+    "returns a private draft from post with explicit draft %s",
+    async (explicit) => {
+      const { client, dependencies } = await fixture();
+      dependencies.readStdin = async () => BRIEF;
+      const saved = {
+        action: "draft_saved",
+        draftId: ID,
+        url: "https://tasks.example/orders/" + ID,
+      } as const;
+      client.createOrder = vi.fn(async () => saved);
+      const result = await invoke(
+        [...postArgs, "--category", "software-api", ...(explicit ? ["--draft"] : [])],
+        dependencies,
+      );
+      expect(result.code).toBe(0);
+      expect(result.value).toMatchObject(saved);
+      expect(client.createOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          policyFamily: "software-api",
+          ...(explicit ? { draft: true } : {}),
+        }),
+        expect.anything(),
+      );
+    },
+  );
   it("reports supported-only post input and no replay after a timeout", async () => {
     const { client, dependencies } = await fixture();
     dependencies.readStdin = async () => BRIEF;
@@ -5005,7 +5041,7 @@ describe("Tasks v2 terminal verbs", () => {
     const created = milestoneOrder();
     const client = fakeClient({
       post: vi.fn(async () => ({
-        task: taskResponse<"createOrder">(created),
+        task: created,
         funding: { kind: "eip712" as const },
       })),
       getOrder: vi.fn(async () => created),
@@ -5035,7 +5071,7 @@ describe("Tasks v2 terminal verbs", () => {
       await import("../../../../core/src/tasks/fixtures/tasks-v2.js");
     const client = fakeClient({
       post: vi.fn(async () => ({
-        task: taskResponse<"createOrder">(order()),
+        task: order(),
         funding: v2FundingUnavailable,
       })),
     });
@@ -5097,7 +5133,7 @@ describe("Tasks v2 terminal verbs", () => {
 describe("post-and-fund confirmation", () => {
   it("reserves the escrow amount before signing the returned intent and announces only hosted confirmation", async () => {
     const { readSpendLedger } = await import("@vapi-network/core");
-    const created = taskResponse<"createOrder">(milestoneOrder());
+    const created = milestoneOrder();
     const intent = {
       kind: "eip712" as const,
       operationId: "sig_recorded",
@@ -5145,7 +5181,7 @@ describe("post-and-fund confirmation", () => {
     expect(result.stdout).toContain("escrow funded");
   });
   it("preserves the created task when local funding fails", async () => {
-    const created = taskResponse<"createOrder">(milestoneOrder());
+    const created = milestoneOrder();
     const client = fakeClient({
       post: vi.fn(async () => ({ task: created, funding: { kind: "eip712" as const } })),
       getOrder: vi.fn(async () => milestoneOrder()),
@@ -5505,7 +5541,7 @@ function v2TestOperation(
 }
 
 it("passes the original post funding key and prepared operation through an approval refusal", async () => {
-  const created = taskResponse<"createOrder">(order());
+  const created = order();
   created.workOrder.terms = {
     shape: "task",
     milestones: [

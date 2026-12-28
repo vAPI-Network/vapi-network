@@ -2640,6 +2640,72 @@ describe("hiring a service package", () => {
     }
   });
 
+  it.each([true, false])("accepts a saved post with draft %s", async (explicit) => {
+    const { fetch, requests } = recordedFetch(json(draft, { status: 409 }));
+    const client = createTasksClient({ baseUrl, fetch, token: "agent-token" });
+    const input = {
+      title: "Build a page",
+      description: "Build a working page",
+      policyFamily: "software-api",
+      ...(explicit ? { draft: true } : {}),
+    } as const;
+    await expect(client.createOrder(input, call)).resolves.toEqual({
+      action: "draft_saved",
+      draftId: ID,
+      url: draft.url,
+    });
+    expect(await requests[0]!.json()).toEqual(input);
+  });
+  it("keeps the token out of a network error from a custom fetch", async () => {
+    const client = createTasksClient({
+      baseUrl,
+      token: "account-token",
+      fetch: async (_url, init) => {
+        const sent = new Headers(init?.headers).get("Authorization");
+        throw new Error(`failed with ${sent}`);
+      },
+    });
+    await expect(client.hire(selection, call)).rejects.toMatchObject({
+      code: "network",
+      message: "The task request failed.",
+    });
+  });
+  it("identifies a public order created despite draft", async () => {
+    const { fetch } = recordedFetch(json({ workOrder: privateOrder }));
+    const client = createTasksClient({ baseUrl, fetch });
+    await expect(
+      client.createOrder(
+        {
+          title: "Build a page",
+          description: "Build a working page",
+          policyFamily: "software-api",
+          draft: true,
+        },
+        call,
+      ),
+    ).rejects.toThrow(new RegExp(ID, "u"));
+  });
+
+  it("rejects an off-origin saved post without exposing the refusal", async () => {
+    const { fetch } = recordedFetch(
+      json(
+        { ...draft, url: "https://other.example/orders/" + ID, message: "private-token" },
+        { status: 409 },
+      ),
+    );
+    const client = createTasksClient({ baseUrl, fetch, token: "private-token" });
+    await expect(
+      client.createOrder(
+        {
+          title: "Build a page",
+          description: "Build a working page",
+          policyFamily: "software-api",
+          draft: true,
+        },
+        call,
+      ),
+    ).rejects.toMatchObject({ code: "invalid_response", message: "Invalid saved task draft." });
+  });
   it("recognizes only a validated owner draft and discards the raw hosted text", async () => {
     const { fetch } = recordedFetch(json({ ...draft, message: "agent-token" }, { status: 409 }));
     const client = createTasksClient({ baseUrl, fetch, token: "agent-token" });

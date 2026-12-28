@@ -34,6 +34,7 @@ export type {
   TaskUnlock,
 } from "./operation-support.js";
 
+import type { SavedDraft } from "./hire.js";
 import { checkPostedPool, poolPostForWire, viewNextAction } from "./v2.js";
 import { isAddressEqual, type Address } from "viem";
 import { z } from "zod";
@@ -131,19 +132,20 @@ export async function searchTasks(
     pinned: board.pinned && accepts(board.pinned) ? board.pinned : null,
   };
 }
-export async function postTask(
-  context: TaskOperationContext,
-  input: {
-    order: CreateOrderInput;
-    amount: bigint;
-    intake?: "proposals" | "submissions";
-    maxAwards?: number;
-    deadlineAt: string;
-    webhook?: string;
-    onFeeUnavailable?: () => void;
-    fund?: boolean;
-  },
-): Promise<{
+
+type PostTaskInput = {
+  category?: CreateOrderInput["policyFamily"];
+  draft?: boolean;
+  order: CreateOrderInput;
+  amount: bigint;
+  intake?: "proposals" | "submissions";
+  maxAwards?: number;
+  deadlineAt: string;
+  webhook?: string;
+  onFeeUnavailable?: () => void;
+  fund?: boolean;
+};
+type PostedTask = {
   result: CreateOrderResponse & { webhook?: Awaited<ReturnType<TasksClient["configureWebhook"]>> };
   money: TaskMoney;
   feeUnavailable: boolean;
@@ -151,8 +153,22 @@ export async function postTask(
   postingMovesMoney: false;
   fundingIdempotencyKey?: string;
   funding?: { error?: string; kind?: "eip712" | "transaction"; [key: string]: unknown };
-}> {
-  const order = poolPostForWire(input.order);
+};
+export async function postTask(
+  context: TaskOperationContext,
+  input: PostTaskInput,
+): Promise<PostedTask | (SavedDraft & { webhookConfigured?: false })> {
+  if ((input.draft || input.order.draft) && input.fund)
+    throw new TaskInputError("A draft cannot be funded.");
+  if ((input.draft || input.order.draft) && input.webhook !== undefined)
+    throw new TaskInputError(
+      "A draft cannot have a webhook. Configure the webhook after you publish the task.",
+    );
+  const order = poolPostForWire({
+    ...input.order,
+    ...(input.category === undefined ? {} : { policyFamily: input.category }),
+    ...(input.draft ? { draft: true } : {}),
+  });
   let deployment: Awaited<ReturnType<TasksClient["deployment"]>>;
   try {
     deployment = await context.client.deployment();
@@ -203,15 +219,25 @@ export async function postTask(
               amountBaseUnits: input.amount.toString(),
             },
             deadlineAt: input.deadlineAt,
-            ...input.order.market,
+            ...order.market,
           },
         },
         { idempotencyKey: postingKey },
       ),
     context,
   );
+  // A linked agent can get a draft it did not ask for. A draft has no webhook endpoint.
+  if (!("workOrder" in response) && !("task" in response))
+    return input.webhook === undefined ? response : { ...response, webhookConfigured: false };
   const result =
     "task" in response ? (response.task as CreateOrderResponse) : (response as CreateOrderResponse);
+  if (order.draft)
+    throw new TaskOperationError(
+      "invalid_response",
+      "The server published task " +
+        result.workOrder.id +
+        " instead of saving a private draft. Review it before retrying.",
+    );
   checkPostedPool(order, result);
   if (order.shape === "pool" && order.pool && context.pending)
     await context.pending.putPreparation(result.workOrder.id, POOL_HUMAN_CHECK, {

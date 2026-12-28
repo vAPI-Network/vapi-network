@@ -89,6 +89,27 @@ it.each([undefined, false])(
   },
 );
 
+it("keeps the local path and describes failed DNS in JSON", async () => {
+  await writeConfig(true);
+  post.mockRejectedValue(
+    Object.assign(new Error("secret"), { name: "NetworkGuardError", reason: "unresolved" }),
+  );
+  expect(await runCli(["report", "failed", "--send", "--json"], io, {})).toBe(1);
+  const { error } = JSON.parse(io.stdout.mock.calls[0]![0]);
+  expect(error).toContain("DNS lookup for registry.example failed");
+  expect(error).toContain(join(home, "reports", (await readdir(join(home, "reports")))[0]!));
+  expect(error).not.toContain("secret");
+});
+
+it.each([true, false])("returns the accepted report id with JSON %s", async (json) => {
+  await writeConfig(true);
+  const reportId = "d0c74ca4-447c-4206-91d1-b567da096902";
+  post.mockResolvedValue(Response.json({ ok: true, reportId }, { status: 202 }));
+  expect(await runCli(["report", "failed", "--send", ...(json ? ["--json"] : [])], io, {})).toBe(0);
+  const value = io.stdout.mock.calls[0]![0];
+  expect(json ? JSON.parse(value).reportId : value).toContain(reportId);
+});
+
 it("labels the public issue link and writes a local report without reading config", async () => {
   await writeFile(join(home, "config.json"), "invalid JSON");
 
@@ -102,12 +123,12 @@ it("labels the public issue link and writes a local report without reading confi
 it.each([
   [201, "Report sent to vAPI."],
   [400, "vAPI did not accept the report (HTTP 400)."],
-])("describes HTTP %s in human output without changing the exit code", async (status, notice) => {
+])("describes HTTP %s in human output with the upload exit code", async (status, notice) => {
   await writeConfig(true);
   post.mockResolvedValue(new Response(null, { status }));
 
-  expect(await runCli(["report", "payment failed", "--send"], io, {})).toBe(0);
-  expect(io.stdout.mock.calls[0]![0]).toContain(notice);
+  expect(await runCli(["report", "payment failed", "--send"], io, {})).toBe(status === 400 ? 1 : 0);
+  expect((status === 400 ? io.stderr : io.stdout).mock.calls[0]![0]).toContain(notice);
 });
 
 it("returns the upload length error in CLI JSON without writing or posting", async () => {

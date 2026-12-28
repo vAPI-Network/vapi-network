@@ -218,6 +218,10 @@ export async function postAndFund(
       deadlineAt: prepared.deadlineAt,
     },
   );
+  if ("action" in posted) {
+    console.log("Private task draft saved. Review it at " + posted.url);
+    return;
+  }
   const id = posted.result.workOrder.id;
   console.log(`Posted ${prepared.terms.shape} ${id}: ${posted.money.line}. No money moved yet.`);
   try {

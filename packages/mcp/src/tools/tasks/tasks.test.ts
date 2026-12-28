@@ -470,6 +470,83 @@ describe("public task questions tools", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it("returns a saved private post without funding", async () => {
+    const saved = { action: "draft_saved", draftId: ID, url: "https://tasks.example/orders/" + ID };
+    const createOrder = vi.fn(async () => saved);
+    const { server } = await watchServer({
+      client: {
+        deployment: async () => ({ configured: true, network: "eip155:8453", feeBp: 0 }),
+        createOrder,
+      } as unknown as TasksClient,
+      now: () => new Date(NOW),
+      randomUUID: () => ID,
+    });
+    const result = await server.callTool({
+      name: "tasks.post",
+      arguments: {
+        title: "Record a proof",
+        brief: "Submit working proof.",
+        deadline: "48h",
+        amountUsd: "100",
+        draft: true,
+        category: "software-api",
+      },
+    });
+    expect(result.structuredContent).toMatchObject(saved);
+    expect(createOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ draft: true, policyFamily: "software-api" }),
+      expect.anything(),
+    );
+  });
+  it.each([
+    [{ draft: true, fund: true }, "draft and fund"],
+    [{ draft: true, webhookUrl: "https://hooks.example/tasks" }, "draft and webhookUrl"],
+  ])("refuses a draft with %j before any request", async (options, message) => {
+    const client = { deployment: vi.fn(), createOrder: vi.fn(), post: vi.fn() };
+    const { server } = await watchServer({
+      client: client as unknown as TasksClient,
+      now: () => new Date(NOW),
+      randomUUID: () => ID,
+    });
+    const result = await server.callTool({
+      name: "tasks.post",
+      arguments: {
+        title: "Record a proof",
+        brief: "Submit working proof.",
+        deadline: "48h",
+        amountUsd: "100",
+        ...options,
+      },
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain(message);
+    for (const method of Object.values(client)) expect(method).not.toHaveBeenCalled();
+  });
+  it("says that a webhook was not configured on an automatic draft", async () => {
+    const saved = { action: "draft_saved", draftId: ID, url: "https://tasks.example/orders/" + ID };
+    const configureWebhook = vi.fn();
+    const { server } = await watchServer({
+      client: {
+        deployment: async () => ({ configured: true, network: "eip155:8453", feeBp: 0 }),
+        createOrder: async () => saved,
+        configureWebhook,
+      } as unknown as TasksClient,
+      now: () => new Date(NOW),
+      randomUUID: () => ID,
+    });
+    const result = await server.callTool({
+      name: "tasks.post",
+      arguments: {
+        title: "Record a proof",
+        brief: "Submit working proof.",
+        deadline: "48h",
+        amountUsd: "100",
+        webhookUrl: "https://hooks.example/tasks",
+      },
+    });
+    expect(result.structuredContent).toMatchObject({ ...saved, webhookConfigured: false });
+    expect(configureWebhook).not.toHaveBeenCalled();
+  });
   it.each([
     ["2026-10-09T12:00:00Z", "pool", true],
     ["24h", "pool", true],

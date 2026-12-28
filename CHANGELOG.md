@@ -12,6 +12,22 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Breaking
+
+- `createOrder`, `post` and `postTask` can return a saved draft (`action: "draft_saved"`) instead of a task. Check for `action` before you read `workOrder`, `task` or `result`. A linked agent's saved draft was an error before.
+- `vapi report --send` exits with code 1 when vAPI does not accept the report. The local file is kept.
+
+### Added
+
+- `vapi task post`, local `tasks.post` and the SDK accept a draft request (`--draft`, `draft`). The CLI and MCP tool also accept a category (`--category`, `category`), the same as hire. A draft cannot be funded or have a webhook. If a server publishes the task instead of saving a draft, the client reports an error with the task ID.
+
+### Fixed
+
+- On proxy-only machines the built-in registry and Router can use HTTPS proxy DNS when local lookup fails. DNS failures and blocked addresses have distinct messages.
+- Report uploads show the accepted report ID when available. Failed uploads show where to find the local file.
+- A network error from a custom `fetch` can no longer show the account token in a Tasks client message.
+- Unattended setup shows the vault path and explains how to keep it across restarts and back up before funding.
+
 ## 0.23.0 - 2026-12-23
 
 This release protects wallet limits during concurrent account changes and requires a person at a terminal to approve higher limits or sweep funds to a different address.

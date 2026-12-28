@@ -1,3 +1,10 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { build } from "esbuild";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -7,6 +14,69 @@ import {
   NetworkGuardError,
   type LookupFn,
 } from "./net-guard.js";
+
+it.skipIf(!process.allowedNodeEnvironmentFlags.has("--use-env-proxy"))(
+  "tunnels only unresolved built-in origins through the startup proxy",
+  async () => {
+    const { outputFiles } = await build({
+      entryPoints: [fileURLToPath(new URL("./fixtures/connect-proxy.mjs", import.meta.url))],
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      write: false,
+    });
+    const directory = await mkdtemp(join(tmpdir(), "guard-"));
+    try {
+      const script = join(directory, "proxy.mjs");
+      await writeFile(script, outputFiles[0]!.text);
+      const cert = join(directory, "cert.pem");
+      const key = join(directory, "key.pem");
+      const config = join(directory, "openssl.cnf");
+      await writeFile(
+        config,
+        "[req]\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\n[ext]\nsubjectAltName=DNS:api.vapinetwork.ai\n",
+      );
+      await promisify(execFile)("openssl", [
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-subj",
+        "/CN=api.vapinetwork.ai",
+        "-config",
+        config,
+        "-keyout",
+        key,
+        "-out",
+        cert,
+      ]);
+      const env = {
+        ...process.env,
+        NODE_EXTRA_CA_CERTS: cert,
+        NODE_USE_ENV_PROXY: "1",
+        HTTPS_PROXY: "http://localhost:12345",
+        https_proxy: "",
+        no_proxy: "",
+        NO_PROXY: "",
+      };
+      await promisify(execFile)(process.execPath, [script, key, cert], { env, timeout: 5000 });
+      for (const overrides of [
+        { NO_PROXY: ".vapinetwork.ai" },
+        { no_proxy: "*" },
+        { HTTPS_PROXY: "" },
+        { NODE_USE_ENV_PROXY: "0" },
+      ]) {
+        await promisify(execFile)(process.execPath, [script, key, cert], {
+          env: { ...env, ...overrides },
+          timeout: 5000,
+        });
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 const guardedOptions = { allowPrivateNetwork: false } as const;
 const guardMessage = /allowPrivateNetwork true/;
@@ -73,6 +143,18 @@ describe("vAPI public network guard", () => {
     );
   });
 
+  it("treats an empty DNS answer as unresolved", async () => {
+    await expect(
+      assertPublicUrl(new URL("https://example.com"), {
+        ...guardedOptions,
+        lookup: async () => [],
+      }),
+    ).rejects.toMatchObject({
+      reason: "unresolved",
+      message: expect.stringContaining("DNS lookup"),
+    });
+  });
+
   it("allows a public IP literal without resolving it", async () => {
     const lookup = vi.fn<LookupFn>();
 
@@ -120,7 +202,7 @@ describe("vAPI public network guard", () => {
         ...guardedOptions,
         lookup,
       }),
-    ).rejects.toThrow(guardMessage);
+    ).rejects.toThrow(/DNS lookup/u);
   });
 
   it.each([
@@ -236,7 +318,7 @@ describe("describeNetworkFailure", () => {
         NODE_USE_ENV_PROXY: "1",
       }),
     ).toBe(
-      "the DNS lookup for api.vapinetwork.ai failed. vapi looks api.vapinetwork.ai up on this machine before it uses the proxy in HTTPS_PROXY, so the name must resolve here too.",
+      "the DNS lookup for api.vapinetwork.ai failed. api.vapinetwork.ai must resolve on this machine: the proxy in HTTPS_PROXY is not used to look it up.",
     );
     // Node.js reads no ALL_PROXY, and HTTP_PROXY only for http: URLs.
     for (const env of [

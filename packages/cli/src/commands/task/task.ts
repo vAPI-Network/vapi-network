@@ -30,6 +30,7 @@ import {
   nextTaskEvents,
   parseUsdToBaseUnits,
   postTask,
+  hireInputSchema,
   POOL_OPEN_CHECKS,
   type PoolClaimsResponse,
   poolClaimsTask,
@@ -117,7 +118,7 @@ function taskUsage<S extends string, A extends string>(submit: S, award: A) {
   vapi task show <id> [--account <name>] [--json]
   vapi task pending [--account <name>] [--json]
   vapi task checkin <id> --status on-track|blocked|need-input [--note <text>] [--link <url>] [--account <name>] [--json]
-  vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--require-human] [--claims-close <duration|ISO>] [--fund] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
+  vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--require-human] [--claims-close <duration|ISO>] [--draft | --fund] [--category general-digital|software-api|research-data|design-content] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
   vapi task profile [--name <text>] [--bio <file|->] [--skill <text>...] [--language <name>...] [--location <text>] [--photo <path>|--remove-photo] [--account <name>] [--json]
   vapi task offer [<offerId>] [--title <text>] [--description <file|->] [--package <tier>:<usd>:<time>:<summary>...] [--category general-digital|software-api|research-data|design-content] [--skill <tag>...] [--pause|--resume] [--account <name>] [--json]
   vapi task hire <offerId> --package starter|standard|advanced --brief <file|-> [--title <text>] [--category general-digital|software-api|research-data|design-content] [--idempotency-key <uuid>] [--account <name>] [--json]
@@ -177,7 +178,7 @@ V1 dispute accepts a precomputed evidence hash. V2 dispute accepts --index with 
 Jury: ${TASK_V2_JURY_RULES} ${TASK_V2_REVIEWER_GUIDANCE} Jury open repeats while the case is Snapshotting.
 Vote --commit seals the salt in a local ballot under VAPI_HOME before vAPI sees the commitment; --reveal reads that ballot back by the onchain commitment, so reveal from the machine that committed. --to-worker is USDC base units and only for split.
 Watch requires an interval of at least 1s and a positive timeout. Auto-release uses the acting wallet's agent profile, or defaults, and releases only amounts strictly below the threshold.
-Posting without --fund moves no money. --fund applies task and daily caps before signing. Fund, post --fund, approve-bond, sign --action award-consent and award --worker need vAPI to report Tasks as available and stop before signing when it does not; a rerun of an operation that already signed something is resumed instead. Show or raise task limits with vapi accounts caps <name> [--max-per-task <usd>] [--approve-above <usd>].
+An account wallet publishes an unfunded task immediately by default. Use --draft to save a private link for review. Linked agents can receive a saved draft automatically. Posting without --fund moves no money. --fund applies task and daily caps before signing. Fund, post --fund, approve-bond, sign --action award-consent and award --worker need vAPI to report Tasks as available and stop before signing when it does not; a rerun of an operation that already signed something is resumed instead. Show or raise task limits with vapi accounts caps <name> [--max-per-task <usd>] [--approve-above <usd>].
 Claim with --claimant pays a stored pool claim as its verifier. Use --claim with the claimId from pool-claims to select the proof. Without --claimant it submits your own claim. Use --proof for HTTPS links, --file for uploads and --note for text, or use --proof-json for a ProofFill array with labels or other presets. Use --invite-code for an invite-only pool. Claim checks the pool's proof requirements and signs locally. Submitting a claim moves no money. vAPI admits one claim per owner account and per payout wallet. A linked agent claims for its owner, and the reward goes to the owner's wallet.
 --set, --file, --add, --remove and --clear replace the whole allowlist. Use --clear to empty it. --add and --remove read the current list before replacing it. Invite codes are bearer codes. Treat them as secrets.
 Base mainnet runs V2 only: the poster asks a worker with a pending offer to sign with award --worker <addr> --action request-consent, which moves no money (only a directly invited worker may sign without it); the worker runs sign --action award-consent, then the poster runs award --worker <addr> while the consent lasts, up to 24 hours and never past the award cutoff. propose sends an offer the poster can read. award <proposalId> and sign without --action are V1 only. Task reads require tasks:read and writes require tasks:write; write access includes reads.
@@ -309,6 +310,7 @@ async function taskCommandInner(
           ? [
               "--title",
               "--brief",
+              "--category",
               "--amount",
               "--deadline",
               "--claims-close",
@@ -354,7 +356,7 @@ async function taskCommandInner(
       ...(verb === "release" ? ["--finalize"] : []),
       ...(verb === "share" ? ["--public", "--private"] : []),
       ...(["milestone", "cancel", "award", "claim"].includes(verb!) ? ["--yes"] : []),
-      ...(verb === "post" ? ["--fund", "--yes", "--no-wait", "--require-human"] : []),
+      ...(verb === "post" ? ["--draft", "--fund", "--yes", "--no-wait", "--require-human"] : []),
       ...(verb === "submit" ? ["--withdraw"] : []),
       ...(["sign", "fund", "dispute", "counter-evidence"].includes(verb!) ? ["--yes"] : []),
       ...(["sign", "fund", "deliver", "release", "claim"].includes(verb!) ? ["--no-wait"] : []),
@@ -489,6 +491,17 @@ async function taskCommandInner(
     return;
   }
   if (verb === "post") {
+    if (parsed.has("--draft") && parsed.has("--fund"))
+      throw new UsageError("--draft and --fund cannot be combined.");
+    if (parsed.has("--draft") && parsed.one("--webhook") !== undefined)
+      throw new UsageError(
+        "--draft and --webhook cannot be combined. Configure the webhook after you publish the task.",
+      );
+    const category = hireInputSchema.shape.policyFamily.safeParse(parsed.one("--category"));
+    if (!category.success)
+      throw new UsageError(
+        "Invalid --category. Use --category general-digital|software-api|research-data|design-content.",
+      );
     const fundingTimeout = parsed.has("--fund") ? taskIndexTimeout(parsed, now) : undefined;
     const title = required(parsed, "--title"),
       briefPath = required(parsed, "--brief");
@@ -541,7 +554,8 @@ async function taskCommandInner(
     const input: CreateOrderInput = {
       title: title.trim(),
       description: brief.trim(),
-      policyFamily: "general-digital",
+      ...(parsed.has("--draft") ? { draft: true } : {}),
+      policyFamily: category.data ?? "general-digital",
       ...(parsed.one("--shape") !== undefined ||
       parsed.many("--milestone").length ||
       parsed.many("--proof").length ||
@@ -568,6 +582,15 @@ async function taskCommandInner(
           "The fee could not be read from the Tasks contract or from vAPI. Funding shows it before anything is signed.",
         ),
     });
+    if ("action" in outcome) {
+      taskOutput(io, json, context, verb, outcome, [
+        "Private draft saved. Review it at " + outcome.url,
+        ...(outcome.webhookConfigured === false
+          ? ["The webhook was not configured. Configure it after you publish the task."]
+          : []),
+      ]);
+      return;
+    }
     if (fundingTimeout) {
       const orderId = outcome.result.workOrder.id;
       if (outcome.funding?.error) {

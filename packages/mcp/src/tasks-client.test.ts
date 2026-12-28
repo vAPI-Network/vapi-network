@@ -211,6 +211,46 @@ describe("hosted Tasks views and preparation", () => {
     });
   });
 });
+describe("hosted Tasks drafts", () => {
+  const post = {
+    title: "Build a page",
+    description: "Build a working page",
+    policyFamily: "general-digital",
+  } as const;
+  const url = `https://tasks.example/orders/${ID}`;
+  function client(...responses: Response[]) {
+    const recorder = recordedFetch(...responses);
+    return {
+      requests: recorder.requests,
+      tasks: createHostedTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch }),
+    };
+  }
+
+  it("refuses to fund a draft before any request", async () => {
+    const { tasks, requests } = client();
+    await expect(
+      tasks.post({ ...post, draft: true, fund: true }, { idempotencyKey: KEY }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(requests).toHaveLength(0);
+  });
+  it.each([{ draft: true }, {}])("returns the saved draft for %j", async (options) => {
+    const { tasks, requests } = client(
+      json({ error: { code: "draft_saved" }, draftId: ID, url }, { status: 409 }),
+    );
+    await expect(tasks.post({ ...post, ...options }, { idempotencyKey: KEY })).resolves.toEqual({
+      action: "draft_saved",
+      draftId: ID,
+      url,
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.headers.get("Idempotency-Key")).toBe(KEY);
+  });
+  it("names the task that a server published instead of saving a draft", async () => {
+    const { tasks } = client(json({ workOrder: privateOrder }));
+    await expect(tasks.post({ ...post, draft: true }, { idempotencyKey: KEY })).rejects.toThrow(ID);
+  });
+});
+
 describe("hosted Tasks error parity", () => {
   it("keeps the HTTP status and retry hint when reading a refusal fails", async () => {
     const body = new ReadableStream({
