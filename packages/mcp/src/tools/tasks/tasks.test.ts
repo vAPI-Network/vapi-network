@@ -470,6 +470,83 @@ describe("public task questions tools", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it("returns a saved private post without funding", async () => {
+    const saved = { action: "draft_saved", draftId: ID, url: "https://tasks.example/orders/" + ID };
+    const createOrder = vi.fn(async () => saved);
+    const { server } = await watchServer({
+      client: {
+        deployment: async () => ({ configured: true, network: "eip155:8453", feeBp: 0 }),
+        createOrder,
+      } as unknown as TasksClient,
+      now: () => new Date(NOW),
+      randomUUID: () => ID,
+    });
+    const result = await server.callTool({
+      name: "tasks.post",
+      arguments: {
+        title: "Record a proof",
+        brief: "Submit working proof.",
+        deadline: "48h",
+        amountUsd: "100",
+        draft: true,
+        category: "software-api",
+      },
+    });
+    expect(result.structuredContent).toMatchObject(saved);
+    expect(createOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ draft: true, policyFamily: "software-api" }),
+      expect.anything(),
+    );
+  });
+  it.each([
+    [{ draft: true, fund: true }, "draft and fund"],
+    [{ draft: true, webhookUrl: "https://hooks.example/tasks" }, "draft and webhookUrl"],
+  ])("refuses a draft with %j before any request", async (options, message) => {
+    const client = { deployment: vi.fn(), createOrder: vi.fn(), post: vi.fn() };
+    const { server } = await watchServer({
+      client: client as unknown as TasksClient,
+      now: () => new Date(NOW),
+      randomUUID: () => ID,
+    });
+    const result = await server.callTool({
+      name: "tasks.post",
+      arguments: {
+        title: "Record a proof",
+        brief: "Submit working proof.",
+        deadline: "48h",
+        amountUsd: "100",
+        ...options,
+      },
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain(message);
+    for (const method of Object.values(client)) expect(method).not.toHaveBeenCalled();
+  });
+  it("says that a webhook was not configured on an automatic draft", async () => {
+    const saved = { action: "draft_saved", draftId: ID, url: "https://tasks.example/orders/" + ID };
+    const configureWebhook = vi.fn();
+    const { server } = await watchServer({
+      client: {
+        deployment: async () => ({ configured: true, network: "eip155:8453", feeBp: 0 }),
+        createOrder: async () => saved,
+        configureWebhook,
+      } as unknown as TasksClient,
+      now: () => new Date(NOW),
+      randomUUID: () => ID,
+    });
+    const result = await server.callTool({
+      name: "tasks.post",
+      arguments: {
+        title: "Record a proof",
+        brief: "Submit working proof.",
+        deadline: "48h",
+        amountUsd: "100",
+        webhookUrl: "https://hooks.example/tasks",
+      },
+    });
+    expect(result.structuredContent).toMatchObject({ ...saved, webhookConfigured: false });
+    expect(configureWebhook).not.toHaveBeenCalled();
+  });
   it.each([
     ["2026-10-09T12:00:00Z", "pool", true],
     ["24h", "pool", true],
@@ -2696,6 +2773,7 @@ describe("Tasks v2 local MCP parity", () => {
         escrowContract: "0x2222222222222222222222222222222222222222",
       })),
       submit: vi.fn(async () => ({ submission: { id: ESCROW } })),
+      uploadFile: vi.fn(async () => ({ file: { sha256: "ab".repeat(32) } })),
     } as unknown as TasksClient;
     const signer = privateKeyToAccount(PRIVATE_KEY);
     const payment = vi
@@ -2739,6 +2817,26 @@ describe("Tasks v2 local MCP parity", () => {
     expect(client.submit).toHaveBeenCalledTimes(1);
     expect(vi.mocked(client.submit).mock.calls[0]![1]).toMatchObject({
       signedPayload: { milestones: [{ workDurationSeconds: 3600 }] },
+    });
+    const home = await mkdtemp(join(tmpdir(), "vapi-mcp-entry-"));
+    try {
+      const file = join(home, "entry.txt");
+      await writeFile(file, "entry");
+      const filesOnly = await server.callTool({
+        name: "tasks.submit",
+        arguments: { id: ID, files: [file], durationSeconds: 3600 },
+      });
+      expect(filesOnly.isError, JSON.stringify(filesOnly)).not.toBe(true);
+      expect(vi.mocked(client.submit).mock.calls[1]![1]).toMatchObject({
+        signedPayload: { proof: [{ kind: "file", value: "ab".repeat(32), label: "entry.txt" }] },
+      });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+    const empty = await server.callTool({ name: "tasks.submit", arguments: { id: ID } });
+    expect(JSON.parse((empty.content as { text: string }[])[0]!.text)).toMatchObject({
+      code: "invalid_input",
+      message: "submit needs proofUrls or files.",
     });
   });
   it("preserves the canonical hosted lifecycle and all recorded deck watch payloads", async () => {

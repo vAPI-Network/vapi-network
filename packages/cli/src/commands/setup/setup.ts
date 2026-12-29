@@ -201,6 +201,14 @@ export async function setupCommand(
   const loginHint = `Not linked. Run vapi login${accountOption} to link it to your vAPI account.`;
   const cloudBackup = await cloudBackupStatus(config, dependencies);
   humanIo.stdout("Encrypted cloud backup: run vapi backup --cloud.");
+  if (!interactive) {
+    humanIo.stdout("Vault: " + vaultPath + ". Set VAPI_HOME to storage that survives a restart.");
+    humanIo.stdout(
+      cloudBackup === "on"
+        ? "Cloud backup is enabled. Verify that a backup finished before funding."
+        : "Finish a backup before funding. Run vapi backup yourself in a private terminal and store the recovery phrase securely.",
+    );
+  }
   if (json) {
     if (!linked) io.stderr(loginHint);
     io.stdout(

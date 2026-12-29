@@ -1,3 +1,4 @@
+import { DEFAULT_REGISTRY_URL } from "./hosted-origins.js";
 import { constants } from "node:fs";
 import { copyFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -21,7 +22,7 @@ import {
 
 export { isMissingFile } from "./errno.js";
 
-export const DEFAULT_REGISTRY_URL = "https://api.vapinetwork.ai";
+export { DEFAULT_REGISTRY_URL };
 export const DEFAULT_DISCOVERY_URL = `${DEFAULT_REGISTRY_URL}/api/call/services`;
 export const DEFAULT_MARKETPLACE_DISCOVERY_URL = `${DEFAULT_REGISTRY_URL}/api/call/discovery`;
 // The retired console host is no longer a usable fallback, so the defaults name

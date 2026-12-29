@@ -1,3 +1,4 @@
+import { DEFAULT_ROUTER_BASE_URL } from "../hosted-origins.js";
 import { randomUUID } from "node:crypto";
 
 import { z } from "zod";
@@ -161,7 +162,7 @@ export type RouterClientDeps = {
   };
 };
 
-export const DEFAULT_ROUTER_BASE_URL = "https://router.vapinetwork.ai";
+export { DEFAULT_ROUTER_BASE_URL };
 
 const publicFetch = createPublicFetch({ allowPrivateNetwork: false });
 

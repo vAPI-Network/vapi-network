@@ -1389,6 +1389,38 @@ describe("submission terms for a task without a duration (#143)", () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
+  const link = { kind: "url" as const, value: "https://example.com/proof" };
+  const upload = { fileName: "proof.txt", bytes: new Uint8Array([1]) };
+  it.each([
+    [{ proposalId: ESCROW, proof: [link] }, "proposalId requires withdraw."],
+    [{ withdraw: true, proof: [link] }, "withdraw cannot be combined with proof or files."],
+    [{ withdraw: true, files: [upload] }, "withdraw cannot be combined with proof or files."],
+    [
+      { withdraw: true, durationSeconds: 3600 },
+      "durationSeconds cannot be combined with withdraw.",
+    ],
+    [{}, "submit needs proof or files."],
+  ])(
+    "refuses a submit input that does not fit together before any request %#",
+    async (input, message) => {
+      const { context, client, submit } = setup(null);
+      await expect(
+        submitTask(context, {
+          id: ORDER,
+          proof: [],
+          files: [],
+          address: worker.address,
+          unlock,
+          ...input,
+        }),
+      ).rejects.toMatchObject({ name: "TaskInputError", code: "invalid_input", message });
+      expect(client.getOrder).not.toHaveBeenCalled();
+      expect(client.publicTask).not.toHaveBeenCalled();
+      expect(unlock).not.toHaveBeenCalled();
+      expect(submit).not.toHaveBeenCalled();
+    },
+  );
+
   it("signs the caller's duration when the task has none", async () => {
     const { context, recorded } = setup(null);
     await submitTask(context, {

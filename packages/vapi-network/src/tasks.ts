@@ -75,12 +75,14 @@ type PostOptions = TaskPostOptions &
     "title" | "description" | "invitedProviderAddress" | "listingDeliveryTimeSeconds"
   > &
   Partial<Pick<PostInput["order"], "policyFamily">> &
-  Pick<PostInput, "maxAwards" | "webhook" | "onFeeUnavailable"> & {
+  Pick<PostInput, "draft" | "maxAwards" | "webhook" | "onFeeUnavailable"> & {
     market?: Omit<NonNullable<PostInput["order"]["market"]>, "budget" | "deadlineAt">;
   };
 type ExpectedFunding = Required<
   Pick<TaskV2ExecutionInput, "expectedGrossBaseUnits" | "expectedClaimsCloseAt">
 >;
+type PostResult = Awaited<ReturnType<typeof postTask>>;
+type SavedDraftResult = Extract<PostResult, { action: "draft_saved" }>;
 type ExecuteInput = Pick<
   TaskV2ExecutionInput,
   "id" | "expectedGrossBaseUnits" | "expectedClaimsCloseAt" | "expectedRequireHuman"
@@ -111,9 +113,12 @@ export type VapiTasks = {
     input: { id: Parameters<NonNullable<TasksClient["checkin"]>>[0] } & Omit<CheckinBody, "note"> &
       Partial<Pick<CheckinBody, "note">>,
   ): ReturnType<NonNullable<TasksClient["checkin"]>>;
+  /** A saved draft has nothing to fund, so only a published task carries `expected`. */
   post(
     input: PostOptions,
-  ): Promise<Awaited<ReturnType<typeof postTask>> & { expected: ExpectedFunding }>;
+  ): Promise<
+    SavedDraftResult | (Exclude<PostResult, SavedDraftResult> & { expected: ExpectedFunding })
+  >;
   propose(input: Omit<InputOf<typeof proposeTask>, "unlock">): ReturnType<typeof proposeTask>;
   submit(input: Omit<InputOf<typeof submitTask>, "unlock">): ReturnType<typeof submitTask>;
   claim(input: Omit<InputOf<typeof claimPoolTask>, "unlock">): ReturnType<typeof claimPoolTask>;
@@ -356,9 +361,11 @@ export function createVapiTasks(options: TasksOptions): VapiTasks {
         deadlineAt: prepared.deadlineAt,
         intake,
         maxAwards,
+        ...(input.draft === undefined ? {} : { draft: input.draft }),
         webhook: input.webhook,
         onFeeUnavailable: input.onFeeUnavailable,
       });
+      if ("action" in result) return result;
       // A legacy submissions post uses the market's award count as its bounty winner count.
       const expectedGrossBaseUnits =
         !includeTerms && intake === "submissions"

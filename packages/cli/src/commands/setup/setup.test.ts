@@ -182,6 +182,9 @@ describe("vapi setup", () => {
       expect(captured.stdout).toContain(
         "Recovery phrase: run vapi backup yourself in a terminal to see it.",
       );
+      expect(captured.stdout.join("\n")).toContain(join(home, "vault.json"));
+      expect(captured.stdout.join("\n")).toMatch(/VAPI_HOME.*restart/u);
+      expect(captured.stdout.join("\n")).toContain("before funding");
       expect(captured.stdout.join("\n")).not.toContain("These 12 words restore this wallet");
       expect(prompts.prompted).toEqual([]);
       expect(link.start).not.toHaveBeenCalled();
@@ -703,6 +706,8 @@ describe("vapi setup", () => {
           steps: ["config", "vault"],
           cloudBackup: "off",
         });
+        expect(captured.stderr.join("\n")).toContain(join(home, "vault.json"));
+        expect(captured.stderr.join("\n")).toContain("before funding");
         expect(captured.stderr).toContain(LOGIN_HINT);
         expect(captured.stderr.filter((line) => line === CLOUD_BACKUP_HINT)).toHaveLength(1);
       } else {

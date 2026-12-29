@@ -1,10 +1,16 @@
-import { discardBody } from "./pay/x402.js";
+import { discardBody, readBoundedBytes } from "./http-response.js";
+import { z } from "zod";
 import { mkdir, writeFile } from "node:fs/promises";
 import { arch, platform, release } from "node:os";
 import { join } from "node:path";
 
 import { DEFAULT_REGISTRY_URL, getVapiPaths } from "./config.js";
-import { createPublicFetch, type LookupFn } from "./pay/net-guard.js";
+import {
+  createPublicFetch,
+  describeNetworkFailure,
+  NetworkGuardError,
+  type LookupFn,
+} from "./pay/net-guard.js";
 import { readReceipts } from "./pay/receipts.js";
 
 export const VAPI_CLIENT_VERSION = "0.23.0";
@@ -55,6 +61,7 @@ export type CreateSupportReportResult = {
   issueUrl: string;
   report: SupportReport;
   responseCode?: number;
+  reportId?: string;
 };
 
 /** Write a privacy-preserving support report locally and optionally upload it. */
@@ -120,13 +127,40 @@ export async function createSupportReport(
       allowPrivateNetwork: options.allowPrivateNetwork ?? false,
       ...(options.lookup === undefined ? {} : { lookup: options.lookup }),
     });
-  const response = await fetchImpl(supportEndpoint(registryUrl), {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: serialized,
-  });
-  discardBody(response);
-  return { path, issueUrl, report, responseCode: response.status };
+  let response: Response;
+  let endpoint: URL | undefined;
+  try {
+    endpoint = supportEndpoint(registryUrl);
+    response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: serialized,
+    });
+  } catch (error) {
+    const reason = !endpoint
+      ? "Invalid registry URL."
+      : error instanceof NetworkGuardError && error.reason === "blocked"
+        ? error.message
+        : describeNetworkFailure(error, endpoint, env);
+    throw new Error("Report saved at " + path + ". Upload failed: " + reason);
+  }
+  const result = { path, issueUrl, report, responseCode: response.status };
+  if (!response.ok) {
+    discardBody(response);
+    return result;
+  }
+  try {
+    const bytes = await readBoundedBytes(response, 4096, { signal: AbortSignal.timeout(1000) });
+    if (bytes) {
+      const parsed = z
+        .object({ ok: z.literal(true), reportId: z.uuid() })
+        .safeParse(JSON.parse(new TextDecoder().decode(bytes)));
+      if (parsed.success) return { ...result, reportId: parsed.data.reportId };
+    }
+  } catch {
+    // The upload already succeeded. Its acknowledgement is optional.
+  }
+  return result;
 }
 
 export function buildSupportIssueUrl(message: string, version = VAPI_CLIENT_VERSION): string {

@@ -1070,6 +1070,13 @@ describe("Agent Cash MCP marketplace tools", () => {
     const path = (result.structuredContent as { path: string }).path;
     expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ message });
     expect(fetchImpl).not.toHaveBeenCalled();
+    const reportId = "d0c74ca4-447c-4206-91d1-b567da096902";
+    fetchImpl.mockResolvedValue(Response.json({ ok: true, reportId }, { status: 202 }));
+    const sent = await server.callTool({
+      name: "support.report",
+      arguments: { message: "payment failed", send: true },
+    });
+    expect(sent.structuredContent).toMatchObject({ reportId });
     await server.close();
   });
 

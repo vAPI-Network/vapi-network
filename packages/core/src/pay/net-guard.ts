@@ -1,8 +1,31 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpRequest, type IncomingMessage, type RequestOptions } from "node:http";
-import { request as httpsRequest } from "node:https";
+import { globalAgent, request as httpsRequest } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
 import { Readable } from "node:stream";
+
+import { DEFAULT_REGISTRY_URL, DEFAULT_ROUTER_BASE_URL } from "../hosted-origins.js";
+
+function proxyResolves(url: URL): boolean {
+  if (
+    process.env.NODE_USE_ENV_PROXY !== "1" ||
+    (url.origin !== DEFAULT_REGISTRY_URL && url.origin !== DEFAULT_ROUTER_BASE_URL)
+  )
+    return false;
+  // Node snapshots the proxy settings on startup. A later environment change
+  // cannot enable a tunnel, and older agents have no proxyEnv.
+  const env = (globalAgent.options as { proxyEnv?: NodeJS.ProcessEnv }).proxyEnv;
+  if (!(env?.https_proxy || env?.HTTPS_PROXY)?.trim()) return false;
+  // The only eligible destinations are DNS names on port 443. Match Node’s
+  // host, host:port, suffix and wildcard bypass rules for these two names.
+  const bypass = env.no_proxy || env.NO_PROXY || "";
+  return !bypass.split(",").some((value) => {
+    const entry = value.trim().toLowerCase();
+    if (entry.startsWith(".")) return url.hostname.endsWith(entry.slice(1));
+    if (entry.startsWith("*.")) return url.hostname.endsWith(entry.slice(1));
+    return entry === "*" || entry === url.hostname || entry === url.hostname + ":443";
+  });
+}
 
 export type LookupFn = (hostname: string) => Promise<string[]>;
 
@@ -51,9 +74,13 @@ export async function assertPublicUrl(
       options.timeoutMs ?? 5_000,
     );
   } catch {
+    addresses = [];
+  }
+  if (addresses.length === 0) {
+    if (proxyResolves(url)) return;
     throw guardError(url, "unresolved");
   }
-  if (addresses.length === 0 || addresses.some(isNonPublicAddress)) {
+  if (addresses.some(isNonPublicAddress)) {
     throw guardError(url);
   }
 }
@@ -116,10 +143,11 @@ export function createPublicFetch(options: {
 
 export function pinnedLookup(lookup: LookupFn): LookupFunction {
   return (hostname, dnsOptions, callback) => {
+    const url = new URL("https://" + hostname);
     void lookup(normalizeHostname(hostname))
       .then((addresses) => {
         if (addresses.length === 0 || addresses.some(isNonPublicAddress)) {
-          callback(guardError(new URL(`https://${hostname}`)), "");
+          callback(guardError(url, addresses.length ? "blocked" : "unresolved"), "");
           return;
         }
         const address = addresses[0]!;
@@ -130,9 +158,7 @@ export function pinnedLookup(lookup: LookupFn): LookupFunction {
           dnsOptions.all ? undefined : family,
         );
       })
-      .catch((error: unknown) =>
-        callback(error instanceof Error ? error : new Error("DNS lookup failed."), ""),
-      );
+      .catch(() => callback(guardError(url, "unresolved"), ""));
   };
 }
 
@@ -271,7 +297,9 @@ export class NetworkGuardError extends Error {
 
 function guardError(url: URL, reason: "blocked" | "unresolved" = "blocked"): NetworkGuardError {
   return new NetworkGuardError(
-    `URL hostname ${JSON.stringify(url.hostname)} is not allowed; private or internal destinations require allowPrivateNetwork true in the vAPI config.`,
+    reason === "unresolved"
+      ? "The DNS lookup for " + url.host + " failed."
+      : `URL hostname ${JSON.stringify(url.hostname)} is not allowed; private or internal destinations require allowPrivateNetwork true in the vAPI config.`,
     reason,
   );
 }
@@ -287,9 +315,7 @@ const SYSTEM_ERROR_CODE = /^[A-Z][A-Z0-9_]{1,39}$/u;
  * Says why a request to `url` never got an answer, in words that are safe to
  * print: the host, and a Node system error code such as `ECONNREFUSED`, never
  * the error's own message. When the proxy variable for the URL's protocol is
- * set it adds how Node.js treats it: the proxy is used only with
- * `NODE_USE_ENV_PROXY=1`, and the host must still resolve on this machine
- * because the guard looks it up first.
+ * set it explains when Node.js can use it and when local DNS is required.
  */
 export function describeNetworkFailure(
   error: unknown,
@@ -315,10 +341,13 @@ export function describeNetworkFailure(
   );
   let hint = "";
   if (proxy !== undefined) {
-    if (env.NODE_USE_ENV_PROXY !== "1") {
+    if (
+      env.NODE_USE_ENV_PROXY !== "1" ||
+      !process.allowedNodeEnvironmentFlags.has("--use-env-proxy")
+    ) {
       hint = ` ${proxy} is set, but Node.js uses it only with NODE_USE_ENV_PROXY=1 (Node.js 22.21 or later): run the command again with NODE_USE_ENV_PROXY=1.`;
     } else if (guard === "unresolved") {
-      hint = ` vapi looks ${host} up on this machine before it uses the proxy in ${proxy}, so the name must resolve here too.`;
+      hint = ` ${host} must resolve on this machine: the proxy in ${proxy} is not used to look it up.`;
     } else if (guard === undefined) {
       hint = ` NODE_USE_ENV_PROXY=1 and ${proxy} are set, so the proxy may have refused the connection.`;
     }

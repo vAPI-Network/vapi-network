@@ -447,6 +447,31 @@ describe("vapi.tasks", () => {
     },
   );
 
+  it("asks for a draft and returns it without funding terms", async () => {
+    const local = await setup();
+    const saved = {
+      action: "draft_saved" as const,
+      draftId: ID,
+      url: `https://tasks.example/orders/${ID}`,
+    };
+    const createOrder = vi.fn<TasksClient["createOrder"]>().mockResolvedValue(saved);
+    vi.mocked(createHostedTasksClient).mockReturnValueOnce({
+      deployment: async () => ({ configured: true, network: "eip155:8453", feeBp: 0 }),
+      createOrder,
+    } as unknown as ReturnType<typeof createHostedTasksClient>);
+    const { tasks } = await local.client();
+    await expect(
+      tasks.post({
+        title: "Write a report",
+        description: "Write a report using the published data.",
+        deadline: "48h",
+        amountUsd: "0.50",
+        draft: true,
+      }),
+    ).resolves.toEqual(saved);
+    expect(createOrder.mock.calls[0]?.[0]).toMatchObject({ draft: true });
+  });
+
   it("rejects market terms that would override the computed funding amount or deadline", async () => {
     const local = await setup();
     const { tasks } = await local.client();

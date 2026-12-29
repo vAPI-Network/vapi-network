@@ -169,6 +169,29 @@ describe("support reports", () => {
     expect(JSON.parse(String(fetchImpl.mock.calls[0]![1]?.body)).message).toBe(message);
   });
 
+  it.each([
+    "not JSON",
+    JSON.stringify({ ok: false, reportId: "d0c74ca4-447c-4206-91d1-b567da096902" }),
+    JSON.stringify({ ok: true, reportId: "invalid" }),
+    JSON.stringify({
+      ok: true,
+      reportId: "d0c74ca4-447c-4206-91d1-b567da096902",
+      extra: "x".repeat(4096),
+    }),
+    new ReadableStream<Uint8Array>(),
+  ])("keeps a successful upload when the acknowledgement is unusable (%#)", async (body) => {
+    const directory = await temporaryDirectory();
+    const result = await createSupportReport({
+      message: "failure",
+      send: true,
+      reportsDirectory: directory,
+      receiptsPath: join(directory, "missing"),
+      fetchImpl: async () => new Response(body, { status: 202 }),
+    });
+    expect(result.responseCode).toBe(202);
+    expect(result.reportId).toBeUndefined();
+  });
+
   it("still writes a 2,001-character report locally", async () => {
     const directory = await temporaryDirectory();
     const message = "x".repeat(2_001);

@@ -206,6 +206,7 @@ export const createOrderInputSchema = z
     title: z.string().trim().min(3).max(120),
     description: z.string().trim().min(10).max(8_000),
     policyFamily: workPolicyFamilySchema,
+    draft: z.boolean().optional(),
     listingDeliveryTimeSeconds: z.number().int().min(3_600).max(7_776_000).optional(),
     invitedProviderAddress: addressSchema.optional(),
     market: z

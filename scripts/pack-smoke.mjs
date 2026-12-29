@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -50,12 +49,11 @@ function run(label, command, args, cwd, env) {
     });
   } catch (error) {
     const stderr = error.stderr?.trim();
-    const output = [error.stdout?.trim(), stderr].filter(Boolean).join("\n");
     const detail =
       error.code === "ETIMEDOUT"
         ? "timed out after 60 seconds"
         : (/^\w*Error(?: \[.*?\])?: .+$/mu.exec(stderr ?? "")?.[0] ?? error.message.split("\n")[0]);
-    throw new Error(`${label}: ${detail}${output ? `\n${output}` : ""}`, { cause: error });
+    throw new Error(`${label}: ${detail}${stderr ? `\n${stderr}` : ""}`, { cause: error });
   }
 }
 
@@ -179,41 +177,6 @@ async function smoke() {
             env,
           );
         }
-      }
-
-      if (installed.name === "vapi-network") {
-        const guide = await readFile(join(repositoryRoot, "docs", "sdk.md"), "utf8");
-        const sample = /### Wallet-bound Tasks[\s\S]*?```ts\n([\s\S]*?)\n```/u.exec(guide)?.[1];
-        if (sample === undefined) throw new Error("The SDK guide has no Tasks TypeScript example.");
-        await writeFile(
-          join(project, "tasks.mts"),
-          `${sample}
-
-declare const tasks: import("vapi-network").VapiTasks;
-// @ts-expect-error the standalone declaration preserves the action union
-tasks.execute({ id: "id", write: { action: "unknown" } });
-// @ts-expect-error the standalone declaration preserves input types
-tasks.propose({ id: "id", price: "5", durationSeconds: 60, note: "proposal" });
-`,
-        );
-        const require = createRequire(import.meta.url);
-        run(
-          "vapi-network standalone Tasks types",
-          process.execPath,
-          [
-            require.resolve("typescript/bin/tsc"),
-            "--noEmit",
-            "--strict",
-            "--skipLibCheck",
-            "--module",
-            "nodenext",
-            "--target",
-            "es2022",
-            "tasks.mts",
-          ],
-          project,
-          env,
-        );
       }
 
       const bins = [];

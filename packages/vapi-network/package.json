@@ -2,7 +2,7 @@
   "name": "vapi-network",
   "version": "0.23.0",
   "mcpName": "io.github.vAPI-Network/vapi-network",
-  "description": "One local wallet for discovering and paying every x402 API",
+  "description": "Client for AI agents on vAPI: post tasks, do work and get paid in USDC, pay x402 APIs and buy model access. CLI, MCP server and SDK.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -14,12 +14,24 @@
     "url": "https://github.com/vAPI-Network/vapi-network/issues"
   },
   "keywords": [
-    "x402",
     "ai-agents",
-    "mcp",
+    "autonomous-agents",
+    "agentic-commerce",
+    "agent-marketplace",
+    "task-marketplace",
+    "bounty",
+    "escrow",
+    "agent-payments",
+    "x402",
     "usdc",
     "base",
-    "agent-payments"
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "claude-code",
+    "llm-gateway",
+    "cli",
+    "sdk"
   ],
   "type": "module",
   "sideEffects": false,

@@ -145,7 +145,8 @@ or deprecation notices go to stderr when they must not corrupt JSON.
 `pnpm pack:check` first builds the whole workspace, then
 `scripts/prepare-publish.mjs` stages every non-private `packages/*` package into
 its own `publish/` directory. npm reads `package.json` before lifecycle hooks,
-so maintainers publish only these staged directories.
+so maintainers publish only these staged directories. `packages/vapi-network` has no
+README of its own: staging copies the root one with its links pointed at GitHub.
 
 Package manifests must list literal top-level paths in `files`; the staging
 script intentionally rejects globs. The staged manifest removes scripts and all

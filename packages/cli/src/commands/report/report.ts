@@ -29,6 +29,17 @@ export async function reportCommand(
     receiptsPath: paths.receipts,
     ...(send ? { fetchImpl: await loadCommandFetch(dependencies) } : {}),
   });
+  if (
+    result.responseCode !== undefined &&
+    (result.responseCode < 200 || result.responseCode >= 300)
+  )
+    throw new Error(
+      "Report saved at " +
+        result.path +
+        ". vAPI did not accept the report (HTTP " +
+        result.responseCode +
+        ").",
+    );
   output(io, json, result, formatSupportReport(result));
 }
 
@@ -37,13 +48,7 @@ function formatSupportReport(result: Awaited<ReturnType<typeof createSupportRepo
     `Report: ${result.path}`,
     `Public GitHub issue link (message in the title): ${result.issueUrl}`,
   ];
-  const status = result.responseCode;
-  if (status !== undefined) {
-    lines.push(
-      status >= 200 && status < 300
-        ? "Report sent to vAPI."
-        : `vAPI did not accept the report (HTTP ${status}).`,
-    );
-  }
+  if (result.responseCode !== undefined) lines.push("Report sent to vAPI.");
+  if (result.reportId) lines.push("Report ID: " + result.reportId);
   return lines.join("\n");
 }

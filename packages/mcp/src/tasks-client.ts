@@ -141,6 +141,9 @@ export function createHostedTasksClient(options: TasksClientOptions): TasksClien
     show: (id, call = {}) =>
       hosted("tasks.show", { workOrderId: id }, taskReadResponseSchema, call),
     async post(order, call) {
+      // Only funding needs the hosted preparation. The HTTP post reads saved drafts
+      // and refuses a draft that asks for funding.
+      if (!order.fund || order.draft) return client.post(order, call);
       const response = await hosted(
         "tasks.post",
         { ...poolPostForWire(order), idempotencyKey: call.idempotencyKey },

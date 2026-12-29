@@ -11,6 +11,7 @@ import type { ToolResult } from "../../tool-registrar.js";
 const supportReportResultSchema = z.object({
   path: z.string(),
   issueUrl: z.string(),
+  reportId: z.uuid().optional(),
   responseCode: z.number().int().optional(),
   report: z.object({
     message: z.string(),
