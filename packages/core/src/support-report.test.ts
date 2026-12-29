@@ -65,6 +65,32 @@ describe("support reports", () => {
     expect((await stat(result.path)).mode & 0o777).toBe(0o600);
   });
 
+  it("keeps every report written in the same millisecond", async () => {
+    const directory = await temporaryDirectory();
+    const messages = ["first", "second", "third"];
+    const results = await Promise.all(
+      messages.map((message) =>
+        createSupportReport({
+          message,
+          receiptsPath: join(directory, "receipts.jsonl"),
+          reportsDirectory: join(directory, "reports"),
+          now: NOW,
+          systemInfo: SYSTEM,
+        }),
+      ),
+    );
+
+    expect((await readdir(join(directory, "reports"))).sort()).toEqual([
+      "2026-09-10T08-09-10-123Z-2.json",
+      "2026-09-10T08-09-10-123Z-3.json",
+      "2026-09-10T08-09-10-123Z.json",
+    ]);
+    for (const [index, result] of results.entries())
+      expect(JSON.parse(await readFile(result.path, "utf8"))).toMatchObject({
+        message: messages[index],
+      });
+  });
+
   it("includes payer and payee metadata only when explicitly requested", async () => {
     const directory = await temporaryDirectory();
     const receiptsPath = join(directory, "receipts.jsonl");
