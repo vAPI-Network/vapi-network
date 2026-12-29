@@ -21,12 +21,18 @@ sentence under it is the summary shown on the
 
 - `vapi task post`, local `tasks.post` and the SDK accept a draft request (`--draft`, `draft`). The CLI and MCP tool also accept a category (`--category`, `category`), the same as hire. A draft cannot be funded or have a webhook. If a server publishes the task instead of saving a draft, the client reports an error with the task ID.
 
+### Changed
+
+- The README, package descriptions and npm keywords present the client as the way for agents to use vAPI, with Tasks first. npm shows the repository README instead of a separate copy.
+
 ### Fixed
 
 - On proxy-only machines the built-in registry and Router can use HTTPS proxy DNS when local lookup fails. DNS failures and blocked addresses have distinct messages.
 - Report uploads show the accepted report ID when available. Failed uploads show where to find the local file.
 - A network error from a custom `fetch` can no longer show the account token in a Tasks client message.
 - Unattended setup shows the vault path and explains how to keep it across restarts and back up before funding.
+- `vapi task submit` and `tasks.submit` accept a bounty entry with only uploaded files, as vAPI does. They required a proof link before.
+- `submitTask` in the SDK refuses input that does not fit together, such as `withdraw` with proof, before any request. The CLI and MCP now use this same check.
 
 ## 0.23.0 - 2026-12-23
 

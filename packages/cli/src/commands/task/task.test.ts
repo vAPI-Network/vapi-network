@@ -1779,6 +1779,27 @@ describe("vapi task", () => {
     expect(result.value!.proposal).toMatchObject({ id: PROPOSAL_ID });
   });
 
+  it("submits files without a proof link and names flags when the input does not fit", async () => {
+    const { client, dependencies, home } = await fixture();
+    const file = join(home, "entry.txt");
+    await writeFile(file, "entry");
+    expect((await invoke(["submit", ID, "--file", file], dependencies)).code).toBe(0);
+    expect(vi.mocked(client.submit).mock.calls[0]![1]).toMatchObject({
+      signedPayload: { proof: [{ kind: "file", value: "ab".repeat(32), label: "entry.txt" }] },
+    });
+    for (const [args, message] of [
+      [[], "submit needs --proof or --file."],
+      [["--proposal-id", PROPOSAL_ID, "--file", file], "--proposal-id requires --withdraw."],
+      [["--withdraw", "--file", file], "--withdraw cannot be combined with --proof or --file."],
+      [["--withdraw", "--duration", "7d"], "--duration cannot be combined with --withdraw."],
+    ] as const)
+      expect((await invoke(["submit", ID, ...args], dependencies)).value).toMatchObject({
+        ok: false,
+        error: { code: "usage_error", message },
+      });
+    expect(client.submit).toHaveBeenCalledTimes(1);
+  });
+
   it("signs the caller's --duration when the task has none (#143)", async () => {
     const { client, dependencies } = await fixture(
       true,

@@ -1,7 +1,7 @@
 {
   "name": "@vapi-network/core",
   "version": "0.23.0",
-  "description": "Non-custodial x402 protocol, wallet policy, discovery, and receipts core",
+  "description": "Non-custodial wallet, spend policy, x402 payments, Tasks and receipts for vAPI Network",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

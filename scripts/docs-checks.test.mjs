@@ -6,6 +6,8 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { absoluteReadmeLinks } from "./readme-links.mjs";
+
 const repositoryRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const STYLE = "# Rules\n\nBanned words: delve, leverage.\n";
 
@@ -90,4 +92,18 @@ test("the README stays short and leaves experimental features out", () => {
   const readme = readFileSync(join(repositoryRoot, "README.md"), "utf8");
   assert.ok(readme.split("\n").length < 150);
   assert.doesNotMatch(readme, /\b(swarms?|distribute|sweep|sub-accounts?|vapi agent)\b/iu);
+});
+
+test("the npm README links to GitHub instead of relative paths", () => {
+  const base = "https://github.com/vAPI-Network/vapi-network";
+  assert.equal(
+    absoluteReadmeLinks(
+      "[a](./docs/mcp.md#tools) [b](./examples) [c](LICENSE) [d](https://x.test) [e](#help)",
+      repositoryRoot,
+    ),
+    `[a](${base}/blob/main/docs/mcp.md#tools) [b](${base}/tree/main/examples) ` +
+      `[c](${base}/blob/main/LICENSE) [d](https://x.test) [e](#help)`,
+  );
+  const readme = readFileSync(join(repositoryRoot, "README.md"), "utf8");
+  assert.doesNotMatch(absoluteReadmeLinks(readme, repositoryRoot), /\]\((?!https:)/u);
 });
