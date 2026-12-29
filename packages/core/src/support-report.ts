@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { arch, platform, release } from "node:os";
 import { join } from "node:path";
 
+import { isAlreadyExists } from "./errno.js";
 import { DEFAULT_REGISTRY_URL, getVapiPaths } from "./config.js";
 import {
   createPublicFetch,
@@ -110,10 +111,12 @@ export async function createSupportReport(
 
   const now = options.now ?? new Date();
   const timestamp = now.toISOString();
-  const path = join(reportsDirectory, `${sanitizeTimestamp(timestamp)}.json`);
   await mkdir(reportsDirectory, { recursive: true, mode: 0o700 });
   const serialized = `${JSON.stringify(report, null, 2)}\n`;
-  await writeFile(path, serialized, { encoding: "utf8", mode: 0o600, flag: "wx" });
+  const path = await writeNewReport(
+    join(reportsDirectory, sanitizeTimestamp(timestamp)),
+    serialized,
+  );
 
   const issueUrl = buildSupportIssueUrl(message, report.clientVersion);
   if (!options.send) return { path, issueUrl, report };
@@ -178,6 +181,19 @@ function defaultSystemInfo(): SupportSystemInfo {
     arch: arch(),
     node: process.version,
   };
+}
+
+/** Reports from the same millisecond share a timestamp, so later ones get `-2`, `-3` and so on. */
+async function writeNewReport(base: string, contents: string): Promise<string> {
+  for (let copy = 1; ; copy += 1) {
+    const path = `${base}${copy === 1 ? "" : `-${copy}`}.json`;
+    try {
+      await writeFile(path, contents, { encoding: "utf8", mode: 0o600, flag: "wx" });
+      return path;
+    } catch (error) {
+      if (!isAlreadyExists(error)) throw error;
+    }
+  }
 }
 
 function sanitizeTimestamp(timestamp: string): string {

@@ -28,6 +28,7 @@ sentence under it is the summary shown on the
 ### Fixed
 
 - On proxy-only machines the built-in registry and Router can use HTTPS proxy DNS when local lookup fails. DNS failures and blocked addresses have distinct messages.
+- Two support reports written in the same millisecond are both saved. The second one failed before.
 - Report uploads show the accepted report ID when available. Failed uploads show where to find the local file.
 - A network error from a custom `fetch` can no longer show the account token in a Tasks client message.
 - Unattended setup shows the vault path and explains how to keep it across restarts and back up before funding.
