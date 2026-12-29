@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Changed
+
+- The README, package descriptions and npm keywords present the client as the way for agents to use vAPI, with Tasks first. npm shows the repository README instead of a separate copy.
+
 ## 0.23.0 - 2026-12-23
 
 This release protects wallet limits during concurrent account changes and requires a person at a terminal to approve higher limits or sweep funds to a different address.

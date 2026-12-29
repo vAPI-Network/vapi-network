@@ -2,6 +2,8 @@ import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { absoluteReadmeLinks } from "./readme-links.mjs";
+
 // npm reads package.json before prepack runs, so manifests cannot be safely
 // rewritten in place. Build first, then publish the self-contained package from
 // its generated publish/ directory. `files` entries are intentionally treated
@@ -68,7 +70,13 @@ for (const packageRoot of packageDirectories) {
     await cp(join(packageRoot, "README.md"), join(publishRoot, "README.md"));
   } catch (error) {
     if (error?.code !== "ENOENT") throw error;
-    await cp(join(repositoryRoot, "README.md"), join(publishRoot, "README.md"));
+    // The distribution has no README of its own: npm gets the repository one.
+    const readme = await readFile(join(repositoryRoot, "README.md"), "utf8");
+    await writeFile(
+      join(publishRoot, "README.md"),
+      absoluteReadmeLinks(readme, repositoryRoot),
+      "utf8",
+    );
   }
   await writeFile(join(publishRoot, "package.json"), packedManifest, "utf8");
   console.log(`staged ${manifest.name}@${manifest.version} at ${publishRoot}`);
