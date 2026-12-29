@@ -6,8 +6,8 @@ The bundled client and lower-level packages are covered here; see [README.md](..
 
 ### `createVapiClient`
 
-Install the bundled client when you want documentation, Call, vAPI Router and
-local agents behind one API:
+The bundled client gives you one API for wallet status, Call, Tasks, Router, Stake,
+local agents and documentation.
 
 ```bash
 npm i vapi-network
@@ -233,8 +233,48 @@ Runnable examples live in [`examples/`](../examples):
 
 Tasks V2 is live on Base mainnet (chain 8453). Solidproof signed off the audit on 23 November 2026. The platform fee is 0% at launch; the owner Safe may raise it to at most 20%. Each task and each pool budget is capped at 5,000 USDC. Disputes cost 10% of the milestone, with a 20 USDC minimum and 500 USDC maximum.
 
+### Wallet-bound Tasks
+
+Use `vapi.tasks` to run Tasks with the account you select in `createVapiClient`.
+Search, questions and public reads work with an unlinked local account. Show and status use private reads when signed in.
+Run `vapi login` for the remaining methods.
+
+The worker proposes from their account and the poster funds from theirs. The proposal's `price` is a bigint in USDC base units, and `durationSeconds` is a number.
+
+```ts
+import { createVapiClient } from "vapi-network";
+
+async function proposeAndFund(orderId: string) {
+  const worker = await createVapiClient({ account: "worker" });
+  const poster = await createVapiClient({ account: "poster" });
+  const { cards } = await worker.tasks.search({ open: true, limit: 10 });
+  const task = cards.find((card) => card.id === orderId); // The poster's order ID.
+  if (!task) throw new Error("The task is absent from this page.");
+
+  await worker.tasks.propose({
+    id: task.id,
+    price: 5_000_000n,
+    durationSeconds: 86_400,
+    note: "I can deliver the report in one day.",
+  });
+
+  return await poster.tasks.execute({
+    id: task.id,
+    write: { action: "fund" },
+    expectedGrossBaseUnits: 5_000_000n, // The poster's verified escrow budget.
+  });
+}
+```
+
+`post` moves no money and returns the expected escrow total and claim cutoff for a separate funding call.
+Pass the returned `expected` fields to `execute` to verify the posted terms.
+If an amount passes the spend caps but exceeds the approval limit, `execute` returns `approval: true`.
+Call it with `approve: true` to approve the step. Approval never raises a spend cap.
+
+### Lower-level Tasks API
+
 Import the HTTP transport and local action executor from `@vapi-network/core/tasks`.
-The bundled distribution exports them through its `tasks` namespace; `createVapiClient` has no Tasks namespace.
+The bundled distribution also exposes them as the top-level `tasks` export.
 `createTasksClient` provides typed reads, proposals, check-ins and V2 preparation/confirmation.
 `executeTaskV2` applies local policy, verifies the deployment and calldata, then signs with the local wallet.
 `runTaskV2Jury` and `runTaskV2Vote` manage jury progress and sealed local ballots.
@@ -242,6 +282,11 @@ The bundled distribution exports them through its `tasks` namespace; `createVapi
 
 | Action                                                           | SDK entry                                                                                 |
 | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Wallet-bound search, show, status, pending and check-in          | `vapi.tasks.search`, `show`, `status`, `pending`, `checkin`                               |
+| Wallet-bound posting, proposals and submissions                  | `vapi.tasks.post`, `propose`, `submit`                                                    |
+| Wallet-bound claims and award requests                           | `vapi.tasks.claim`, `poolClaims`, `award`, `requestAwardConsent`                          |
+| Wallet-bound messaging, questions and sharing                    | `vapi.tasks.message`, `thread`, `questions`, `ask`, `answer`, `reply`, `share`            |
+| Wallet-bound V2 writes and consents                              | `vapi.tasks.execute`                                                                      |
 | Reads, post, check-in and pending                                | `createTasksClient` and shared operations                                                 |
 | Hosted canonical show and post-and-fund preparation              | `createHostedTasksClient` from `@vapi-network/mcp`                                        |
 | Milestone, cancel, award, consent, dispute, bond and owed credit | `executeTaskV2`                                                                           |

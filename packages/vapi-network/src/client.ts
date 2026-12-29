@@ -62,6 +62,8 @@ import {
   registeredAgentProfileSchema,
 } from "@vapi-network/mcp";
 
+import { createVapiTasks, type VapiTasks } from "./tasks.js";
+
 const ACCOUNT_NOT_LINKED =
   "Not linked. Run vapi login on this machine, or set VAPI_HOME to a linked home.";
 let warnedWalletOption = false;
@@ -94,6 +96,7 @@ export type VapiClient = {
     inspect(ref: string): Promise<InspectToolResult>;
     pay(input: CallToolInput): Promise<CallToolResult>;
   };
+  tasks: VapiTasks;
   router: {
     models(): Promise<RouterModel[]>;
     usage(): Promise<AgentRouterUsage>;
@@ -123,7 +126,7 @@ export type VapiClient = {
   };
 };
 
-/** A wallet-bound SDK facade over vAPI Call, Router, Stake and local agents. */
+/** A wallet-bound SDK facade over vAPI Call, Tasks, Router, Stake and local agents. */
 export async function createVapiClient(options: VapiClientOptions = {}): Promise<VapiClient> {
   if (options.wallet !== undefined) warnWalletOption();
   const env = options.env ?? process.env;
@@ -299,6 +302,20 @@ export async function createVapiClient(options: VapiClientOptions = {}): Promise
         );
       },
     },
+    tasks: createVapiTasks({
+      wallets,
+      wallet: selected.name,
+      config,
+      secrets,
+      env,
+      paths,
+      fetchImpl,
+      ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+      account,
+      requireAccountLink,
+      currentSpendCaps,
+      ...(injected === undefined ? {} : { injectedAddress: injected.address }),
+    }),
     router: {
       async models() {
         await requireAccountLink();
@@ -398,6 +415,29 @@ function docsOnlyClient(docs: VapiClient["docs"]): VapiClient {
       "No local account exists. The docs namespace is available; run vapi setup before using wallet-backed SDK methods.",
     );
   };
+  const unavailableTask = async () => unavailable();
+  const tasks: VapiTasks = {
+    search: unavailableTask,
+    show: unavailableTask,
+    status: unavailableTask,
+    pending: unavailableTask,
+    checkin: unavailableTask,
+    post: unavailableTask,
+    propose: unavailableTask,
+    submit: unavailableTask,
+    claim: unavailableTask,
+    poolClaims: unavailableTask,
+    award: unavailableTask,
+    requestAwardConsent: unavailableTask,
+    message: unavailableTask,
+    thread: unavailableTask,
+    questions: unavailableTask,
+    ask: unavailableTask,
+    answer: unavailableTask,
+    reply: unavailableTask,
+    share: unavailableTask,
+    execute: unavailableTask,
+  };
   return {
     get wallet() {
       return unavailable();
@@ -413,6 +453,7 @@ function docsOnlyClient(docs: VapiClient["docs"]): VapiClient {
         return unavailable();
       },
     },
+    tasks,
     router: {
       async models() {
         return unavailable();

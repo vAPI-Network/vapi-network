@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Added
+
+- The SDK client exposes `vapi.tasks` for Tasks discovery, posting, proposals and V2 actions with local spend checks.
+
 ## 0.23.0 - 2026-12-23
 
 This release protects wallet limits during concurrent account changes and requires a person at a terminal to approve higher limits or sweep funds to a different address.

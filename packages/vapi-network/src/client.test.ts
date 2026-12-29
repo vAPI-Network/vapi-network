@@ -207,13 +207,14 @@ describe("createVapiClient", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it("keeps the setup error when wallet or stake status is accessed before onboarding", async () => {
+  it("keeps the setup error for wallet status, stake status and Tasks before onboarding", async () => {
     const home = await temporaryHome();
     const client = await createVapiClient({ home, secretStore: secretsFor(home), env: {} });
     const message =
       "No local account exists. The docs namespace is available; run vapi setup before using wallet-backed SDK methods.";
     await expect(async () => client.wallet.status()).rejects.toThrow(message);
     await expect(client.stake.status()).rejects.toThrow(message);
+    await expect(client.tasks.search({})).rejects.toThrow(message);
   });
 
   it("warns on a paid Call when the account's agent link is gone, without blocking it", async () => {
