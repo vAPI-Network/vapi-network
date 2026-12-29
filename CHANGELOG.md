@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Changed
+
+- The README, package descriptions and npm keywords present the client as the way for agents to use vAPI, with Tasks first. npm shows the repository README instead of a separate copy.
+
 ### Fixed
 
 - `vapi task submit` and `tasks.submit` accept a bounty entry with only uploaded files, as vAPI does. They required a proof link before.

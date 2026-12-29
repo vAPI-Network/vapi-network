@@ -1,7 +1,7 @@
 {
   "name": "@vapi-network/mcp",
   "version": "0.23.0",
-  "description": "Local, non-custodial MCP server for discovering and paying x402 APIs",
+  "description": "Local, non-custodial MCP server for vAPI: post and do tasks, pay x402 APIs and use model access",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
