@@ -41,7 +41,7 @@ import {
   type TaskV2Operation,
   type TaskV2Prepared,
 } from "./v2-write.js";
-import type { TasksChainOptions } from "./chain-options.js";
+import type { TasksV2ReadOptions } from "./chain-options.js";
 import type { GetOrderResponse, PoolClaimsResponse } from "./types.js";
 
 const address = z
@@ -199,7 +199,7 @@ function acceptedV2Total(view: GetOrderResponse): bigint {
 }
 
 function acceptedV2Windows(
-  options: TasksChainOptions,
+  options: TasksV2ReadOptions,
   view: GetOrderResponse,
   pin: TasksV2Deployment,
   chainId: number,
@@ -302,7 +302,7 @@ function acceptedWorkerBondBp(view: GetOrderResponse) {
  * comes from the API.
  */
 function acceptedCreationArgs(
-  options: TasksChainOptions,
+  options: TasksV2ReadOptions,
   view: GetOrderResponse,
   pin: TasksV2Deployment,
   chainId: number,
@@ -362,7 +362,7 @@ function acceptedCreationArgs(
 }
 
 function verifyAcceptedCreation(
-  options: TasksChainOptions,
+  options: TasksV2ReadOptions,
   view: GetOrderResponse,
   pin: TasksV2Deployment,
   creationArgs: readonly unknown[],
@@ -513,7 +513,7 @@ async function verifyFundingDeadlines(
 
 /** The API supplies candidates; only local pins and trusted RPC reads establish trust. */
 export async function verifyV2Target(
-  options: TasksChainOptions,
+  options: TasksV2ReadOptions,
   /** A hosted response, or only the hosted chain ID before any plan exists (ballot sealing). */
   current: TaskV2Prepared | { chainId: number },
   view: GetOrderResponse,
@@ -806,7 +806,7 @@ export async function verifyV2Target(
 
 /** Check the nonce at a confirmed block whose timestamp proves expiry. */
 export async function isV2FundingAuthorizationExpiredUnused(
-  options: TasksChainOptions,
+  options: TasksV2ReadOptions,
   intent: z.infer<typeof taskV2IntentSchema>,
 ) {
   const { domain, message: raw, primaryType } = intent.typedData;

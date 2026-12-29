@@ -15,13 +15,12 @@ import {
   awardTask,
   checkinInputSchema,
   claimPoolTask,
+  createOrderInputSchema,
   createPendingTransactions,
-  createScopeBindings,
-  createTasksChain,
+  createTaskV2Executor,
   createTasksRpcFor,
   executeTaskV2,
   isV2ResolverAction,
-  lazyTasksChain,
   messageTask,
   missingTasksChain,
   poolClaimsTask,
@@ -43,7 +42,6 @@ import {
   TaskOperationError,
   taskPolicyForWallet,
   taskRequest,
-  TasksChainError,
   taskStatus,
   taskV2ActionSchema,
   taskV2ConsentSchema,
@@ -72,8 +70,14 @@ type InputOf<Operation extends (context: never, input: never) => unknown> =
 
 type PostInput = InputOf<typeof postTask>;
 type PostOptions = TaskPostOptions &
-  Pick<PostInput["order"], "title" | "description" | "invitedProviderAddress"> &
-  Pick<PostInput, "maxAwards" | "webhook" | "onFeeUnavailable">;
+  Pick<
+    PostInput["order"],
+    "title" | "description" | "invitedProviderAddress" | "listingDeliveryTimeSeconds"
+  > &
+  Partial<Pick<PostInput["order"], "policyFamily">> &
+  Pick<PostInput, "maxAwards" | "webhook" | "onFeeUnavailable"> & {
+    market?: Omit<NonNullable<PostInput["order"]["market"]>, "budget" | "deadlineAt">;
+  };
 type ExpectedFunding = Required<
   Pick<TaskV2ExecutionInput, "expectedGrossBaseUnits" | "expectedClaimsCloseAt">
 >;
@@ -131,6 +135,7 @@ export type VapiTasks = {
 type TasksOptions = {
   wallets: WalletStore;
   wallet: string;
+  address: VapiPaymentAccount["address"];
   config: VapiConfig;
   secrets: SecretStore;
   env: NodeJS.ProcessEnv;
@@ -140,11 +145,12 @@ type TasksOptions = {
   account: () => Promise<VapiPaymentAccount>;
   requireAccountLink: () => Promise<void>;
   currentSpendCaps: () => Promise<SpendCaps>;
-  injectedAddress?: VapiPaymentAccount["address"];
+  injected: boolean;
 };
 
 export function createVapiTasks(options: TasksOptions): VapiTasks {
-  const { wallets, wallet, config, secrets, env, paths, fetchImpl, injectedAddress } = options;
+  const { wallets, wallet, address, config, secrets, env, paths, fetchImpl, injected } = options;
+  const signingAddress = address.toLowerCase();
   const now = () => new Date();
 
   function initialize() {
@@ -162,7 +168,6 @@ export function createVapiTasks(options: TasksOptions): VapiTasks {
       rpcFor,
       limitsV2,
       fetch: publicNotFoundFetch(fetchImpl, baseUrl),
-      bindings: createScopeBindings(paths.directory),
     };
   }
 
@@ -178,22 +183,26 @@ export function createVapiTasks(options: TasksOptions): VapiTasks {
     return address as VapiPaymentAccount["address"];
   }
 
+  async function checkWalletAddress(subject: string) {
+    if ((await recordedAddress()).toLowerCase() !== signingAddress)
+      throw new TaskOperationError(
+        "wallet_address_mismatch",
+        `The ${subject} address differs from the recorded address of wallet ${wallet}.`,
+      );
+  }
+
+  const checkSigningAddress = () => checkWalletAddress("signing account");
+
   async function context(mode: "public" | "read" | "signed") {
     shared ??= initialize();
-    const { baseUrl, pending, rpcFor, limitsV2, fetch, bindings } = shared;
-    if (mode === "signed" && injectedAddress !== undefined) await options.requireAccountLink();
+    const { baseUrl, pending, rpcFor, limitsV2, fetch } = shared;
+    if (mode === "signed" && injected) await options.requireAccountLink();
     else await wallets.reload();
 
     let token: string | undefined;
-    let address: VapiPaymentAccount["address"] | undefined;
     if (mode !== "public" && wallets.entry(wallet)?.link !== undefined) {
-      const recorded = await recordedAddress();
-      if (injectedAddress !== undefined && injectedAddress.toLowerCase() !== recorded.toLowerCase())
-        throw new TaskOperationError(
-          "wallet_address_mismatch",
-          `The injected account address differs from the recorded address of wallet ${wallet}.`,
-        );
-      address = recorded;
+      const subject = injected ? "injected account" : "client wallet";
+      await checkWalletAddress(subject);
       token = await resolveTaskBearer({
         secrets,
         wallets,
@@ -203,6 +212,7 @@ export function createVapiTasks(options: TasksOptions): VapiTasks {
         fetchImpl,
         now: () => now().getTime(),
       });
+      if (token !== undefined) await checkWalletAddress(subject);
     }
     if (mode === "signed" && token === undefined)
       throw new TaskOperationError("not_signed_in", signInHint);
@@ -213,16 +223,13 @@ export function createVapiTasks(options: TasksOptions): VapiTasks {
       ...(token === undefined ? {} : { token }),
     });
     const signingAccount = async () => {
+      await checkSigningAddress();
       const account = await options.account();
-      const expected = address?.toLowerCase();
-      if (
-        account.address.toLowerCase() !== expected ||
-        (await recordedAddress()).toLowerCase() !== expected
-      )
-        throw new TasksChainError(
+      await checkSigningAddress();
+      if (account.address.toLowerCase() !== signingAddress)
+        throw new TaskOperationError(
+          "wallet_address_mismatch",
           `The signing account address differs from the recorded address of wallet ${wallet}.`,
-          false,
-          { authorizationExposed: false },
         );
       return account;
     };
@@ -236,24 +243,22 @@ export function createVapiTasks(options: TasksOptions): VapiTasks {
     const chain =
       token === undefined
         ? missingTasksChain
-        : lazyTasksChain(
-            async () =>
-              createTasksChain({
-                client,
-                account: await signingAccount(),
-                trustedFactories: config.tasksEscrowFactoryOverrides,
-                trustedDurations: config.tasksEscrowDurationOverrides,
-                env,
-                bindings,
-                ballotsHome: paths.directory,
-                rpcFor,
-                pending,
-                now,
-                onV2UntrustedOverride: (message) => process.stderr.write(`${message}\n`),
-              }),
-            pending,
-            address,
-          );
+        : {
+            ...missingTasksChain,
+            available: true,
+            signingAddress: address,
+            executeV2: createTaskV2Executor({
+              client,
+              account: { address },
+              resolveV2Signer: signingAccount,
+              trustedDurations: config.tasksEscrowDurationOverrides,
+              env,
+              rpcFor,
+              pending,
+              now,
+              onV2UntrustedOverride: (message) => process.stderr.write(`${message}\n`),
+            }),
+          };
     return {
       client,
       chain,
@@ -265,6 +270,7 @@ export function createVapiTasks(options: TasksOptions): VapiTasks {
       token,
       address,
       unlock,
+      checkSigningAddress,
     };
   }
 
@@ -312,33 +318,51 @@ export function createVapiTasks(options: TasksOptions): VapiTasks {
       );
     },
     async post(input) {
-      const prepared = prepareTaskPost(input, now());
-      const ctx = await acting();
+      const { market } = input;
+      if (market && ("budget" in market || "deadlineAt" in market))
+        throw new TaskInputError("Set the budget and deadline through the posting terms.");
+      if (
+        (market?.intake !== undefined &&
+          input.intake !== undefined &&
+          market.intake !== input.intake) ||
+        (market?.maxAwards !== undefined &&
+          input.maxAwards !== undefined &&
+          market.maxAwards !== input.maxAwards)
+      )
+        throw new TaskInputError("Conflicting market intake or award count.");
+      const intake = input.intake ?? market?.intake;
+      const maxAwards = input.maxAwards ?? market?.maxAwards;
+      const { audience, proofKinds } = market ?? {};
+      const prepared = prepareTaskPost({ ...input, intake }, now());
       const includeTerms =
         input.shape !== undefined || input.milestones || input.proofSpec || input.checkin;
-      const result = await postTask(ctx, {
-        order: {
-          title: input.title,
-          description: input.description,
-          policyFamily: "general-digital",
-          ...(includeTerms ? prepared.terms : {}),
-          ...(input.invitedProviderAddress === undefined
-            ? {}
-            : { invitedProviderAddress: input.invitedProviderAddress }),
+      const order = createOrderInputSchema.parse({
+        title: input.title,
+        description: input.description,
+        policyFamily: input.policyFamily ?? "general-digital",
+        ...(includeTerms ? prepared.terms : {}),
+        invitedProviderAddress: input.invitedProviderAddress,
+        listingDeliveryTimeSeconds: input.listingDeliveryTimeSeconds,
+        market: {
+          ...(intake === undefined ? {} : { intake }),
+          ...(maxAwards === undefined ? {} : { maxAwards }),
+          ...(audience === undefined ? {} : { audience }),
+          ...(proofKinds === undefined ? {} : { proofKinds }),
         },
+      });
+      const result = await postTask(await acting(), {
+        order,
         amount: prepared.amount,
         deadlineAt: prepared.deadlineAt,
-        ...(input.intake === undefined ? {} : { intake: input.intake }),
-        ...(input.maxAwards === undefined ? {} : { maxAwards: input.maxAwards }),
-        ...(input.webhook === undefined ? {} : { webhook: input.webhook }),
-        ...(input.onFeeUnavailable === undefined
-          ? {}
-          : { onFeeUnavailable: input.onFeeUnavailable }),
+        intake,
+        maxAwards,
+        webhook: input.webhook,
+        onFeeUnavailable: input.onFeeUnavailable,
       });
       // A legacy submissions post uses the market's award count as its bounty winner count.
       const expectedGrossBaseUnits =
-        !includeTerms && input.intake === "submissions"
-          ? prepared.escrowAmount * BigInt(input.maxAwards ?? 1)
+        !includeTerms && intake === "submissions"
+          ? prepared.escrowAmount * BigInt(maxAwards ?? 1)
           : prepared.escrowAmount;
       return {
         ...result,
@@ -356,10 +380,7 @@ export function createVapiTasks(options: TasksOptions): VapiTasks {
       const ctx = await acting();
       return await submitTask(ctx, {
         ...input,
-        ...(input.withdraw &&
-        !input.proposalId &&
-        input.address === undefined &&
-        ctx.address !== undefined
+        ...(input.withdraw && !input.proposalId && input.address === undefined
           ? { address: ctx.address }
           : {}),
         unlock: ctx.unlock,
@@ -429,6 +450,7 @@ export function createVapiTasks(options: TasksOptions): VapiTasks {
           ? {}
           : { expectedRequireHuman: input.expectedRequireHuman }),
         approval: { granted: input.approve === true },
+        beforeSigning: ctx.checkSigningAddress,
         policy: await taskPolicyForWallet({
           directory: paths.directory,
           wallet,

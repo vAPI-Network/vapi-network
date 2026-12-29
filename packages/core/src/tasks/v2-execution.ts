@@ -41,7 +41,7 @@ import {
 } from "../pay/spend-policy.js";
 import type { WalletName } from "../wallet/wallet-name.js";
 import type { TaskFundingApproval } from "./actions.js";
-import type { TasksChainOptions } from "./chain-options.js";
+import type { TasksChainOptions, TasksV2ReadOptions } from "./chain-options.js";
 import { isCodedTasksRefusal, TasksClientError, type TasksClient } from "./client.js";
 import {
   TaskOperationError,
@@ -145,7 +145,7 @@ const expiredFundingPending = (code = "operation_pending", signIn?: string) =>
 
 /** Returns the recovered operation, or clears the way for fresh funding after proof of expiry. */
 async function recoverExpiredFundingAuthorization(
-  options: TasksChainOptions,
+  options: TasksV2ReadOptions,
   input: {
     orderId: string;
     intent: z.infer<typeof taskV2IntentSchema>;
@@ -431,9 +431,21 @@ async function refreshCompletedTask(getOrder: TasksClient["getOrder"], orderId: 
   return { view: undefined, lifecycle: null, nextAction: null, statusRefreshed: false as const };
 }
 
+type TasksV2ExecutorOptions = TasksV2ReadOptions &
+  (
+    | { account: TasksChainOptions["account"]; resolveV2Signer?: never }
+    | { resolveV2Signer: () => Promise<TasksChainOptions["account"]> }
+  );
+
 /** Exact hosted plans, durable signed bytes, and hosted finality. No ABI encoding occurs here. */
-export function createTaskV2Executor(options: TasksChainOptions) {
+export function createTaskV2Executor(options: TasksV2ExecutorOptions) {
   const { client, account, pending, rpcFor } = options;
+  async function resolveSigner() {
+    const signer = options.resolveV2Signer ? await options.resolveV2Signer() : options.account;
+    if (!isAddressEqual(signer.address, account.address))
+      fail("The local signer differs from the verified task wallet.");
+    return signer;
+  }
   const now = options.now ?? (() => new Date());
   const sleep =
     options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
@@ -953,8 +965,9 @@ export function createTaskV2Executor(options: TasksChainOptions) {
               );
             await verifyV2TypedData(target, intent, action, account.address, pays);
             await bindTarget();
+            const signer = options.resolveV2Signer ? await resolveSigner() : options.account;
             await beforeSign();
-            const signature = await account.signTypedData(typed);
+            const signature = await signer.signTypedData(typed);
             await pending.markPreparationSigned?.(input.id, verb);
             if (action.action === "fund")
               fundingAuthorization = { message: typed.message, signature };
@@ -1155,7 +1168,7 @@ export function createTaskV2Executor(options: TasksChainOptions) {
                   await pending.nextNonce(plan.chainId, account.address),
                 );
                 const request = await prepareTransactionRequest(rpc, {
-                  account,
+                  account: options.resolveV2Signer ? account.address : options.account,
                   chain: null,
                   to: plan.to,
                   data: plan.data,
@@ -1166,8 +1179,9 @@ export function createTaskV2Executor(options: TasksChainOptions) {
                 if (request.gas === undefined) fail("The V2 transaction has no gas estimate.");
                 // Reserve only now: a step the node refuses to estimate (it would revert) is
                 // never signed, so it must not count against the daily cap either.
+                const signer = options.resolveV2Signer ? await resolveSigner() : options.account;
                 await beforeSign();
-                const raw = await account.signTransaction({
+                const raw = await signer.signTransaction({
                   ...request,
                   gas: bufferedV2Gas(request.gas!),
                 } as TransactionSerializable);

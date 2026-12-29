@@ -268,6 +268,7 @@ async function proposeAndFund(orderId: string) {
 
 `post` moves no money and returns the expected escrow total and claim cutoff for a separate funding call.
 Pass the returned `expected` fields to `execute` to verify the posted terms.
+Set `market.audience` or `market.proofKinds` to control who can respond and what proof they can send.
 If an amount passes the spend caps but exceeds the approval limit, `execute` returns `approval: true`.
 Call it with `approve: true` to approve the step. Approval never raises a spend cap.
 

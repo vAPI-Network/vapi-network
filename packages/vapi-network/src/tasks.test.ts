@@ -307,6 +307,42 @@ describe("vapi.tasks", () => {
     },
   );
 
+  it("refuses a replacement named wallet before reading its bearer", async () => {
+    const local = await setup();
+    const client = await local.client();
+    const link = local.store.entry("main")!.link!;
+    await local.store.remove("main", { allowDefault: true });
+    await local.store.importKey("main", `0x${"ab".repeat(32)}`, { spendCaps: CAPS });
+    await local.store.setLink("main", link);
+    await setToken(local.secrets, "replacement-access");
+    expect(await local.store.readAddress("main")).not.toBe(client.wallet.address);
+    local.secrets.get.mockClear();
+
+    for (const request of [
+      () => client.tasks.pending(),
+      () => client.tasks.show({ id: ID }),
+      () => client.tasks.execute(FUND),
+    ]) {
+      await expect(request()).rejects.toMatchObject({ code: "wallet_address_mismatch" });
+    }
+    expect(local.secrets.get).not.toHaveBeenCalledWith(TOKEN_KEY);
+    expect(local.fetch).not.toHaveBeenCalled();
+  });
+
+  it("refuses a private request if the wallet changes while loading its bearer", async () => {
+    const local = await setup();
+    const { tasks } = await local.client();
+    const address = vi.spyOn(WalletStore.prototype, "readAddress");
+    const get = local.secrets.get.getMockImplementation()!;
+    local.secrets.get.mockImplementation(async (key) => {
+      if (key === TOKEN_KEY) address.mockResolvedValue(OWNER);
+      return await get(key);
+    });
+
+    await expect(tasks.pending()).rejects.toMatchObject({ code: "wallet_address_mismatch" });
+    expect(local.fetch).not.toHaveBeenCalled();
+  });
+
   it("uses the current bearer on each signed-in call without opening the vault", async () => {
     const local = await setup();
     const calls: (string | null)[] = [];
@@ -385,6 +421,9 @@ describe("vapi.tasks", () => {
         ...(kind === "explicit"
           ? ({ shape: "bounty", winners: 3, rewardPerWinner: "0.50" } as const)
           : ({ intake: "submissions", maxAwards: 3, amountUsd: "0.50" } as const)),
+        market: { audience: "verified" as const, proofKinds: ["photo" as const] },
+        listingDeliveryTimeSeconds: 3600,
+        policyFamily: "research-data" as const,
         fund: true,
       };
       await expect(tasks.post(input)).resolves.toMatchObject({
@@ -395,13 +434,34 @@ describe("vapi.tasks", () => {
       expect(post).not.toHaveBeenCalled();
       expect(createOrder.mock.calls[0]?.[0]).not.toHaveProperty("fund");
       expect(createOrder.mock.calls[0]?.[0]).toMatchObject({
-        policyFamily: "general-digital",
-        market: { budget: { amountBaseUnits: "500000" } },
+        policyFamily: "research-data",
+        listingDeliveryTimeSeconds: 3600,
+        market: {
+          audience: "verified",
+          proofKinds: ["photo"],
+          budget: { amountBaseUnits: "500000" },
+        },
         ...(kind === "explicit" ? { bounty: { winners: 3 } } : {}),
       });
       expect(local.fetch).not.toHaveBeenCalled();
     },
   );
+
+  it("rejects market terms that would override the computed funding amount or deadline", async () => {
+    const local = await setup();
+    const { tasks } = await local.client();
+    const input = {
+      title: "Write a report",
+      description: "Write a report using the published data.",
+      deadline: "48h",
+      amountUsd: "0.50",
+      market: { budget: { asset: "USDC", amountBaseUnits: "1", network: "eip155:8453" } },
+    };
+    await expect(tasks.post(input as Parameters<VapiTasks["post"]>[0])).rejects.toThrow(
+      "Set the budget and deadline through the posting terms.",
+    );
+    expect(local.fetch).not.toHaveBeenCalled();
+  });
 
   it("rejects jury and vote actions and requires exactly one of write or consent", async () => {
     const local = await setup();
@@ -434,11 +494,13 @@ describe("vapi.tasks.execute", () => {
   it("re-reads per-task policy and refuses funding without signing or writing the ledger", async () => {
     const fixture = await fundingSetup();
     await putPolicy(fixture.store, 0.25);
+    fixture.unlock.mockRejectedValue(new Error("Vault locked"));
     await expect(fixture.tasks.execute({ ...FUND, approve: true })).resolves.toMatchObject({
       ok: false,
       reason: "policy.perTask",
     });
     await fixture.expectNoSpend();
+    expect(fixture.unlock).not.toHaveBeenCalled();
   });
 
   it("applies a daily cap lowered in a second store after client creation despite approval", async () => {
@@ -471,6 +533,7 @@ describe("vapi.tasks.execute", () => {
         approval: true,
       });
       await fixture.expectNoSpend();
+      expect(fixture.unlock).not.toHaveBeenCalled();
     },
   );
 
@@ -533,6 +596,16 @@ describe("vapi.tasks.execute", () => {
       await expect(readFile(otherLedger)).rejects.toMatchObject({ code: "ENOENT" });
     },
   );
+
+  it("leaves the spend ledger untouched if an approved signature cannot open the vault", async () => {
+    const fixture = await fundingSetup();
+    fixture.unlock.mockRejectedValue(new Error("Vault locked"));
+    await expect(fixture.tasks.execute({ ...FUND, approve: true })).rejects.toMatchObject({
+      code: "chain_error",
+    });
+    expect(fixture.unlock).toHaveBeenCalledOnce();
+    await fixture.expectNoSpend();
+  });
 
   it("refuses to sign after the recorded address changes during hosted preparation", async () => {
     const fixture = await fundingSetup(true);

@@ -305,6 +305,7 @@ export async function createVapiClient(options: VapiClientOptions = {}): Promise
     tasks: createVapiTasks({
       wallets,
       wallet: selected.name,
+      address,
       config,
       secrets,
       env,
@@ -314,7 +315,7 @@ export async function createVapiClient(options: VapiClientOptions = {}): Promise
       account,
       requireAccountLink,
       currentSpendCaps,
-      ...(injected === undefined ? {} : { injectedAddress: injected.address }),
+      injected: injected !== undefined,
     }),
     router: {
       async models() {

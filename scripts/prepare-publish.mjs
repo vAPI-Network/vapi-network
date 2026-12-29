@@ -2,6 +2,8 @@ import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { stageDeclarations } from "./stage-declarations.mjs";
+
 // npm reads package.json before prepack runs, so manifests cannot be safely
 // rewritten in place. Build first, then publish the self-contained package from
 // its generated publish/ directory. `files` entries are intentionally treated
@@ -63,6 +65,8 @@ for (const packageRoot of packageDirectories) {
   for (const entry of packageFiles) {
     await cp(join(packageRoot, entry), join(publishRoot, entry), { recursive: true });
   }
+  if (manifest.name === "vapi-network")
+    await stageDeclarations(join(packageRoot, "dist"), join(publishRoot, "dist"), "index.d.ts");
   await cp(join(repositoryRoot, "LICENSE"), join(publishRoot, "LICENSE"));
   try {
     await cp(join(packageRoot, "README.md"), join(publishRoot, "README.md"));

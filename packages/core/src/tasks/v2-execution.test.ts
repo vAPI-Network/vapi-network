@@ -1582,6 +1582,30 @@ function fundingIntent(chainId = 84532, usdc: `0x${string}` = USDC) {
   };
 }
 describe("review: funding authorizations", () => {
+  it("resolves a deferred signer only after approving a typed funding authorization", async () => {
+    const f = await fixture("v2-fund");
+    f.client.prepareV2.mockResolvedValue(fundingIntent());
+    const resolveV2Signer = vi.fn(async () => {
+      throw new Error("Vault locked");
+    });
+    const execute = createTaskV2Executor({ ...f.options, resolveV2Signer });
+    const input = {
+      ...f.input,
+      write: { action: "fund" } as const,
+      policy: { maxPerTaskUsd: 200, approveAboveUsd: 50 },
+    };
+    await expect(execute(input)).resolves.toMatchObject({ ok: false, approval: true });
+    expect(resolveV2Signer).not.toHaveBeenCalled();
+
+    await expect(execute({ ...input, approval: { granted: true } })).rejects.toMatchObject({
+      code: "chain_error",
+    });
+    expect(resolveV2Signer).toHaveBeenCalledOnce();
+    expect(f.typedSign).not.toHaveBeenCalled();
+    expect(f.rpc.sendRawTransaction).not.toHaveBeenCalled();
+    await expect(readFile(f.input.ledgerPath)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it.each([
     "recipient",
     "unregistered recipient",

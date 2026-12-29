@@ -24,3 +24,7 @@ export type TasksChainOptions = {
   /** VAPI_HOME directory for sealed jury ballots (`tasks/ballots/`). */
   ballotsHome?: string;
 };
+
+export type TasksV2ReadOptions = Omit<TasksChainOptions, "account"> & {
+  account: Pick<LocalAccount, "address">;
+};
