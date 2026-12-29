@@ -10,6 +10,7 @@ import {
   type WalletStore,
 } from "@vapi-network/core";
 import {
+  checkSubmitInput,
   taskV2PreparedSchema,
   executeTaskV2,
   commitBountyEntryTask,
@@ -330,7 +331,7 @@ export const tasksProposeTool = descriptor(
   },
 );
 export const tasksSubmitTool = descriptor(
-  "Store a signed bounty entry with HTTPS proof and optional files, or use withdraw:true to remove the stored entry. Pass durationSeconds only when the task has no duration of its own. Use action commit or withdraw for a hosted-prepared onchain transaction. Onchain actions cost gas and move no USDC.",
+  "Store a signed bounty entry with HTTPS proof, files or both, or use withdraw:true to remove the stored entry. Pass durationSeconds only when the task has no duration of its own. Use action commit or withdraw for a hosted-prepared onchain transaction. Onchain actions cost gas and move no USDC.",
   {
     ...participant,
     proofUrls: z
@@ -1069,14 +1070,16 @@ export function createTasksTools(options: TasksToolsOptions) {
             : await withdrawBountyCommitmentTask(ctx, base);
         return taskResult(result, !result.ok);
       }
-      if (input.withdraw && (input.proofUrls?.length || input.files?.length))
-        throw new TaskInputError("withdraw cannot be combined with proof or files.");
-      if (!input.withdraw && !input.proofUrls?.length)
-        throw new TaskInputError("submit needs proofUrls or withdraw:true.");
-      if (!input.withdraw && input.proposalId)
-        throw new TaskInputError("proposalId requires withdraw:true.");
-      if (input.withdraw && input.durationSeconds !== undefined)
-        throw new TaskInputError("durationSeconds cannot be combined with withdraw:true.");
+      checkSubmitInput(
+        { ...input, proof: input.proofUrls },
+        {
+          proof: "proofUrls",
+          files: "files",
+          withdraw: "withdraw:true",
+          proposalId: "proposalId",
+          durationSeconds: "durationSeconds",
+        },
+      );
       const files = await Promise.all((input.files ?? []).map(readTaskFile));
       const ctx = await acting(input.wallet);
       return taskResult(

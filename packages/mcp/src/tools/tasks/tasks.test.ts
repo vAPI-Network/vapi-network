@@ -2696,6 +2696,7 @@ describe("Tasks v2 local MCP parity", () => {
         escrowContract: "0x2222222222222222222222222222222222222222",
       })),
       submit: vi.fn(async () => ({ submission: { id: ESCROW } })),
+      uploadFile: vi.fn(async () => ({ file: { sha256: "ab".repeat(32) } })),
     } as unknown as TasksClient;
     const signer = privateKeyToAccount(PRIVATE_KEY);
     const payment = vi
@@ -2739,6 +2740,26 @@ describe("Tasks v2 local MCP parity", () => {
     expect(client.submit).toHaveBeenCalledTimes(1);
     expect(vi.mocked(client.submit).mock.calls[0]![1]).toMatchObject({
       signedPayload: { milestones: [{ workDurationSeconds: 3600 }] },
+    });
+    const home = await mkdtemp(join(tmpdir(), "vapi-mcp-entry-"));
+    try {
+      const file = join(home, "entry.txt");
+      await writeFile(file, "entry");
+      const filesOnly = await server.callTool({
+        name: "tasks.submit",
+        arguments: { id: ID, files: [file], durationSeconds: 3600 },
+      });
+      expect(filesOnly.isError, JSON.stringify(filesOnly)).not.toBe(true);
+      expect(vi.mocked(client.submit).mock.calls[1]![1]).toMatchObject({
+        signedPayload: { proof: [{ kind: "file", value: "ab".repeat(32), label: "entry.txt" }] },
+      });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+    const empty = await server.callTool({ name: "tasks.submit", arguments: { id: ID } });
+    expect(JSON.parse((empty.content as { text: string }[])[0]!.text)).toMatchObject({
+      code: "invalid_input",
+      message: "submit needs proofUrls or files.",
     });
   });
   it("preserves the canonical hosted lifecycle and all recorded deck watch payloads", async () => {

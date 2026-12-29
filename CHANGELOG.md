@@ -12,6 +12,11 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Fixed
+
+- `vapi task submit` and `tasks.submit` accept a bounty entry with only uploaded files, as vAPI does. They required a proof link before.
+- `submitTask` in the SDK refuses input that does not fit together, such as `withdraw` with proof, before any request. The CLI and MCP now use this same check.
+
 ## 0.23.0 - 2026-12-23
 
 This release protects wallet limits during concurrent account changes and requires a person at a terminal to approve higher limits or sweep funds to a different address.

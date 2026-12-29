@@ -307,6 +307,44 @@ export async function proposeTask(
     { ...context, claimsCloseAt: workOrder.terms?.claimsCloseAt },
   );
 }
+const SUBMIT_FIELDS = {
+  proof: "proof",
+  files: "files",
+  withdraw: "withdraw",
+  proposalId: "proposalId",
+  durationSeconds: "durationSeconds",
+};
+
+/**
+ * Which submit inputs fit together. `submitTask` applies this itself; the CLI and
+ * MCP call it first with the names their caller typed, so a bad combination is
+ * refused before a file is read or a wallet is opened.
+ */
+export function checkSubmitInput(
+  input: {
+    proof?: readonly unknown[] | undefined;
+    files?: readonly unknown[] | undefined;
+    withdraw?: boolean | undefined;
+    proposalId?: string | undefined;
+    durationSeconds?: number | string | undefined;
+  },
+  names: typeof SUBMIT_FIELDS = SUBMIT_FIELDS,
+): void {
+  const evidence = Boolean(input.proof?.length || input.files?.length);
+  if (!input.withdraw) {
+    if (input.proposalId)
+      throw new TaskInputError(`${names.proposalId} requires ${names.withdraw}.`);
+    if (!evidence) throw new TaskInputError(`submit needs ${names.proof} or ${names.files}.`);
+    return;
+  }
+  if (evidence)
+    throw new TaskInputError(
+      `${names.withdraw} cannot be combined with ${names.proof} or ${names.files}.`,
+    );
+  if (input.durationSeconds !== undefined)
+    throw new TaskInputError(`${names.durationSeconds} cannot be combined with ${names.withdraw}.`);
+}
+
 export async function submitTask(
   context: TaskOperationContext,
   input: {
@@ -320,8 +358,7 @@ export async function submitTask(
     durationSeconds?: number;
   },
 ): Promise<SubmitResponse> {
-  if (input.withdraw && input.durationSeconds !== undefined)
-    throw new TaskInputError("durationSeconds cannot be combined with withdraw.");
+  checkSubmitInput(input);
   if (input.withdraw) {
     let proposalId = input.proposalId;
     if (!proposalId) {

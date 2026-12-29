@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 
 import { getVapiPaths, loadConfig, spendCapsForWallet } from "@vapi-network/core";
 import {
+  checkSubmitInput,
   executeTaskV2,
   taskUsesV2,
   TaskOperationError,
@@ -165,7 +166,7 @@ export const MAIN_TASK_USAGE = taskUsage(
 );
 
 const TASK_USAGE = taskUsage(
-  "(--proof <https-url>... [--file <path>...] [--duration <dur>] | --withdraw [--proposal-id <id>] | --action commit [--proposal-id <id>] | --action withdraw)",
+  "([--proof <https-url>...] [--file <path>...] [--duration <dur>] | --withdraw [--proposal-id <id>] | --action commit [--proposal-id <id>] | --action withdraw)",
   "[<proposalId>|--worker <addr> [--action request-consent]|--winners a,b,c]",
 );
 
@@ -775,15 +776,23 @@ async function taskCommandInner(
   }
   if (verb === "submit") {
     const urls = parsed.many("--proof");
-    if (parsed.one("--proposal-id") && !parsed.has("--withdraw"))
-      throw new UsageError("--proposal-id requires --withdraw.");
-    if (parsed.has("--withdraw") && (urls.length || parsed.many("--file").length))
-      throw new UsageError("--withdraw cannot be combined with proof or files.");
-    if (!parsed.has("--withdraw") && !urls.length)
-      throw new UsageError("submit needs at least one --proof <https-url>.");
     const durationText = parsed.one("--duration");
-    if (parsed.has("--withdraw") && durationText !== undefined)
-      throw new UsageError("--duration cannot be combined with --withdraw.");
+    checkSubmitInput(
+      {
+        proof: urls,
+        files: parsed.many("--file"),
+        withdraw: parsed.has("--withdraw"),
+        proposalId: parsed.one("--proposal-id"),
+        durationSeconds: durationText,
+      },
+      {
+        proof: "--proof",
+        files: "--file",
+        withdraw: "--withdraw",
+        proposalId: "--proposal-id",
+        durationSeconds: "--duration",
+      },
+    );
     let durationSeconds: number | undefined;
     if (durationText !== undefined) {
       durationSeconds = proposalDurationSeconds(parseTaskDuration(durationText, now));
