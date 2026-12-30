@@ -1791,7 +1791,7 @@ describe("vapi task", () => {
     const human = await invoke(argv, dependencies, false);
     expect(human.code).toBe(0);
     expect(human.stdout.join("\n")).toContain(
-      `The entry is stored but not on chain yet. Commit it at least 10 minutes before the deadline (2027-01-06T00:00:00.000Z) to be eligible for an award. This costs gas and moves no USDC.\nRun vapi task submit ${ID} --action commit --account `,
+      `The entry is stored but not on chain yet. Commit it at least 10 minutes before the deadline (2027-01-06T00:00:00.000Z) to be eligible for an award. This costs gas and moves no USDC.\nRun vapi task submit ${ID} --action commit --proposal-id ${PROPOSAL_ID} --account `,
     );
     expect((await invoke(argv, dependencies)).value).toMatchObject({
       nextStep: { action: "commit" },

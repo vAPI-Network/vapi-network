@@ -412,12 +412,25 @@ export function createVapiTasks(options: TasksOptions): VapiTasks {
     },
     async commitEntry({ id, proposalId }) {
       const ctx = await acting();
-      return await commitBountyEntryTask(ctx, {
-        id,
-        address: ctx.address,
-        ...(proposalId === undefined ? {} : { proposalId }),
-        ...(await localControls()),
-      });
+      const { executeV2 } = ctx.chain;
+      // Core takes no signing hook for entry writes, and a saved transaction is sent again
+      // without a new signature. Recheck the wallet here, as `execute` does.
+      const chain = {
+        ...ctx.chain,
+        ...(executeV2 && {
+          executeV2: (step: Parameters<typeof executeV2>[0]) =>
+            executeV2({ ...step, beforeSigning: ctx.checkSigningAddress }),
+        }),
+      };
+      return await commitBountyEntryTask(
+        { ...ctx, chain },
+        {
+          id,
+          address: ctx.address,
+          ...(proposalId === undefined ? {} : { proposalId }),
+          ...(await localControls()),
+        },
+      );
     },
     async claim(input) {
       const ctx = await acting();

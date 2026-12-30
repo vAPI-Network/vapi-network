@@ -273,7 +273,7 @@ Set `market.audience` or `market.proofKinds` to control who can respond and what
 If an amount passes the spend caps but exceeds the approval limit, `execute` returns `approval: true`.
 Call it with `approve: true` to approve the step. Approval never raises a spend cap.
 
-`submit` stores a bounty entry. When its result has `nextStep`, call `vapi.tasks.commitEntry({ id })` to put the entry on chain.
+`submit` stores a bounty entry. When its result has `nextStep`, call `vapi.tasks.commitEntry({ id, proposalId: nextStep.proposalId })` to put the entry on chain.
 Only a committed entry can win. The commit costs gas and moves no USDC.
 
 ### Lower-level Tasks API

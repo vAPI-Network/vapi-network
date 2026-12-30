@@ -371,14 +371,25 @@ export function checkSubmitInput(
     throw new TaskInputError(`${names.durationSeconds} cannot be combined with ${names.withdraw}.`);
 }
 
-export type BountyEntryNextStep = { action: "commit"; message: string };
+export type BountyEntryNextStep = { action: "commit"; proposalId: string; message: string };
+type SubmitResult = SubmitResponse & { nextStep?: BountyEntryNextStep };
 
 /** vAPI stores the entry; only the entrant's own on-chain commitment makes it eligible. */
-function bountyEntryNextStep(deadlineAt: string | null): BountyEntryNextStep {
+function bountyEntryNextStep(proposalId: string, deadlineAt: string | null): BountyEntryNextStep {
+  const deadline = new Date(deadlineAt ?? Number.NaN);
+  const at = Number.isNaN(deadline.getTime()) ? "" : ` (${deadline.toISOString()})`;
   return {
     action: "commit",
-    message: `The entry is stored but not on chain yet. Commit it at least 10 minutes before the deadline${deadlineAt ? ` (${deadlineAt})` : ""} to be eligible for an award. This costs gas and moves no USDC.`,
+    proposalId,
+    message: `The entry is stored but not on chain yet. Commit it at least 10 minutes before the deadline${at} to be eligible for an award. This costs gas and moves no USDC.`,
   };
+}
+
+/** The response schema keeps unknown fields, so drop a `nextStep` that the server sent. */
+function submitResult(response: SubmitResponse, nextStep?: BountyEntryNextStep): SubmitResult {
+  const result: SubmitResult = { ...response };
+  delete result.nextStep;
+  return nextStep ? { ...result, nextStep } : result;
 }
 
 export async function submitTask(
@@ -393,7 +404,7 @@ export async function submitTask(
     address?: string;
     durationSeconds?: number;
   },
-): Promise<SubmitResponse & { nextStep?: BountyEntryNextStep }> {
+): Promise<SubmitResult> {
   checkSubmitInput(input);
   if (input.withdraw) {
     let proposalId = input.proposalId;
@@ -420,7 +431,7 @@ export async function submitTask(
         );
       proposalId = matches[0]!.id;
     }
-    return taskRequest(
+    const withdrawn = await taskRequest(
       "submit",
       "submit",
       () =>
@@ -441,6 +452,7 @@ export async function submitTask(
         );
       throw error;
     });
+    return submitResult(withdrawn);
   }
   // Each upload contributes one fixed-width SHA-256 and its file name to the proof note.
   const projected = [
@@ -552,9 +564,12 @@ export async function submitTask(
       ),
     { ...context, claimsCloseAt: task.claimsCloseAt ?? task.terms?.claimsCloseAt },
   );
-  return task.terms?.shape === "bounty"
-    ? { ...submitted, nextStep: bountyEntryNextStep(task.deadlineAt) }
-    : submitted;
+  return submitResult(
+    submitted,
+    task.terms?.shape === "bounty"
+      ? bountyEntryNextStep(submitted.proposal.id, task.deadlineAt)
+      : undefined,
+  );
 }
 
 const nothingSubmitted = "Nothing was submitted.";

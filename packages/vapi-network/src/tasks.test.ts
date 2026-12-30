@@ -13,6 +13,7 @@ import {
   bountySubmissionHash,
   canonicalJson,
   createTasksRpcFor,
+  createTaskV2Executor,
   V2_RESOLVER_ACTIONS,
   type TasksClient,
 } from "@vapi-network/core/tasks";
@@ -24,7 +25,11 @@ import type { VapiTasks } from "./tasks.js";
 
 vi.mock("@vapi-network/core/tasks", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@vapi-network/core/tasks")>();
-  return { ...actual, createTasksRpcFor: vi.fn(actual.createTasksRpcFor) };
+  return {
+    ...actual,
+    createTasksRpcFor: vi.fn(actual.createTasksRpcFor),
+    createTaskV2Executor: vi.fn(actual.createTaskV2Executor),
+  };
 });
 
 vi.mock("@vapi-network/mcp", async (importOriginal) => {
@@ -728,6 +733,17 @@ describe("vapi.tasks.commitEntry", () => {
       expect.objectContaining({ idempotencyKey: expect.any(String) }),
     );
     await fixture.expectNoSpend();
+  });
+
+  it("rechecks the recorded wallet right before a saved transaction is sent again", async () => {
+    const fixture = await entrySetup();
+    const execute = vi.fn<ReturnType<typeof createTaskV2Executor>>();
+    vi.mocked(createTaskV2Executor).mockReturnValueOnce(execute);
+    await fixture.tasks.commitEntry({ id: ID });
+    const { beforeSigning } = execute.mock.calls[0]![0];
+    await expect(beforeSigning?.()).resolves.toBeUndefined();
+    vi.spyOn(WalletStore.prototype, "readAddress").mockResolvedValue(OWNER);
+    await expect(beforeSigning!()).rejects.toThrow(/signing account address differs/u);
   });
 
   it("refuses a task that is not a bounty before any preparation", async () => {

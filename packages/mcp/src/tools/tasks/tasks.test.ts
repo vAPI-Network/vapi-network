@@ -2824,12 +2824,19 @@ describe("Tasks v2 local MCP parity", () => {
       deadlineAt: null,
       terms: { shape: "bounty" },
     } as Awaited<ReturnType<TasksClient["publicTask"]>>);
+    vi.mocked(client.submit).mockResolvedValueOnce({
+      proposal: { id: ESCROW },
+    } as Awaited<ReturnType<TasksClient["submit"]>>);
     const entry = await server.callTool({
       name: "tasks.submit",
       arguments: { id: ID, proofUrls: ["https://example.com/proof"], durationSeconds: 3600 },
     });
     expect(entry.structuredContent).toMatchObject({
-      nextStep: { action: "commit", message: expect.stringContaining("not on chain yet") },
+      nextStep: {
+        action: "commit",
+        proposalId: ESCROW,
+        message: expect.stringContaining("not on chain yet"),
+      },
     });
     const home = await mkdtemp(join(tmpdir(), "vapi-mcp-entry-"));
     try {

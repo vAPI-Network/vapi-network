@@ -862,7 +862,7 @@ async function taskCommandInner(
       ...("nextStep" in result && result.nextStep
         ? [
             result.nextStep.message,
-            `Run vapi task submit ${id} --action commit --account ${target.name}`,
+            `Run vapi task submit ${id} --action commit --proposal-id ${result.nextStep.proposalId} --account ${target.name}`,
           ]
         : []),
     ]);
