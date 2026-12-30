@@ -1,6 +1,6 @@
 {
   "name": "@vapi-network/cli",
-  "version": "0.23.0",
+  "version": "0.24.0",
   "description": "Command-line interface for vAPI Network: Tasks, Call, Router and Stake from one non-custodial wallet",
   "license": "Apache-2.0",
   "repository": {

@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+## 0.24.0 - 2026-12-30
+
+This release adds `vapi.tasks` to the SDK, saves tasks as private drafts, and lets machines that only reach the internet through an HTTPS proxy sign in and send reports.
+
 ### Breaking
 
 - `createOrder`, `post` and `postTask` can return a saved draft (`action: "draft_saved"`) instead of a task. Check for `action` before you read `workOrder`, `task` or `result`. A linked agent's saved draft was an error before.

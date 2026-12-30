@@ -3,7 +3,7 @@
   "name": "io.github.vAPI-Network/vapi-network",
   "title": "vAPI Network client",
   "description": "Let agents post, do and get paid for tasks on vAPI and pay x402 APIs from a local USDC wallet.",
-  "version": "0.23.0",
+  "version": "0.24.0",
   "websiteUrl": "https://vapinetwork.ai",
   "icons": [
     {
@@ -28,7 +28,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "vapi-network",
-      "version": "0.23.0",
+      "version": "0.24.0",
       "transport": {
         "type": "stdio"
       },

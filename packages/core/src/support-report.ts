@@ -14,7 +14,7 @@ import {
 } from "./pay/net-guard.js";
 import { readReceipts } from "./pay/receipts.js";
 
-export const VAPI_CLIENT_VERSION = "0.23.0";
+export const VAPI_CLIENT_VERSION = "0.24.0";
 export const MAX_SUPPORT_REPORT_SEND_MESSAGE_LENGTH = 2_000;
 
 export type SupportSystemInfo = {

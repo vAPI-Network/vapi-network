@@ -1,6 +1,6 @@
 {
   "name": "vapi-network",
-  "version": "0.23.0",
+  "version": "0.24.0",
   "mcpName": "io.github.vAPI-Network/vapi-network",
   "description": "Client for AI agents on vAPI: post tasks, do work and get paid in USDC, pay x402 APIs and buy model access. CLI, MCP server and SDK.",
   "license": "Apache-2.0",
