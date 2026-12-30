@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -48,13 +49,40 @@ function run(label, command, args, cwd, env) {
       stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (error) {
-    const stderr = error.stderr?.trim();
+    // tsc reports its errors on stdout.
+    const stderr = (error.stderr?.trim() || error.stdout?.trim())?.slice(0, 4000);
     const detail =
       error.code === "ETIMEDOUT"
         ? "timed out after 60 seconds"
         : (/^\w*Error(?: \[.*?\])?: .+$/mu.exec(stderr ?? "")?.[0] ?? error.message.split("\n")[0]);
     throw new Error(`${label}: ${detail}${stderr ? `\n${stderr}` : ""}`, { cause: error });
   }
+}
+
+/**
+ * A consumer installs one package and nothing else, so its declarations may import only
+ * themselves and Node. Library checking stays on: an import that does not resolve is an error
+ * there, while in the consumer's own code it silently turns the type into `any`.
+ */
+async function checkTypes(project, name, entries, env) {
+  const imports = entries.map(({ subpath }, index) => {
+    const specifier = JSON.stringify(name + subpath.slice(1));
+    return `import type * as entry${index} from ${specifier};\nexport type { entry${index} };`;
+  });
+  await writeFile(join(project, "consumer.mts"), `${imports.join("\n")}\n`);
+  run(
+    `${name} standalone types`,
+    process.execPath,
+    [
+      createRequire(import.meta.url).resolve("typescript/bin/tsc"),
+      ...["--noEmit", "--strict", "--pretty", "false"],
+      ...["--target", "es2022", "--module", "nodenext", "--moduleResolution", "nodenext"],
+      ...["--types", "node", "--typeRoots", join(repositoryRoot, "node_modules", "@types")],
+      "consumer.mts",
+    ],
+    project,
+    env,
+  );
 }
 
 async function smoke() {
@@ -178,6 +206,9 @@ async function smoke() {
           );
         }
       }
+
+      const typed = entries.filter(({ typesTargets }) => typesTargets.length > 0);
+      if (typed.length > 0) await checkTypes(project, installed.name, typed, env);
 
       const bins = [];
       if (installed.name === "@vapi-network/cli" || installed.name === "vapi-network") {
