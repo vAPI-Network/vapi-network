@@ -69,18 +69,24 @@ function run(label, command, args, cwd, env) {
   }
 }
 
-// Each wrong use compiles, and leaves its directive unused, once the type degrades to `any`.
+// The valid calls must compile. Each wrong one differs in a single value, so once that type
+// degrades to `any` the line compiles and its unused directive is the error.
 const TYPED_CONSUMER = `import type { VapiTasks } from "vapi-network";
 export async function check(tasks: VapiTasks) {
+  const post = { description: "", amountUsd: "1", deadline: "1h" };
+  await tasks.post({ ...post, title: "" });
   // @ts-expect-error A title is text.
-  await tasks.post({ title: 1, description: "", amount: "1", deadline: "1h" });
+  await tasks.post({ ...post, title: 1 });
+  await tasks.execute({ id: "", write: { action: "fund" } });
   // @ts-expect-error A task id is text.
   await tasks.execute({ id: 1, write: { action: "fund" } });
+  const shown: object = await tasks.show({ id: "" });
   // @ts-expect-error A task is an object.
   const task: number = await tasks.show({ id: "" });
+  const submitted: object = await tasks.submit({ id: "", proof: [], files: [] });
   // @ts-expect-error A submission result is an object.
   const entry: number = await tasks.submit({ id: "", proof: [], files: [] });
-  return [task, entry];
+  return [shown, task, submitted, entry];
 }
 `;
 const VIEM_CONSUMER = `import { createVapiClient, type core } from "vapi-network";
