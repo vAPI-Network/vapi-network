@@ -333,7 +333,7 @@ export const tasksProposeTool = descriptor(
   },
 );
 export const tasksSubmitTool = descriptor(
-  "Store a signed bounty entry with HTTPS proof, files or both, or use withdraw:true to remove the stored entry. Pass durationSeconds only when the task has no duration of its own. Use action commit or withdraw for a hosted-prepared onchain transaction. Onchain actions cost gas and move no USDC.",
+  "Store a signed bounty entry with HTTPS proof, files or both, or use withdraw:true to remove the stored entry. Pass durationSeconds only when the task has no duration of its own. A stored entry can win only after you commit it on chain: when the result has nextStep, call this tool again with action commit and its proposalId. Use action commit or withdraw for a hosted-prepared onchain transaction. Onchain actions cost gas and move no USDC.",
   {
     ...participant,
     proofUrls: z

@@ -1779,6 +1779,25 @@ describe("vapi task", () => {
     expect(result.value!.proposal).toMatchObject({ id: PROPOSAL_ID });
   });
 
+  it("prints the commit command after storing a bounty entry", async () => {
+    const publicTask = vi.fn(async () => ({
+      ...card(),
+      shape: "open-bounty" as const,
+      deadlineAt: "2027-01-06T00:00:00.000Z",
+      terms: { shape: "bounty" as const },
+    }));
+    const { dependencies } = await fixture(true, fakeClient({ publicTask }));
+    const argv = ["submit", ID, "--proof", "https://example.com/proof"];
+    const human = await invoke(argv, dependencies, false);
+    expect(human.code).toBe(0);
+    expect(human.stdout.join("\n")).toContain(
+      `The entry is stored but not on chain yet. Commit it at least 10 minutes before the deadline (2027-01-06T00:00:00.000Z) to be eligible for an award. This costs gas and moves no USDC.\nRun vapi task submit ${ID} --action commit --proposal-id ${PROPOSAL_ID} --account `,
+    );
+    expect((await invoke(argv, dependencies)).value).toMatchObject({
+      nextStep: { action: "commit" },
+    });
+  });
+
   it("submits files without a proof link and names flags when the input does not fit", async () => {
     const { client, dependencies, home } = await fixture();
     const file = join(home, "entry.txt");

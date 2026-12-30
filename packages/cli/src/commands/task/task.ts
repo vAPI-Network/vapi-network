@@ -859,6 +859,12 @@ async function taskCommandInner(
       parsed.has("--withdraw")
         ? `Withdrew submission for task ${id}.`
         : `Submitted proof for task ${id}.`,
+      ...("nextStep" in result && result.nextStep
+        ? [
+            result.nextStep.message,
+            `Run vapi task submit ${id} --action commit --proposal-id ${result.nextStep.proposalId} --account ${target.name}`,
+          ]
+        : []),
     ]);
     return;
   }

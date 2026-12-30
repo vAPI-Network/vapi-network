@@ -15,6 +15,7 @@ import {
   awardTask,
   checkinInputSchema,
   claimPoolTask,
+  commitBountyEntryTask,
   createOrderInputSchema,
   createPendingTransactions,
   createTaskV2Executor,
@@ -121,6 +122,10 @@ export type VapiTasks = {
   >;
   propose(input: Omit<InputOf<typeof proposeTask>, "unlock">): ReturnType<typeof proposeTask>;
   submit(input: Omit<InputOf<typeof submitTask>, "unlock">): ReturnType<typeof submitTask>;
+  /** Commits this wallet's stored bounty entry on chain. Only a committed entry can win. */
+  commitEntry(
+    input: Pick<InputOf<typeof commitBountyEntryTask>, "id" | "proposalId">,
+  ): ReturnType<typeof commitBountyEntryTask>;
   claim(input: Omit<InputOf<typeof claimPoolTask>, "unlock">): ReturnType<typeof claimPoolTask>;
   poolClaims(
     input: Omit<InputOf<typeof poolClaimsTask>, "retryWith">,
@@ -281,6 +286,18 @@ export function createVapiTasks(options: TasksOptions): VapiTasks {
 
   const acting = () => context("signed");
 
+  /** The local controls for every signed V2 step. Callers never supply these. */
+  const localControls = async () => ({
+    policy: await taskPolicyForWallet({
+      directory: paths.directory,
+      wallet,
+      schema: registeredAgentProfileSchema,
+    }),
+    caps: await options.currentSpendCaps(),
+    wallet,
+    ledgerPath: paths.ledger,
+  });
+
   return {
     async search(input) {
       return await searchTasks(await context("public"), input);
@@ -393,6 +410,28 @@ export function createVapiTasks(options: TasksOptions): VapiTasks {
         unlock: ctx.unlock,
       });
     },
+    async commitEntry({ id, proposalId }) {
+      const ctx = await acting();
+      const { executeV2 } = ctx.chain;
+      // Core takes no signing hook for entry writes, and a saved transaction is sent again
+      // without a new signature. Recheck the wallet here, as `execute` does.
+      const chain = {
+        ...ctx.chain,
+        ...(executeV2 && {
+          executeV2: (step: Parameters<typeof executeV2>[0]) =>
+            executeV2({ ...step, beforeSigning: ctx.checkSigningAddress }),
+        }),
+      };
+      return await commitBountyEntryTask(
+        { ...ctx, chain },
+        {
+          id,
+          address: ctx.address,
+          ...(proposalId === undefined ? {} : { proposalId }),
+          ...(await localControls()),
+        },
+      );
+    },
     async claim(input) {
       const ctx = await acting();
       return await claimPoolTask(ctx, { ...input, unlock: ctx.unlock });
@@ -458,14 +497,7 @@ export function createVapiTasks(options: TasksOptions): VapiTasks {
           : { expectedRequireHuman: input.expectedRequireHuman }),
         approval: { granted: input.approve === true },
         beforeSigning: ctx.checkSigningAddress,
-        policy: await taskPolicyForWallet({
-          directory: paths.directory,
-          wallet,
-          schema: registeredAgentProfileSchema,
-        }),
-        caps: await options.currentSpendCaps(),
-        wallet,
-        ledgerPath: paths.ledger,
+        ...(await localControls()),
       });
     },
   };

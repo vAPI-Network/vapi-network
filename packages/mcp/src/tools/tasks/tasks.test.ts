@@ -2818,6 +2818,26 @@ describe("Tasks v2 local MCP parity", () => {
     expect(vi.mocked(client.submit).mock.calls[0]![1]).toMatchObject({
       signedPayload: { milestones: [{ workDurationSeconds: 3600 }] },
     });
+    expect(signed.structuredContent).not.toHaveProperty("nextStep");
+    vi.mocked(client.publicTask).mockResolvedValueOnce({
+      ...(await client.publicTask(ID))!,
+      deadlineAt: null,
+      terms: { shape: "bounty" },
+    } as Awaited<ReturnType<TasksClient["publicTask"]>>);
+    vi.mocked(client.submit).mockResolvedValueOnce({
+      proposal: { id: ESCROW },
+    } as Awaited<ReturnType<TasksClient["submit"]>>);
+    const entry = await server.callTool({
+      name: "tasks.submit",
+      arguments: { id: ID, proofUrls: ["https://example.com/proof"], durationSeconds: 3600 },
+    });
+    expect(entry.structuredContent).toMatchObject({
+      nextStep: {
+        action: "commit",
+        proposalId: ESCROW,
+        message: expect.stringContaining("not on chain yet"),
+      },
+    });
     const home = await mkdtemp(join(tmpdir(), "vapi-mcp-entry-"));
     try {
       const file = join(home, "entry.txt");
@@ -2827,7 +2847,7 @@ describe("Tasks v2 local MCP parity", () => {
         arguments: { id: ID, files: [file], durationSeconds: 3600 },
       });
       expect(filesOnly.isError, JSON.stringify(filesOnly)).not.toBe(true);
-      expect(vi.mocked(client.submit).mock.calls[1]![1]).toMatchObject({
+      expect(vi.mocked(client.submit).mock.lastCall![1]).toMatchObject({
         signedPayload: { proof: [{ kind: "file", value: "ab".repeat(32), label: "entry.txt" }] },
       });
     } finally {
