@@ -1786,6 +1786,30 @@ describe("tasks storage upload", () => {
     expect((error as Error).message).toContain(path);
   });
 
+  // vAPI checks the stored bytes and can correct the declared type, also to a photo or video
+  // type that this client does not offer for uploads.
+  it.each([
+    ["image/jpeg", "image/heic"],
+    ["text/plain", "video/mp4"],
+  ] as const)("accepts an upload declared as %s and stored as %s", async (declared, stored) => {
+    const pending = { ...file, mimeType: declared, state: "pending", sha256: null };
+    const responses = [
+      json({ file: pending, uploadUrl: "https://storage.example/object" }),
+      new Response(null, { status: 200 }),
+      json({ file: { ...file, mimeType: stored } }),
+    ];
+    const fetch = vi.fn(async () => responses.shift()!);
+    const client = createTasksClient({ baseUrl: "https://tasks.example", fetch });
+
+    await expect(
+      client.uploadFile({
+        fileName: "photo.jpg",
+        bytes: new Uint8Array([1, 2]),
+        contentType: declared,
+      }),
+    ).resolves.toMatchObject({ file: { mimeType: stored } });
+  });
+
   it("supports a destructured uploadFile and snapshots bytes before async upload creation", async () => {
     const bytes = new Uint8Array([1, 2, 3]);
     const requests: Request[] = [];

@@ -34,6 +34,7 @@ This release adds `vapi.tasks` to the SDK, saves tasks as private drafts, tells 
 
 ### Fixed
 
+- `vapi task deliver`, `vapi task submit`, `vapi task claim`, the local Tasks MCP tools and `uploadFile` accept an upload when vAPI corrects its file type, for example a HEIC photo saved as `.jpg`. Before, the client reported an invalid response after the file was stored. `file.mimeType` in the SDK upload result is now a `string`.
 - On proxy-only machines the built-in registry and Router can use HTTPS proxy DNS when local lookup fails. DNS failures and blocked addresses have distinct messages.
 - TypeScript types work when you install `vapi-network` on its own. Its type files imported packages that the install does not have, so `vapi.tasks.post` and many other SDK types turned into `any`. Code that compiled only because of that can now show real type errors. Install `viem` as well for exact account and address types.
 - Two support reports written in the same millisecond are both saved. The second one failed before.
