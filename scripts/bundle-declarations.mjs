@@ -13,9 +13,10 @@ const compilerOptions = {
 };
 
 /**
- * Replaces the staged declaration files with one self-contained file per typed export, plus the
- * chunks they share. A published package has no dependencies, so a declaration that imports
- * another package would resolve to `any` for the people who install it.
+ * Replaces the staged declaration files with one file per typed export. The distribution has no
+ * dependencies, so a declaration that imports a workspace package or zod would turn into `any`
+ * for the people who install it. viem stays an import: a private copy of its types would refuse
+ * the account that a caller creates with their own viem.
  */
 export async function bundleDeclarations({ packageRoot, publishRoot, exports }) {
   const entries = Object.values(exports).flatMap(({ types }) => (types ? [types] : []));
@@ -52,7 +53,8 @@ function resolveTypes() {
     name: "resolve-types",
     resolveId(specifier, importer) {
       if (importer === undefined) return null;
-      if (isBuiltin(specifier)) return { id: specifier, external: true };
+      if (isBuiltin(specifier) || /^viem(?:\/|$)/u.test(specifier))
+        return { id: specifier, external: true };
       const { resolvedModule } = ts.resolveModuleName(specifier, importer, compilerOptions, ts.sys);
       if (!resolvedModule) throw new Error(`Cannot resolve types of ${specifier} in ${importer}.`);
       return resolvedModule.resolvedFileName;

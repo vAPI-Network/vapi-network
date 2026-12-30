@@ -1,5 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
@@ -59,30 +69,54 @@ function run(label, command, args, cwd, env) {
   }
 }
 
+// Each wrong use compiles, and leaves its directive unused, once the type degrades to `any`.
+const TYPED_CONSUMER = `import type { VapiTasks } from "vapi-network";
+export async function check(tasks: VapiTasks) {
+  // @ts-expect-error A title is text.
+  await tasks.post({ title: 1, description: "", amount: "1", deadline: "1h" });
+  // @ts-expect-error A task id is text.
+  await tasks.execute({ id: 1, write: { action: "fund" } });
+  // @ts-expect-error A task is an object.
+  const task: number = await tasks.show({ id: "" });
+  // @ts-expect-error A submission result is an object.
+  const entry: number = await tasks.submit({ id: "", proof: [], files: [] });
+  return [task, entry];
+}
+`;
+const VIEM_CONSUMER = `import { createVapiClient, type core } from "vapi-network";
+import { privateKeyToAccount } from "viem/accounts";
+export const hash: core.Hex = "0x01";
+export const client = createVapiClient({ account: privateKeyToAccount("0x01") });
+`;
+
 /**
- * A consumer installs one package and nothing else, so its declarations may import only
- * themselves and Node. Library checking stays on: an import that does not resolve is an error
- * there, while in the consumer's own code it silently turns the type into `any`.
+ * An import that does not resolve turns a type into `any` without an error in the consumer's
+ * code. Check that the SDK types survive an install on its own, and that every declaration is
+ * valid and takes the caller's own account once viem is there.
  */
-async function checkTypes(project, name, entries, env) {
-  const imports = entries.map(({ subpath }, index) => {
-    const specifier = JSON.stringify(name + subpath.slice(1));
-    return `import type * as entry${index} from ${specifier};\nexport type { entry${index} };`;
-  });
-  await writeFile(join(project, "consumer.mts"), `${imports.join("\n")}\n`);
-  run(
-    `${name} standalone types`,
-    process.execPath,
-    [
-      createRequire(import.meta.url).resolve("typescript/bin/tsc"),
-      ...["--noEmit", "--strict", "--pretty", "false"],
-      ...["--target", "es2022", "--module", "nodenext", "--moduleResolution", "nodenext"],
-      ...["--types", "node", "--typeRoots", join(repositoryRoot, "node_modules", "@types")],
-      "consumer.mts",
-    ],
-    project,
-    env,
-  );
+async function checkTypes(project, env) {
+  const compile = (label, file, ...flags) =>
+    run(
+      `vapi-network types ${label}`,
+      process.execPath,
+      [
+        createRequire(import.meta.url).resolve("typescript/bin/tsc"),
+        ...["--noEmit", "--strict", "--pretty", "false", "--target", "es2022"],
+        ...["--module", "nodenext", "--moduleResolution", "nodenext"],
+        ...["--types", "node", "--typeRoots", join(repositoryRoot, "node_modules", "@types")],
+        ...flags,
+        file,
+      ],
+      project,
+      env,
+    );
+  await writeFile(join(project, "typed.mts"), TYPED_CONSUMER);
+  compile("without viem", "typed.mts", "--skipLibCheck");
+
+  const viem = await realpath(join(repositoryRoot, "packages", "core", "node_modules", "viem"));
+  await symlink(viem, join(project, "node_modules", "viem"), "junction");
+  await writeFile(join(project, "viem.mts"), VIEM_CONSUMER);
+  compile("with viem", "viem.mts");
 }
 
 async function smoke() {
@@ -207,9 +241,6 @@ async function smoke() {
         }
       }
 
-      const typed = entries.filter(({ typesTargets }) => typesTargets.length > 0);
-      if (typed.length > 0) await checkTypes(project, installed.name, typed, env);
-
       const bins = [];
       if (installed.name === "@vapi-network/cli" || installed.name === "vapi-network") {
         if (typeof installed.bin === "string") bins.push(installed.name.split("/").at(-1));
@@ -231,6 +262,7 @@ async function smoke() {
           }
         }
       }
+      if (installed.name === "vapi-network") await checkTypes(project, env);
       checked += 1;
       console.log(
         `pack smoke passed (${installed.name}@${installed.version}, ${entries.length} exports, ${bins.length} bins)`,

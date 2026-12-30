@@ -66,7 +66,10 @@ for (const packageRoot of packageDirectories) {
   for (const entry of packageFiles) {
     await cp(join(packageRoot, entry), join(publishRoot, entry), { recursive: true });
   }
-  await bundleDeclarations({ packageRoot, publishRoot, exports: manifest.exports });
+  // The scoped packages keep their own files: two bundled copies of a core class, such as
+  // WalletStore, would not be assignable to each other.
+  if (manifest.name === "vapi-network")
+    await bundleDeclarations({ packageRoot, publishRoot, exports: manifest.exports });
   await cp(join(repositoryRoot, "LICENSE"), join(publishRoot, "LICENSE"));
   try {
     await cp(join(packageRoot, "README.md"), join(publishRoot, "README.md"));

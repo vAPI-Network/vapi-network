@@ -29,7 +29,7 @@ sentence under it is the summary shown on the
 ### Fixed
 
 - On proxy-only machines the built-in registry and Router can use HTTPS proxy DNS when local lookup fails. DNS failures and blocked addresses have distinct messages.
-- TypeScript types work when you install a package on its own. The published type files imported packages that the install does not have, so `vapi.tasks.post` and many other SDK types turned into `any`. Each package now ships self-contained types. The types of `node:` modules still come from `@types/node`.
+- TypeScript types work when you install `vapi-network` on its own. Its type files imported packages that the install does not have, so `vapi.tasks.post` and many other SDK types turned into `any`. Code that compiled only because of that can now show real type errors. Install `viem` as well for exact account and address types.
 - Two support reports written in the same millisecond are both saved. The second one failed before.
 - Report uploads show the accepted report ID when available. Failed uploads show where to find the local file.
 - A network error from a custom `fetch` can no longer show the account token in a Tasks client message.
