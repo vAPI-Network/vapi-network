@@ -1,5 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -48,13 +59,70 @@ function run(label, command, args, cwd, env) {
       stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (error) {
-    const stderr = error.stderr?.trim();
+    // tsc reports its errors on stdout.
+    const stderr = (error.stderr?.trim() || error.stdout?.trim())?.slice(0, 4000);
     const detail =
       error.code === "ETIMEDOUT"
         ? "timed out after 60 seconds"
         : (/^\w*Error(?: \[.*?\])?: .+$/mu.exec(stderr ?? "")?.[0] ?? error.message.split("\n")[0]);
     throw new Error(`${label}: ${detail}${stderr ? `\n${stderr}` : ""}`, { cause: error });
   }
+}
+
+// The valid calls must compile. Each wrong one differs in a single value, so once that type
+// degrades to `any` the line compiles and its unused directive is the error.
+const TYPED_CONSUMER = `import type { VapiTasks } from "vapi-network";
+export async function check(tasks: VapiTasks) {
+  const post = { description: "", amountUsd: "1", deadline: "1h" };
+  await tasks.post({ ...post, title: "" });
+  // @ts-expect-error A title is text.
+  await tasks.post({ ...post, title: 1 });
+  await tasks.execute({ id: "", write: { action: "fund" } });
+  // @ts-expect-error A task id is text.
+  await tasks.execute({ id: 1, write: { action: "fund" } });
+  const shown: object = await tasks.show({ id: "" });
+  // @ts-expect-error A task is an object.
+  const task: number = await tasks.show({ id: "" });
+  const submitted: object = await tasks.submit({ id: "", proof: [], files: [] });
+  // @ts-expect-error A submission result is an object.
+  const entry: number = await tasks.submit({ id: "", proof: [], files: [] });
+  return [shown, task, submitted, entry];
+}
+`;
+const VIEM_CONSUMER = `import { createVapiClient, type core } from "vapi-network";
+import { privateKeyToAccount } from "viem/accounts";
+export const hash: core.Hex = "0x01";
+export const client = createVapiClient({ account: privateKeyToAccount("0x01") });
+`;
+
+/**
+ * An import that does not resolve turns a type into `any` without an error in the consumer's
+ * code. Check that the SDK types survive an install on its own, and that every declaration is
+ * valid and takes the caller's own account once viem is there.
+ */
+async function checkTypes(project, env) {
+  const compile = (label, file, ...flags) =>
+    run(
+      `vapi-network types ${label}`,
+      process.execPath,
+      [
+        createRequire(import.meta.url).resolve("typescript/bin/tsc"),
+        ...["--noEmit", "--strict", "--pretty", "false", "--target", "es2022"],
+        ...["--module", "nodenext", "--moduleResolution", "nodenext"],
+        ...["--types", "node", "--typeRoots", join(repositoryRoot, "node_modules", "@types")],
+        ...flags,
+        file,
+      ],
+      project,
+      env,
+    );
+  await writeFile(join(project, "typed.mts"), TYPED_CONSUMER);
+  compile("without viem", "typed.mts", "--skipLibCheck");
+
+  const viem = await realpath(join(repositoryRoot, "packages", "core", "node_modules", "viem"));
+  await symlink(viem, join(project, "node_modules", "viem"), "junction");
+  await writeFile(join(project, "viem.mts"), VIEM_CONSUMER);
+  compile("with viem", "viem.mts");
 }
 
 async function smoke() {
@@ -200,6 +268,7 @@ async function smoke() {
           }
         }
       }
+      if (installed.name === "vapi-network") await checkTypes(project, env);
       checked += 1;
       console.log(
         `pack smoke passed (${installed.name}@${installed.version}, ${entries.length} exports, ${bins.length} bins)`,

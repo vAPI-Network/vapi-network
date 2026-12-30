@@ -14,7 +14,7 @@ sentence under it is the summary shown on the
 
 ## 0.24.0 - 2026-12-30
 
-This release adds `vapi.tasks` to the SDK, saves tasks as private drafts, and lets machines that only reach the internet through an HTTPS proxy sign in and send reports.
+This release adds `vapi.tasks` to the SDK, saves tasks as private drafts, tells bounty entrants how to finish an entry on chain, and works on machines that only reach the internet through an HTTPS proxy.
 
 ### Breaking
 
@@ -24,6 +24,8 @@ This release adds `vapi.tasks` to the SDK, saves tasks as private drafts, and le
 ### Added
 
 - The SDK client exposes `vapi.tasks` for Tasks discovery, posting, proposals and V2 actions with local spend checks.
+- `vapi task submit`, `tasks.submit` and the SDK say that a stored bounty entry still has to be committed on chain to be eligible for an award. The CLI prints the command and the results carry `nextStep`. Before, the CLI only said that the proof was submitted.
+- `vapi.tasks.commitEntry` in the SDK commits a stored bounty entry on chain with the local spend checks.
 - `vapi task post`, local `tasks.post` and the SDK accept a draft request (`--draft`, `draft`). The CLI and MCP tool also accept a category (`--category`, `category`), the same as hire. A draft cannot be funded or have a webhook. If a server publishes the task instead of saving a draft, the client reports an error with the task ID.
 
 ### Changed
@@ -33,6 +35,7 @@ This release adds `vapi.tasks` to the SDK, saves tasks as private drafts, and le
 ### Fixed
 
 - On proxy-only machines the built-in registry and Router can use HTTPS proxy DNS when local lookup fails. DNS failures and blocked addresses have distinct messages.
+- TypeScript types work when you install `vapi-network` on its own. Its type files imported packages that the install does not have, so `vapi.tasks.post` and many other SDK types turned into `any`. Code that compiled only because of that can now show real type errors. Install `viem` as well for exact account and address types.
 - Two support reports written in the same millisecond are both saved. The second one failed before.
 - Report uploads show the accepted report ID when available. Failed uploads show where to find the local file.
 - A network error from a custom `fetch` can no longer show the account token in a Tasks client message.

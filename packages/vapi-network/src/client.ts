@@ -426,6 +426,7 @@ function docsOnlyClient(docs: VapiClient["docs"]): VapiClient {
     post: unavailableTask,
     propose: unavailableTask,
     submit: unavailableTask,
+    commitEntry: unavailableTask,
     claim: unavailableTask,
     poolClaims: unavailableTask,
     award: unavailableTask,

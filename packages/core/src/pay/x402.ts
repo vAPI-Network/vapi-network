@@ -1,4 +1,4 @@
-import { bytesToHex, getAddress, type Address, type Hex } from "viem";
+import { bytesToHex, getAddress, type Address as ViemAddress, type Hex as ViemHex } from "viem";
 import { ExactSvmScheme } from "@x402/svm/exact/client";
 
 import { createPublicFetch } from "./net-guard.js";
@@ -12,7 +12,9 @@ import {
 } from "./networks.js";
 import { getCanonicalX402Usdc, type X402NetworkConfig } from "./x402-networks.js";
 
-export type { Address, Hex } from "viem";
+// Aliases, because the declaration bundler turns a type re-exported from viem into a value.
+export type Address = ViemAddress;
+export type Hex = ViemHex;
 export { discardBody } from "../http-response.js";
 
 export {

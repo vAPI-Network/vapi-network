@@ -273,6 +273,9 @@ Set `market.audience` or `market.proofKinds` to control who can respond and what
 If an amount passes the spend caps but exceeds the approval limit, `execute` returns `approval: true`.
 Call it with `approve: true` to approve the step. Approval never raises a spend cap.
 
+`submit` stores a bounty entry. When its result has `nextStep`, call `vapi.tasks.commitEntry({ id, proposalId: nextStep.proposalId })` to put the entry on chain.
+Only a committed entry can win. The commit costs gas and moves no USDC.
+
 ### Lower-level Tasks API
 
 Import the HTTP transport and local action executor from `@vapi-network/core/tasks`.
@@ -285,7 +288,7 @@ The bundled distribution also exposes them as the top-level `tasks` export.
 | Action                                                           | SDK entry                                                                                 |
 | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Wallet-bound search, show, status, pending and check-in          | `vapi.tasks.search`, `show`, `status`, `pending`, `checkin`                               |
-| Wallet-bound posting, proposals and submissions                  | `vapi.tasks.post`, `propose`, `submit`                                                    |
+| Wallet-bound posting, proposals and submissions                  | `vapi.tasks.post`, `propose`, `submit`, `commitEntry`                                     |
 | Wallet-bound claims and award requests                           | `vapi.tasks.claim`, `poolClaims`, `award`, `requestAwardConsent`                          |
 | Wallet-bound messaging, questions and sharing                    | `vapi.tasks.message`, `thread`, `questions`, `ask`, `answer`, `reply`, `share`            |
 | Wallet-bound V2 writes and consents                              | `vapi.tasks.execute`                                                                      |
@@ -304,4 +307,4 @@ Read the task separately with `showTask` and avoid repeating a confirmed step.
 Chain 8453 resolves through `getTrustedTasksV2Deployment` without operator overrides.
 Base Sepolia still requires a complete explicit override and emits an untrusted-override notice.
 See [Tasks](./tasks.md) for contract addresses, launch windows and Guardian requirements.
-The [coverage table](./tasks.md#hosted-action-coverage) records which hosted actions the client covers. Bounty commitments are covered through `commitBountyEntryTask`; reviewer availability, reactivation and fee claims are still gaps.
+The [coverage table](./tasks.md#hosted-action-coverage) records which hosted actions the client covers. Bounty commitments are covered through `vapi.tasks.commitEntry` and `commitBountyEntryTask`; reviewer availability, reactivation and fee claims are still gaps.

@@ -120,7 +120,9 @@ See [cloud setup](docs/contributing/cloud-workspaces.md) for checks and optional
 - Every published tarball has zero runtime dependencies. All runtime code is
   bundled with esbuild; builds must fail if non-Node external imports leak into
   `dist`, or if a module is bundled into more than one output (entries share
-  chunks, so classes keep one identity across entry points).
+  chunks, so classes keep one identity across entry points). Staging bundles
+  the type declarations of `vapi-network` as well, with `viem` left as an import;
+  `pnpm pack:smoke` type-checks them in an empty project.
 - Do not commit generated `dist/`, `publish/`, coverage, or tarball artifacts.
 - Preserve the Apache-2.0 license and provenance comments on extracted contract
   schemas.

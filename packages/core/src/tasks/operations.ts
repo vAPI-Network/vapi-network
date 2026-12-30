@@ -371,6 +371,27 @@ export function checkSubmitInput(
     throw new TaskInputError(`${names.durationSeconds} cannot be combined with ${names.withdraw}.`);
 }
 
+export type BountyEntryNextStep = { action: "commit"; proposalId: string; message: string };
+type SubmitResult = SubmitResponse & { nextStep?: BountyEntryNextStep };
+
+/** vAPI stores the entry; only the entrant's own on-chain commitment makes it eligible. */
+function bountyEntryNextStep(proposalId: string, deadlineAt: string | null): BountyEntryNextStep {
+  const deadline = new Date(deadlineAt ?? Number.NaN);
+  const at = Number.isNaN(deadline.getTime()) ? "" : ` (${deadline.toISOString()})`;
+  return {
+    action: "commit",
+    proposalId,
+    message: `The entry is stored but not on chain yet. Commit it at least 10 minutes before the deadline${at} to be eligible for an award. This costs gas and moves no USDC.`,
+  };
+}
+
+/** The response schema keeps unknown fields, so drop a `nextStep` that the server sent. */
+function submitResult(response: SubmitResponse, nextStep?: BountyEntryNextStep): SubmitResult {
+  const result: SubmitResult = { ...response };
+  delete result.nextStep;
+  return nextStep ? { ...result, nextStep } : result;
+}
+
 export async function submitTask(
   context: TaskOperationContext,
   input: {
@@ -383,7 +404,7 @@ export async function submitTask(
     address?: string;
     durationSeconds?: number;
   },
-): Promise<SubmitResponse> {
+): Promise<SubmitResult> {
   checkSubmitInput(input);
   if (input.withdraw) {
     let proposalId = input.proposalId;
@@ -410,7 +431,7 @@ export async function submitTask(
         );
       proposalId = matches[0]!.id;
     }
-    return taskRequest(
+    const withdrawn = await taskRequest(
       "submit",
       "submit",
       () =>
@@ -431,6 +452,7 @@ export async function submitTask(
         );
       throw error;
     });
+    return submitResult(withdrawn);
   }
   // Each upload contributes one fixed-width SHA-256 and its file name to the proof note.
   const projected = [
@@ -531,7 +553,7 @@ export async function submitTask(
   const signature = await account.signMessage(canonicalJson(payload));
   if (!submitInputSchema.safeParse({ signedPayload: payload, signature }).success)
     throw new TaskInputError("The submission terms do not fit the current task contract.");
-  return await taskRequest(
+  const submitted = await taskRequest(
     "submit",
     "submit",
     () =>
@@ -541,6 +563,12 @@ export async function submitTask(
         { idempotencyKey: context.randomUUID() },
       ),
     { ...context, claimsCloseAt: task.claimsCloseAt ?? task.terms?.claimsCloseAt },
+  );
+  return submitResult(
+    submitted,
+    task.terms?.shape === "bounty"
+      ? bountyEntryNextStep(submitted.proposal.id, task.deadlineAt)
+      : undefined,
   );
 }
 

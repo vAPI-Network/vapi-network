@@ -35,7 +35,7 @@ pnpm --dir packages/cli publish:npm
 pnpm --dir packages/vapi-network publish:npm
 ```
 
-`pnpm pack:smoke` packs each staged directory, installs each tarball alone and offline in an empty project, imports every runtime entry point, checks the exported declaration files and runs `vapi --version`. CI runs it in the `verify` job.
+`pnpm pack:smoke` packs each staged directory, installs each tarball alone and offline in an empty project, imports every runtime entry point, checks the exported declaration files, type-checks the `vapi-network` SDK with and without `viem`, and runs `vapi --version`. CI runs it in the `verify` job.
 
 npm reads a package manifest before lifecycle hooks run, so each command publishes the staged `publish/` directory, never the workspace package root. `publish:npm` goes to the `latest` npm tag and `publish:npm:next` puts the same tarball on `next`.
 
