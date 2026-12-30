@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Fixed
+
+- `vapi task deliver`, `vapi task submit`, `vapi task claim`, the local Tasks MCP tools and `uploadFile` accept an upload when vAPI corrects its file type, for example a HEIC photo saved as `.jpg`. Before, the client reported an invalid response after the file was stored. `file.mimeType` in the SDK upload result is now a `string`.
+
 ### Breaking
 
 - `createOrder`, `post` and `postTask` can return a saved draft (`action: "draft_saved"`) instead of a task. Check for `action` before you read `workOrder`, `task` or `result`. A linked agent's saved draft was an error before.

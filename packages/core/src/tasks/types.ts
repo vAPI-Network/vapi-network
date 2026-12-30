@@ -887,7 +887,8 @@ const fileSchema = z.looseObject({
   id: uuidSchema,
   purpose: workFilePurposeSchema,
   fileName: z.string(),
-  mimeType: workFileMimeTypeSchema,
+  // vAPI records the type of the stored bytes, which can be one that the client does not upload.
+  mimeType: z.string().min(1),
   sizeBytes: z.number().int().positive(),
   sha256: z
     .string()
