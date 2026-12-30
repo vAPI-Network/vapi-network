@@ -9,7 +9,13 @@ import {
   type VapiPaymentAccount,
 } from "@vapi-network/core";
 import { agentSecretAccounts } from "@vapi-network/core/agent-link";
-import { createTasksRpcFor, V2_RESOLVER_ACTIONS, type TasksClient } from "@vapi-network/core/tasks";
+import {
+  bountySubmissionHash,
+  canonicalJson,
+  createTasksRpcFor,
+  V2_RESOLVER_ACTIONS,
+  type TasksClient,
+} from "@vapi-network/core/tasks";
 import { createHostedTasksClient } from "@vapi-network/mcp";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 
@@ -47,6 +53,7 @@ const { poolPostFunding } = await vi.importActual<{
 const PRIVATE_KEY = "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const OWNER = "0x2222222222222222222222222222222222222222";
 const ID = "11111111-1111-4111-8111-111111111111";
+const ENTRY = "22222222-2222-4222-8222-222222222222";
 const NOW = "2026-10-08T12:00:00.000Z";
 const TOKEN_KEY = agentSecretAccounts("main").tokens;
 const FUND = { id: ID, write: { action: "fund" } } as const;
@@ -655,6 +662,80 @@ describe("vapi.tasks.execute", () => {
       /signing account address differs/u,
     );
     expect(sign).not.toHaveBeenCalled();
+    await fixture.expectNoSpend();
+  });
+});
+
+describe("vapi.tasks.commitEntry", () => {
+  async function entrySetup(shape: "bounty" | "task" = "bounty") {
+    const fixture = await fundingSetup();
+    const signedPayload = {
+      version: "work-proposal-v1",
+      workOrderId: ID,
+      providerAddress: fixture.account.address.toLowerCase(),
+      pricingModel: "fixed",
+      milestones: [
+        {
+          version: "work-milestone-terms-v1",
+          title: "Bounty entry",
+          description: "Deliver evidence for this bounty.",
+          acceptanceCriteria: ["Evidence for this bounty"],
+          acceptanceWindowSeconds: 604800,
+          budget: {
+            network: "eip155:8453",
+            asset: `eip155:8453/erc20:${OWNER}`,
+            amountBaseUnits: "500000",
+          },
+          escrow: { protocol: "escrow-v1", contract: OWNER },
+          evidenceRules: { acceptedInputs: ["text"], exactCommitRequired: false },
+        },
+      ],
+      kind: "submission",
+      proof: [{ kind: "url", value: "https://example.test/entry" }],
+    };
+    const getOrder = vi.fn(async () => ({
+      workOrder: {
+        id: ID,
+        version: "work-order-view-v1",
+        terms: { shape },
+        proposals: [
+          {
+            id: ENTRY,
+            workOrderId: ID,
+            providerAddress: fixture.account.address,
+            state: "pending",
+            signedPayload,
+            signature: await fixture.account.signMessage({ message: canonicalJson(signedPayload) }),
+          },
+        ],
+      },
+    }));
+    Object.assign(fixture.client, { getOrder });
+    fixture.client.prepareV2.mockRejectedValue(new Error("Stop after preparation"));
+    return { ...fixture, signedPayload };
+  }
+
+  it("prepares the commitment of the wallet's own stored entry", async () => {
+    const fixture = await entrySetup();
+    await expect(fixture.tasks.commitEntry({ id: ID })).rejects.toThrow();
+    expect(fixture.client.prepareV2).toHaveBeenCalledExactlyOnceWith(
+      ID,
+      {
+        action: "commit-submission",
+        proposalId: ENTRY,
+        expectedSubmissionHash: bountySubmissionHash(fixture.signedPayload),
+      },
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
+    await fixture.expectNoSpend();
+  });
+
+  it("refuses a task that is not a bounty before any preparation", async () => {
+    const fixture = await entrySetup("task");
+    await expect(fixture.tasks.commitEntry({ id: ID, proposalId: ENTRY })).rejects.toThrow(
+      "Only a verified bounty accepts entry commitments.",
+    );
+    expect(fixture.client.prepareV2).not.toHaveBeenCalled();
     await fixture.expectNoSpend();
   });
 });

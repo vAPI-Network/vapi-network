@@ -1421,6 +1421,25 @@ describe("submission terms for a task without a duration (#143)", () => {
     },
   );
 
+  it("tells a bounty entrant that the stored entry still has to be committed on chain", async () => {
+    const { context, client } = setup(3600);
+    const submitted = () => submitTask(context, { id: ORDER, proof: [link], files: [], unlock });
+    expect(await submitted()).not.toHaveProperty("nextStep");
+    client.publicTask.mockResolvedValue({
+      ...(await client.publicTask()),
+      deadlineAt: "2027-01-06T00:00:00.000Z",
+      terms: { shape: "bounty" },
+    });
+    expect(await submitted()).toMatchObject({
+      proposal: { id: KEY },
+      nextStep: {
+        action: "commit",
+        message:
+          "The entry is stored but not on chain yet. Commit it at least 10 minutes before the deadline (2027-01-06T00:00:00.000Z) to be eligible for an award. This costs gas and moves no USDC.",
+      },
+    });
+  });
+
   it("signs the caller's duration when the task has none", async () => {
     const { context, recorded } = setup(null);
     await submitTask(context, {

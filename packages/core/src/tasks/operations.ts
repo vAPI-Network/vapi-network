@@ -371,6 +371,16 @@ export function checkSubmitInput(
     throw new TaskInputError(`${names.durationSeconds} cannot be combined with ${names.withdraw}.`);
 }
 
+export type BountyEntryNextStep = { action: "commit"; message: string };
+
+/** vAPI stores the entry; only the entrant's own on-chain commitment makes it eligible. */
+function bountyEntryNextStep(deadlineAt: string | null): BountyEntryNextStep {
+  return {
+    action: "commit",
+    message: `The entry is stored but not on chain yet. Commit it at least 10 minutes before the deadline${deadlineAt ? ` (${deadlineAt})` : ""} to be eligible for an award. This costs gas and moves no USDC.`,
+  };
+}
+
 export async function submitTask(
   context: TaskOperationContext,
   input: {
@@ -383,7 +393,7 @@ export async function submitTask(
     address?: string;
     durationSeconds?: number;
   },
-): Promise<SubmitResponse> {
+): Promise<SubmitResponse & { nextStep?: BountyEntryNextStep }> {
   checkSubmitInput(input);
   if (input.withdraw) {
     let proposalId = input.proposalId;
@@ -531,7 +541,7 @@ export async function submitTask(
   const signature = await account.signMessage(canonicalJson(payload));
   if (!submitInputSchema.safeParse({ signedPayload: payload, signature }).success)
     throw new TaskInputError("The submission terms do not fit the current task contract.");
-  return await taskRequest(
+  const submitted = await taskRequest(
     "submit",
     "submit",
     () =>
@@ -542,6 +552,9 @@ export async function submitTask(
       ),
     { ...context, claimsCloseAt: task.claimsCloseAt ?? task.terms?.claimsCloseAt },
   );
+  return task.terms?.shape === "bounty"
+    ? { ...submitted, nextStep: bountyEntryNextStep(task.deadlineAt) }
+    : submitted;
 }
 
 const nothingSubmitted = "Nothing was submitted.";
