@@ -38,6 +38,9 @@ switch (step) {
         "Post a public link that says hello from the vAPI starter kit. The best two entries win.",
       terms: {
         shape: "bounty",
+        deliverable:
+          process.env.DELIVERABLE ??
+          "A public link to a page that says hello from the vAPI starter kit.",
         winners: Number(process.env.WINNERS ?? "2"),
         rewardPerWinner: process.env.REWARD ?? "0.5",
         choiceWindowSeconds: Number(process.env.CHOICE_WINDOW ?? "86400"),

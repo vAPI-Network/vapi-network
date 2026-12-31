@@ -26,6 +26,7 @@ import {
   taskStatus,
   submitTask,
 } from "./operations.js";
+import { taskPostCategoryFields, taskPostCategorySchema } from "./post-options.js";
 import { publicNotFoundFetch } from "./operation-support.js";
 import { missingTasksChain, TasksChainUnavailableError, type TasksChain } from "./chain-port.js";
 import { createTasksClient, TasksClientError, type TasksClient } from "./client.js";
@@ -316,6 +317,88 @@ describe("nextTaskEvents", () => {
 });
 
 describe("postTask", () => {
+  const input = {
+    order: {
+      title: "Build an API",
+      description: "Build the complete public API.",
+      policyFamily: "software-api" as const,
+    },
+    amount: 1_000_000n,
+    deadlineAt: "2026-10-10T12:00:00.000Z",
+  };
+  function postContext(createOrder: ReturnType<typeof vi.fn>, post?: ReturnType<typeof vi.fn>) {
+    return {
+      client: {
+        deployment: async () => ({ configured: true, network: "eip155:8453", feeBp: 0 }),
+        createOrder,
+        post,
+      } as unknown as TasksClient,
+      chain: missingTasksChain,
+      baseUrl: "https://tasks.example",
+      randomUUID: () => KEY,
+      signInHint: "Run vapi login.",
+    };
+  }
+
+  it.each([false, true])("returns known and future warning codes (fund: %s)", async (fund) => {
+    const warnings = ["no_deliverable", "future_warning"];
+    const created = { workOrder: { id: ORDER }, warnings };
+    const createOrder = vi.fn().mockResolvedValue(created);
+    const post = vi.fn().mockResolvedValue({ task: created, funding: { error: "unavailable" } });
+    await expect(
+      postTask(postContext(createOrder, post), { ...input, fund }),
+    ).resolves.toMatchObject({
+      warnings,
+      result: { warnings },
+    });
+    expect(fund ? post : createOrder).toHaveBeenCalledOnce();
+  });
+
+  it.each([undefined, []])("omits warnings when the server sends %j", async (warnings) => {
+    const order = { workOrder: { id: ORDER }, ...(warnings === undefined ? {} : { warnings }) };
+    const outcome = await postTask(postContext(vi.fn().mockResolvedValue(order)), input);
+    expect(outcome).not.toHaveProperty("warnings");
+    expect(outcome).not.toHaveProperty("result.warnings");
+  });
+
+  it("keeps the milestone refusal code and explains the available fields", async () => {
+    const createOrder = vi
+      .fn()
+      .mockRejectedValue(
+        new TasksClientError(
+          "http",
+          "Declare at least one milestone.",
+          400,
+          "task_milestones_required",
+        ),
+      );
+    await expect(postTask(postContext(createOrder), input)).rejects.toMatchObject({
+      code: "task_milestones_required",
+      message:
+        "Say what you get back: set deliverable. For several payments use milestones. Nothing was posted.",
+    });
+    expect(createOrder).toHaveBeenCalledOnce();
+    expect(createOrder.mock.calls[0]?.[0]).not.toHaveProperty("milestones");
+  });
+
+  it("maps each spelling of the allowed categories and omits an unspecified category", () => {
+    for (const [policyFamily, category] of [
+      ["general-digital", "general_digital"],
+      ["software-api", "software_api"],
+      ["research-data", "research_data"],
+      ["design-content", "design_content"],
+    ]) {
+      for (const spelling of [policyFamily, category]) {
+        expect(taskPostCategoryFields(taskPostCategorySchema.parse(spelling))).toEqual({
+          policyFamily,
+          category,
+        });
+      }
+    }
+    expect(taskPostCategoryFields()).toEqual({ policyFamily: "general-digital" });
+    expect(taskPostCategorySchema.safeParse("other").success).toBe(false);
+  });
+
   it("reports the created order when webhook configuration fails without replaying creation", async () => {
     const createOrder = vi.fn().mockResolvedValue({ workOrder: { id: ORDER } });
     const configureWebhook = vi

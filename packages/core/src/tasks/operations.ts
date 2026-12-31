@@ -147,6 +147,7 @@ type PostTaskInput = {
 };
 type PostedTask = {
   result: CreateOrderResponse & { webhook?: Awaited<ReturnType<TasksClient["configureWebhook"]>> };
+  warnings?: CreateOrderResponse["warnings"];
   money: TaskMoney;
   feeUnavailable: boolean;
   unsupportedFields: string[];
@@ -274,8 +275,11 @@ export async function postTask(
       throw error;
     }
   }
+  const { warnings, ...published } = result;
+  const returnedWarnings = warnings?.length ? { warnings } : {};
   return {
-    result: webhook === undefined ? result : { ...result, webhook },
+    result: { ...published, ...returnedWarnings, ...(webhook === undefined ? {} : { webhook }) },
+    ...returnedWarnings,
     money,
     feeUnavailable,
     unsupportedFields: [],

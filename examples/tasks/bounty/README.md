@@ -31,6 +31,8 @@ node --experimental-strip-types examples/tasks/bounty/sdk.ts commit <id>
 node --experimental-strip-types examples/tasks/bounty/sdk.ts award <id> 0xWinnerOne,0xWinnerTwo
 ```
 
+Set `DELIVERABLE` in the CLI or SDK example to change what you get back. Each entry should meet that description.
+
 ## Timing
 
 - The bounty deadline must be at least 10 minutes ahead. The default is `DEADLINE=1d`.

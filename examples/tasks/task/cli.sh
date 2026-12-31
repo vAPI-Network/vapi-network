@@ -21,7 +21,7 @@ Steps, in order (side, where it runs):
   approve <id>                          poster  CLI  approves milestone 0 and pays the worker
   show <id>                             poster  CLI  shows the task state and the next action
 
-Environment: POSTER_ACCOUNT, WORKER_ACCOUNT, AMOUNT (1), DEADLINE (2d), TITLE, BRIEF.
+Environment: POSTER_ACCOUNT, WORKER_ACCOUNT, AMOUNT (1), DEADLINE (2d), TITLE, BRIEF, DELIVERABLE.
 APPROVE=1 adds --yes, which approves a funding above the account's approval threshold.
 Needs jq for the one-line summaries; without jq it prints the JSON.
 EOF
@@ -79,7 +79,8 @@ case "$step" in
     posting=1
     printf '%s' "${BRIEF:-Reply with a link to a public page that says hello from the vAPI starter kit.}" |
       run "$POSTER_ACCOUNT" '"Posted and funded task \(.workOrder.id)."' \
-        post --title "${TITLE:-Starter kit task}" --brief - --shape task \
+        post --title "${TITLE:-Starter kit task}" --brief - \
+        --deliverable "${DELIVERABLE:-A public link to a page that says hello from the vAPI starter kit.}" \
         --amount "${AMOUNT:-1}" --deadline "${DEADLINE:-2d}" --fund ${yes[@]+"${yes[@]}"}
     ;;
   offer)
