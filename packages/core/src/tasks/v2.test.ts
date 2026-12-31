@@ -6,6 +6,59 @@ import { v2Events } from "./fixtures/tasks-v2.js";
 const now = new Date("2026-10-08T12:00:00.000Z");
 
 describe("Tasks v2 post terms", () => {
+  const simple = { amountUsd: "1.234567", deadline: "24h", deliverable: "  A public report  " };
+
+  it("builds one milestone for the full amount at the exact task deadline", () => {
+    const result = prepareTaskPost(simple, now);
+    expect(result).toMatchObject({
+      amount: 1_234_567n,
+      escrowAmount: 1_234_567n,
+      deadlineAt: "2026-10-09T12:00:00.000Z",
+    });
+    expect(result.orderFields).toEqual({
+      shape: "task",
+      milestones: [
+        {
+          index: 1,
+          amountBaseUnits: "1234567",
+          acceptance: "A public report",
+          deadlineAt: result.deadlineAt,
+        },
+      ],
+    });
+    expect(result.terms).toEqual(result.orderFields);
+  });
+
+  it.each([
+    [{ deliverable: "   " }, "Give deliverable text that says what you get back."],
+    [{ deliverable: "a".repeat(2001) }, "Deliverable text must be 2,000 characters or fewer."],
+    [
+      { milestones: [parseTaskMilestone("1.234567|A public report|24h", 1, now)] },
+      "Use deliverable for a task with one payment, or milestones for several. Not both.",
+    ],
+    [{ shape: "pool", rewardPerClaim: "1" }, "A pool cannot use deliverable."],
+    [{ deadline: "2h" }, "Task deadlines must be at least 3 hours from now"],
+  ] satisfies [Partial<Parameters<typeof prepareTaskPost>[0]>, string][])(
+    "refuses invalid deliverable terms with %s",
+    (options, message) => {
+      expect(() => prepareTaskPost({ ...simple, ...options }, now)).toThrow(message);
+    },
+  );
+
+  it("sends bounty deliverable outside the terms and keeps the legacy submissions wire shape", () => {
+    const bounty = prepareTaskPost({ ...simple, shape: "bounty", deadline: "10m" }, now);
+    expect(bounty.orderFields).toEqual({ ...bounty.terms, deliverable: "A public report" });
+    expect(bounty.terms).not.toHaveProperty("deliverable");
+    expect(bounty.terms).not.toHaveProperty("milestones");
+    const legacy = prepareTaskPost({ ...simple, intake: "submissions", deadline: "10m" }, now);
+    expect(legacy.orderFields).toEqual({ deliverable: "A public report" });
+    const proofTask = prepareTaskPost(
+      { ...simple, intake: "submissions", proofSpec: [{ preset: "text" }] },
+      now,
+    );
+    expect(proofTask.orderFields).toMatchObject({ shape: "task", milestones: [{ index: 1 }] });
+    expect(proofTask.orderFields).not.toHaveProperty("deliverable");
+  });
   it("keeps exact milestone amounts and accepts ISO and relative deadlines", () => {
     const milestones = [
       parseTaskMilestone("0.000001|First|3d", 1, now),

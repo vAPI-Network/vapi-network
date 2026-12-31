@@ -227,7 +227,10 @@ export async function taskRequest<T>(
       throw new TaskOperationError(
         refusal.serverCode ?? (refusal.status ? `http_${refusal.status}` : refusal.code),
         // A client supplied by the caller raises its own errors; the HTTP ones are already safe.
-        terminalSafeMessage(refusal.message),
+        (route === "createOrder" || route === "post") &&
+          refusal.serverCode === "task_milestones_required"
+          ? "Say what you get back: set deliverable. For several payments use milestones. Nothing was posted."
+          : terminalSafeMessage(refusal.message),
         undefined,
         taskRetryDetails(refusal.retryAfter, chainOutcome),
       );

@@ -73,6 +73,26 @@ export const workPolicyFamilySchema = z.enum([
   "design-content",
 ]);
 
+export const orderCategorySchema = z.enum([
+  "general_digital",
+  "software_api",
+  "research_data",
+  "design_content",
+]);
+export const taskDeliverableSchema = z
+  .string()
+  .trim()
+  .min(1, "Give deliverable text that says what you get back.")
+  .max(2000, "Deliverable text must be 2,000 characters or fewer.");
+
+export const TASK_POST_WARNING_TEXT: Readonly<Partial<Record<string, string>>> = {
+  vague_title:
+    "Short titles get questions instead of work. Say what you need, e.g. “Logo for a DeFi app”.",
+  no_deliverable: "Say what you get back, so workers know when they are done.",
+  deliverable_repeats_title:
+    "This repeats the title. Describe the finished result: what, how many, in what form.",
+};
+
 // Guard malformed transport values before the server-equivalent BigInt refinement runs.
 const milestoneTermsBoundarySchema = milestoneTermsSchema.safeExtend({
   budget: milestoneTermsSchema.shape.budget.safeExtend({
@@ -206,6 +226,8 @@ export const createOrderInputSchema = z
     title: z.string().trim().min(3).max(120),
     description: z.string().trim().min(10).max(8_000),
     policyFamily: workPolicyFamilySchema,
+    category: orderCategorySchema.optional(),
+    deliverable: taskDeliverableSchema.optional(),
     draft: z.boolean().optional(),
     listingDeliveryTimeSeconds: z.number().int().min(3_600).max(7_776_000).optional(),
     invitedProviderAddress: addressSchema.optional(),
@@ -1233,7 +1255,10 @@ export const tasksResponseSchemas = {
     lifecycle: taskViewFields.lifecycle,
     nextAction: taskViewFields.nextAction,
   }),
-  createOrder: z.looseObject({ workOrder: privateOrderSchema }),
+  createOrder: z.looseObject({
+    workOrder: privateOrderSchema,
+    warnings: z.array(z.string()).optional(),
+  }),
   propose: proposalMutationResponseSchema,
   submit: proposalMutationResponseSchema,
   events: eventsResponseSchema,

@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import {
   TaskInputError,
   TaskOperationError,
@@ -6,6 +6,7 @@ import {
   TASK_LIMITS,
 } from "./operation-support.js";
 import { formatBaseUnitsUsd, parseUsdToBaseUnits } from "./money.js";
+import { orderCategorySchema, taskDeliverableSchema, workPolicyFamilySchema } from "./types.js";
 import {
   claimsCloseAtSchema,
   taskTermsSchema,
@@ -25,6 +26,7 @@ export type TaskPostOptions = {
   bounty?: TaskTerms["bounty"];
   pool?: TaskTerms["pool"];
   milestones?: TaskTerms["milestones"];
+  deliverable?: string;
   proofSpec?: z.input<typeof taskTermsSchema>["proofSpec"];
   checkin?: TaskTerms["checkin"];
   winners?: number;
@@ -85,6 +87,16 @@ function prepareClaimCutoff(value: string, shape: TaskTerms["shape"], now: Date,
   const payoutDeadline = Math.floor(deadline.getTime() / 1000) * 1000;
   if (!(now.getTime() < cutoff && cutoff < payoutDeadline)) throw invalid();
   return new Date(cutoff).toISOString();
+}
+
+export const taskPostCategorySchema = z.union([workPolicyFamilySchema, orderCategorySchema]);
+
+export function taskPostCategoryFields(category?: z.infer<typeof taskPostCategorySchema>) {
+  if (category === undefined) return { policyFamily: "general-digital" as const };
+  return {
+    policyFamily: workPolicyFamilySchema.parse(category.replace("_", "-")),
+    category: orderCategorySchema.parse(category.replace("-", "_")),
+  };
 }
 
 /** Normalize UI amounts once. Bounty market budgets are per winner; escrow budgets are total. */
@@ -148,6 +160,21 @@ export function prepareTaskPost(input: TaskPostOptions, now: Date) {
     throw new TaskInputError("--deadline must be at least 10 minutes from now.");
   const deadline = new Date(now.getTime() + duration);
   const shape = input.shape ?? "task";
+  // Without shape terms, the API treats a submissions post as a bounty.
+  const includeTerms = Boolean(
+    input.shape !== undefined || input.milestones || input.proofSpec || input.checkin,
+  );
+  const legacyBounty = !includeTerms && input.intake === "submissions";
+  const deliverable = taskDeliverableSchema.optional().safeParse(input.deliverable);
+  if (!deliverable.success) throw new TaskInputError(deliverable.error.issues[0]!.message);
+  if (deliverable.data !== undefined) {
+    if (shape === "pool") throw new TaskInputError("A pool cannot use deliverable.");
+    if (shape === "task" && input.milestones !== undefined)
+      throw new TaskInputError(
+        "Use deliverable for a task with one payment, or milestones for several. Not both.",
+      );
+  }
+  const onePayment = deliverable.data !== undefined && shape === "task" && !legacyBounty;
   const claimsCloseAt =
     input.claimsCloseAt === undefined
       ? undefined
@@ -207,17 +234,9 @@ export function prepareTaskPost(input: TaskPostOptions, now: Date) {
         "An open pool requires --open-check allowlist|invite|vapi-id (allowlist and invite need participants configured separately).",
       );
   } else {
-    // A legacy submissions post becomes a bounty on the API (10-minute floor) only when it is
-    // sent without shape terms. The CLI and MCP send the terms, with shape `task`, as soon as a
-    // milestone, a proof requirement or a check-in is given; the API then asks for the task lead.
-    const lead =
-      input.shape === undefined &&
-      input.intake === "submissions" &&
-      !input.milestones &&
-      !input.proofSpec &&
-      !input.checkin
-        ? TASK_LIMITS.postDeadlineMinMs
-        : TASK_POST_DEADLINE_LEAD_MS + TASK_POST_DEADLINE_MARGIN_MS;
+    const lead = legacyBounty
+      ? TASK_LIMITS.postDeadlineMinMs
+      : TASK_POST_DEADLINE_LEAD_MS + TASK_POST_DEADLINE_MARGIN_MS;
     if (!input.milestones?.length && duration < lead)
       throw new TaskInputError(`Task deadlines ${TASK_DEADLINE_TOO_SOON}`);
     const sum = input.milestones?.reduce((total, item) => total + BigInt(item.amountBaseUnits), 0n);
@@ -234,12 +253,23 @@ export function prepareTaskPost(input: TaskPostOptions, now: Date) {
   }
   if (input.amountUsd !== undefined && positive(input.amountUsd, "--amount") !== amount)
     throw new TaskInputError("--amount conflicts with the shape budget.");
+  if (onePayment) {
+    terms.milestones = [
+      { index: 1, amountBaseUnits: amount.toString(), acceptance: deliverable.data, deadlineAt },
+    ];
+  }
   const parsed = taskTermsSchema.safeParse(terms);
   if (!parsed.success)
     throw new TaskInputError(parsed.error.issues[0]?.message ?? "Invalid task terms.");
   const escrowAmount = amount * BigInt(shape === "bounty" ? (input.winners ?? 1) : 1);
   if (escrowAmount >= 1n << 256n) throw new TaskInputError("Total escrow amount exceeds uint256.");
-  return { terms: parsed.data, amount, escrowAmount, deadlineAt };
+  const orderFields = {
+    ...(includeTerms || onePayment ? parsed.data : {}),
+    ...((shape === "bounty" || legacyBounty) && deliverable.data !== undefined
+      ? { deliverable: deliverable.data }
+      : {}),
+  };
+  return { terms: parsed.data, orderFields, amount, escrowAmount, deadlineAt };
 }
 
 /** A failed funding attempt leaves the posted task available for recovery. */

@@ -31,11 +31,13 @@ import {
   nextTaskEvents,
   parseUsdToBaseUnits,
   postTask,
-  hireInputSchema,
   POOL_OPEN_CHECKS,
   type PoolClaimsResponse,
   poolClaimsTask,
   prepareTaskPost,
+  taskPostCategoryFields,
+  taskPostCategorySchema,
+  TASK_POST_WARNING_TEXT,
   parseTaskMilestone,
   parseTaskProof,
   checkinInputSchema,
@@ -119,7 +121,7 @@ function taskUsage<S extends string, A extends string>(submit: S, award: A) {
   vapi task show <id> [--account <name>] [--json]
   vapi task pending [--account <name>] [--json]
   vapi task checkin <id> --status on-track|blocked|need-input [--note <text>] [--link <url>] [--account <name>] [--json]
-  vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--require-human] [--claims-close <duration|ISO>] [--draft | --fund] [--category general-digital|software-api|research-data|design-content] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
+  vapi task post --title <text> --brief <file|-> --deadline <duration|ISO> [--shape task|bounty|pool] [--amount <usd>] [--deliverable <text>] [--milestone "amount|acceptance|deadline"...] [--proof <preset>[:mustContain]...] [--checkin none|6h|24h|72h|7d] [--winners <n> --reward-per-winner <usd> --choice-window <sec>] [--reward-per-claim <usd> --budget <usd> --gate open|proven --verifier poster|vapi --open-check allowlist|invite|vapi-id] [--require-human] [--claims-close <duration|ISO>] [--draft | --fund] [--category general-digital|software-api|research-data|design-content] [--yes] [--no-wait] [--timeout 120s] [--intake proposals|submissions] [--max-awards <k>] [--webhook <https-url>] [--account <name>] [--json]
   vapi task profile [--name <text>] [--bio <file|->] [--skill <text>...] [--language <name>...] [--location <text>] [--photo <path>|--remove-photo] [--account <name>] [--json]
   vapi task offer [<offerId>] [--title <text>] [--description <file|->] [--package <tier>:<usd>:<time>:<summary>...] [--category general-digital|software-api|research-data|design-content] [--skill <tag>...] [--pause|--resume] [--account <name>] [--json]
   vapi task hire <offerId> --package starter|standard|advanced --brief <file|-> [--title <text>] [--category general-digital|software-api|research-data|design-content] [--idempotency-key <uuid>] [--account <name>] [--json]
@@ -319,6 +321,7 @@ async function taskCommandInner(
               "--max-awards",
               "--webhook",
               "--shape",
+              "--deliverable",
               "--milestone",
               "--proof",
               "--checkin",
@@ -498,7 +501,7 @@ async function taskCommandInner(
       throw new UsageError(
         "--draft and --webhook cannot be combined. Configure the webhook after you publish the task.",
       );
-    const category = hireInputSchema.shape.policyFamily.safeParse(parsed.one("--category"));
+    const category = taskPostCategorySchema.optional().safeParse(parsed.one("--category"));
     if (!category.success)
       throw new UsageError(
         "Invalid --category. Use --category general-digital|software-api|research-data|design-content.",
@@ -506,9 +509,20 @@ async function taskCommandInner(
     const fundingTimeout = parsed.has("--fund") ? taskIndexTimeout(parsed, now) : undefined;
     const title = required(parsed, "--title"),
       briefPath = required(parsed, "--brief");
+    const shape = enumOption(parsed.one("--shape"), ["task", "bounty", "pool"], "--shape");
+    const deliverable = parsed.one("--deliverable");
+    if (
+      (shape === undefined || shape === "task") &&
+      deliverable !== undefined &&
+      parsed.many("--milestone").length
+    )
+      throw new UsageError(
+        "Use --deliverable for a task with one payment, or --milestone for several. Not both.",
+      );
     const prepared = prepareTaskPost(
       {
-        shape: enumOption(parsed.one("--shape"), ["task", "bounty", "pool"], "--shape"),
+        shape,
+        deliverable,
         amountUsd: parsed.one("--amount"),
         deadline: required(parsed, "--deadline"),
         claimsCloseAt: parsed.one("--claims-close"),
@@ -556,13 +570,8 @@ async function taskCommandInner(
       title: title.trim(),
       description: brief.trim(),
       ...(parsed.has("--draft") ? { draft: true } : {}),
-      policyFamily: category.data ?? "general-digital",
-      ...(parsed.one("--shape") !== undefined ||
-      parsed.many("--milestone").length ||
-      parsed.many("--proof").length ||
-      parsed.one("--checkin") !== undefined
-        ? prepared.terms
-        : {}),
+      ...taskPostCategoryFields(category.data),
+      ...prepared.orderFields,
     };
     if (!validTaskBrief(input.title, input.description))
       throw new UsageError(
@@ -582,6 +591,15 @@ async function taskCommandInner(
         io.stderr(
           "The fee could not be read from the Tasks contract or from vAPI. Funding shows it before anything is signed.",
         ),
+    }).catch((error: unknown) => {
+      if (error instanceof TaskOperationError && error.code === "task_milestones_required")
+        throw new TaskOperationError(
+          error.code,
+          'Say what you get back: add --deliverable "<text>". For several payments use --milestone. Nothing was posted.',
+          error.manifestHash,
+          error.details,
+        );
+      throw error;
     });
     if ("action" in outcome) {
       taskOutput(io, json, context, verb, outcome, [
@@ -592,6 +610,13 @@ async function taskCommandInner(
       ]);
       return;
     }
+    if (!json)
+      for (const code of outcome.warnings ?? []) {
+        const message = Object.hasOwn(TASK_POST_WARNING_TEXT, code)
+          ? TASK_POST_WARNING_TEXT[code]
+          : undefined;
+        io.stderr(message ?? terminalText(code, "label"));
+      }
     if (fundingTimeout) {
       const orderId = outcome.result.workOrder.id;
       if (outcome.funding?.error) {

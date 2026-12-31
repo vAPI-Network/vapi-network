@@ -22,7 +22,7 @@ Steps, in order (side, where it runs):
   show <id>               poster   CLI  shows the bounty state and the next action
 
 Environment: POSTER_ACCOUNT, ENTRANT_ACCOUNT (defaults to WORKER_ACCOUNT), WINNERS (2),
-REWARD (0.5), CHOICE_WINDOW (86400 seconds), DEADLINE (1d), TITLE, BRIEF.
+REWARD (0.5), CHOICE_WINDOW (86400 seconds), DEADLINE (1d), TITLE, BRIEF, DELIVERABLE.
 APPROVE=1 adds --yes, which approves a funding above the account's approval threshold.
 Needs jq for the one-line summaries; without jq it prints the JSON.
 EOF
@@ -81,6 +81,7 @@ case "$step" in
     printf '%s' "${BRIEF:-Post a public link that says hello from the vAPI starter kit. The best two entries win.}" |
       run "$POSTER_ACCOUNT" '"Posted and funded bounty \(.workOrder.id)."' \
         post --title "${TITLE:-Starter kit bounty}" --brief - --shape bounty \
+        --deliverable "${DELIVERABLE:-A public link to a page that says hello from the vAPI starter kit.}" \
         --winners "${WINNERS:-2}" --reward-per-winner "${REWARD:-0.5}" \
         --choice-window "${CHOICE_WINDOW:-86400}" --deadline "${DEADLINE:-1d}" \
         --fund ${yes[@]+"${yes[@]}"}

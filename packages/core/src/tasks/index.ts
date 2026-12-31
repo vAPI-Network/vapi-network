@@ -63,6 +63,8 @@ export {
   taskQuestionBodySchema,
   taskReadResponseSchema,
   taskPostResponseSchema,
+  taskDeliverableSchema,
+  TASK_POST_WARNING_TEXT,
   taskShareSchema,
   taskShareVariantsSchema,
   taskShareSettingSchema,

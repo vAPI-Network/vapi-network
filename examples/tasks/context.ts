@@ -212,10 +212,11 @@ export async function postAndFund(
         title: input.title,
         description: input.brief,
         policyFamily: "general-digital",
-        ...prepared.terms,
+        ...prepared.orderFields,
       },
       amount: prepared.amount,
       deadlineAt: prepared.deadlineAt,
+      intake: input.terms.intake,
     },
   );
   if ("action" in posted) {

@@ -75,6 +75,9 @@ import {
   poolInvitesTask,
   createPoolInvitesTask,
   prepareTaskPost,
+  taskDeliverableSchema,
+  taskPostCategoryFields,
+  taskPostCategorySchema,
   taskTermsFields,
   poolTermsSchema,
   checkinInputSchema,
@@ -202,17 +205,18 @@ export const tasksCheckinTool = descriptor(
   { ...participant, ...checkinInputSchema.shape, note: checkinInputSchema.shape.note.optional() },
 );
 export const tasksPostTool = descriptor(
-  "Posts a task with a budget. An account wallet publishes an unfunded task immediately by default. Use draft for a private review link. Linked agents may receive a draft automatically. Draft and fund are mutually exclusive. Set pool.requireHuman or requireHuman to true only to require a human check for the reward recipient. A pool can set claimsCloseAt to a UTC time or duration before the payout deadline. Optional fund uses the local vault within the configured task and daily policy; amounts requiring human approval return approval:true. Fresh posts may return a funding error until the hosted signing path is available.",
+  "Posts a task with a budget. Set deliverable to say what you get back from a one-payment task or a bounty. For a task split into several payments, use milestones. An account wallet publishes an unfunded task immediately by default. Use draft for a private review link. Linked agents may receive a draft automatically. Draft and fund are mutually exclusive. Set pool.requireHuman or requireHuman to true only to require a human check for the reward recipient. A pool can set claimsCloseAt to a UTC time or duration before the payout deadline. Optional fund uses the local vault within the configured task and daily policy; amounts requiring human approval return approval:true. Fresh posts may return a funding error until the hosted signing path is available.",
   {
     ...walletArgument,
     title: z.string().trim().min(TASK_LIMITS.titleMin).max(TASK_LIMITS.titleMax),
     brief: z.string().trim().min(TASK_LIMITS.briefMin).max(TASK_LIMITS.briefMax),
     ...taskTermsFields,
+    deliverable: taskDeliverableSchema.optional(),
     // Preserve explicit false until prepareTaskPost checks for conflicting options.
     pool: poolTermsSchema.optional(),
     requireHuman: z.boolean().optional(),
     draft: z.boolean().optional(),
-    category: hireInputSchema.shape.policyFamily,
+    category: taskPostCategorySchema.optional(),
     fund: z.boolean().optional(),
     amountUsd: positiveUsd.optional(),
     winners: z.number().int().min(1).max(50).optional(),
@@ -895,10 +899,8 @@ export function createTasksTools(options: TasksToolsOptions) {
           title: input.title,
           description: input.brief,
           ...(input.draft ? { draft: true } : {}),
-          policyFamily: input.category ?? "general-digital",
-          ...(input.shape !== undefined || input.milestones || input.proofSpec || input.checkin
-            ? prepared.terms
-            : {}),
+          ...taskPostCategoryFields(input.category),
+          ...prepared.orderFields,
           ...(input.vendor === undefined ? {} : { invitedProviderAddress: input.vendor }),
         },
         amount: prepared.amount,

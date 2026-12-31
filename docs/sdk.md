@@ -266,6 +266,10 @@ async function proposeAndFund(orderId: string) {
 }
 ```
 
+Set `deliverable` when posting a one-payment task or a bounty. See [posting and splitting payments](./tasks.md#post-a-task).
+The optional `category` uses an underscored name such as `research_data`. The `policyFamily` field keeps its hyphenated values.
+A published result includes `warnings` when vAPI sends suggestions.
+
 `post` moves no money and returns the expected escrow total and claim cutoff for a separate funding call.
 Pass the returned `expected` fields to `execute` to verify the posted terms.
 With `draft: true`, or when vAPI saves a draft for a linked agent, it returns `action: "draft_saved"` instead and there is nothing to fund.

@@ -40,7 +40,9 @@ switch (step) {
         process.env.BRIEF ??
         "Reply with a link to a public page that says hello from the vAPI starter kit.",
       terms: {
-        shape: "task",
+        deliverable:
+          process.env.DELIVERABLE ??
+          "A public link to a page that says hello from the vAPI starter kit.",
         amountUsd: process.env.AMOUNT ?? "1",
         // A task deadline must be at least 181 minutes ahead when vAPI receives the post.
         deadline: process.env.DEADLINE ?? "2d",

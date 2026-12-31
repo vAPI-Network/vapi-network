@@ -408,16 +408,18 @@ describe("vapi.tasks", () => {
     expect(unlock).not.toHaveBeenCalled();
   });
 
-  it.each(["explicit", "legacy"] as const)(
-    "posts an %s multi-winner bounty without funding and reports the total escrow",
+  it.each(["task", "explicit", "legacy"] as const)(
+    "posts a %s order with deliverable and reports warnings and the total escrow",
     async (kind) => {
       const local = await setup();
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(new Date(NOW));
       const deployment = poolPostFunding(await local.store.unlock("main", ""), ID).client
         .deployment;
+      const warnings = ["vague_title", "future_warning"];
       const createOrder = vi.fn<TasksClient["createOrder"]>().mockResolvedValue({
         workOrder: { id: ID },
+        warnings,
       } as Awaited<ReturnType<TasksClient["createOrder"]>>);
       const post = vi.fn();
       vi.mocked(createHostedTasksClient).mockReturnValueOnce({
@@ -430,9 +432,12 @@ describe("vapi.tasks", () => {
         title: "Write a report",
         description: "Write a report using the published data.",
         deadline: "48h",
+        deliverable: "  A report in PDF format  ",
         ...(kind === "explicit"
           ? ({ shape: "bounty", winners: 3, rewardPerWinner: "0.50" } as const)
-          : ({ intake: "submissions", maxAwards: 3, amountUsd: "0.50" } as const)),
+          : kind === "legacy"
+            ? ({ intake: "submissions", maxAwards: 3, amountUsd: "0.50" } as const)
+            : { amountUsd: "0.50", category: "design_content" as const }),
         market: { audience: "verified" as const, proofKinds: ["photo" as const] },
         listingDeliveryTimeSeconds: 3600,
         policyFamily: "research-data" as const,
@@ -440,7 +445,11 @@ describe("vapi.tasks", () => {
       };
       await expect(tasks.post(input)).resolves.toMatchObject({
         money: { gross: { baseUnits: "500000" } },
-        expected: { expectedGrossBaseUnits: 1_500_000n, expectedClaimsCloseAt: null },
+        expected: {
+          expectedGrossBaseUnits: kind === "task" ? 500_000n : 1_500_000n,
+          expectedClaimsCloseAt: null,
+        },
+        warnings,
         postingMovesMoney: false,
       });
       expect(post).not.toHaveBeenCalled();
@@ -455,6 +464,31 @@ describe("vapi.tasks", () => {
         },
         ...(kind === "explicit" ? { bounty: { winners: 3 } } : {}),
       });
+      const order = createOrder.mock.calls[0]?.[0];
+      if (kind === "task") {
+        expect(order).toMatchObject({
+          shape: "task",
+          category: "design_content",
+          milestones: [
+            {
+              index: 1,
+              amountBaseUnits: "500000",
+              acceptance: "A report in PDF format",
+              deadlineAt: order?.market?.deadlineAt,
+            },
+          ],
+        });
+        expect(order?.milestones).toHaveLength(1);
+        expect(order?.market?.deadlineAt).toBe(
+          new Date(Date.parse(NOW) + 48 * 3600_000).toISOString(),
+        );
+        expect(order).not.toHaveProperty("deliverable");
+      } else {
+        expect(order).toHaveProperty("deliverable", "A report in PDF format");
+        expect(order).not.toHaveProperty("milestones");
+        expect(order).not.toHaveProperty("category");
+      }
+      if (kind === "legacy") expect(order).not.toHaveProperty("shape");
       expect(local.fetch).not.toHaveBeenCalled();
     },
   );

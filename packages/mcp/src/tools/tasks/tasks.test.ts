@@ -470,6 +470,47 @@ describe("public task questions tools", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it.each(["design-content", "design_content"])(
+    "posts a deliverable and returns warnings with category %s",
+    async (category) => {
+      const warnings = ["vague_title", "future_warning"];
+      const createOrder = vi.fn(async () => ({ workOrder: { id: ID }, warnings }));
+      const { server } = await watchServer({
+        client: {
+          deployment: async () => ({ configured: true, network: "eip155:8453", feeBp: 0 }),
+          createOrder,
+        } as unknown as TasksClient,
+        now: () => new Date(NOW),
+        randomUUID: () => ID,
+      });
+      const result = await server.callTool({
+        name: "tasks.post",
+        arguments: {
+          title: "Record a proof",
+          brief: "Submit a working proof.",
+          deliverable: "  A public recording  ",
+          deadline: "48h",
+          amountUsd: "1.23",
+          category,
+        },
+      });
+      expect(result.structuredContent).toMatchObject({ warnings });
+      const deadlineAt = new Date(Date.parse(NOW) + 48 * 3600_000).toISOString();
+      expect(createOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          shape: "task",
+          milestones: [
+            { index: 1, amountBaseUnits: "1230000", acceptance: "A public recording", deadlineAt },
+          ],
+          market: expect.objectContaining({ deadlineAt }),
+          category: "design_content",
+          policyFamily: "design-content",
+        }),
+        expect.anything(),
+      );
+    },
+  );
+
   it("returns a saved private post without funding", async () => {
     const saved = { action: "draft_saved", draftId: ID, url: "https://tasks.example/orders/" + ID };
     const createOrder = vi.fn(async () => saved);

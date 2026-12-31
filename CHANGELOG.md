@@ -12,9 +12,21 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Added
+
+- Use `--deliverable` in the CLI or `deliverable` in local MCP and the SDK to say what you get back. A one-payment task uses the full amount and the task deadline.
+- Task posts return vAPI warning codes. The CLI prints the suggestions in human mode and includes the codes in JSON.
+
 ### Changed
 
 - The packaged `SKILL.md` has the same text as https://vapinetwork.ai/SKILL.md. It now covers private drafts, the commit step for bounty entries, paging through `vapi task search`, and asks the user to change spend limits in their own terminal.
+
+- Posting with a category sends it to vAPI. The CLI and local MCP accept hyphenated and underscored names. The SDK accepts underscored names.
+
+### Fixed
+
+- The Tasks starter kit posts a one-payment task with a deliverable so it can be created on Base.
+- When vAPI requires a milestone, the client explains how to specify what you get back or split the payment.
 
 ## 0.24.0 - 2026-12-30
 

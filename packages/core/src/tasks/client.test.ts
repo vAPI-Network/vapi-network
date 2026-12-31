@@ -12,8 +12,8 @@ import {
 import { TaskOperationError } from "./operation-support.js";
 import { showTask, taskStatus } from "./operations.js";
 import { freezeScopeTerms } from "./scope-terms.js";
-import { tasksResponseSchemas } from "./types.js";
-import { taskLifecycleSchema, type TaskNextAction } from "./v2.js";
+import { createOrderInputSchema, tasksResponseSchemas } from "./types.js";
+import { declaredTaskTermsSchema, taskLifecycleSchema, type TaskNextAction } from "./v2.js";
 import { taskV2OperationResponseSchema } from "./v2-write.js";
 import type {
   CreateOrderInput,
@@ -321,6 +321,53 @@ afterEach(() => {
 });
 
 describe("tasks client recorded HTTP contract", () => {
+  it("keeps create-order metadata outside the declared terms used for hashing", () => {
+    const order = createOrderInputSchema.parse({
+      title: "Record a proof",
+      description: "Submit a working proof.",
+      shape: "bounty",
+      policyFamily: "research-data",
+      category: "research_data",
+      deliverable: "  A public report  ",
+    });
+    expect(order).toMatchObject({
+      category: "research_data",
+      deliverable: "A public report",
+      policyFamily: "research-data",
+    });
+    expect(declaredTaskTermsSchema.parse(order)).toEqual({ shape: "bounty" });
+    expect(
+      createOrderInputSchema.safeParse({ ...order, policyFamily: "research_data" }).success,
+    ).toBe(false);
+    expect(createOrderInputSchema.safeParse({ ...order, category: "research-data" }).success).toBe(
+      false,
+    );
+  });
+
+  it("parses known and future warning strings from createOrder", async () => {
+    const warnings = ["vague_title", "future_warning"];
+    const recorder = recordedFetch(json({ workOrder: privateOrder, warnings }));
+    const client = createTasksClient({ baseUrl: "https://tasks.example", fetch: recorder.fetch });
+    const result = await client.createOrder(
+      {
+        title: "Record a proof",
+        description: "Submit a working proof.",
+        policyFamily: "general-digital",
+      },
+      { idempotencyKey: KEY },
+    );
+    expect(result).toMatchObject({ warnings });
+    if (!("workOrder" in result)) throw new Error("Expected a published order");
+    expectTypeOf(result.warnings).toEqualTypeOf<string[] | undefined>();
+  });
+
+  it("rejects malformed create-order warnings", () => {
+    expect(
+      tasksResponseSchemas.createOrder.safeParse({ workOrder: privateOrder, warnings: [3] })
+        .success,
+    ).toBe(false);
+  });
+
   it("accepts CUID message ids from list and send responses", async () => {
     const cuidMessage = { ...message, id: CUID };
     const recorder = recordedFetch(

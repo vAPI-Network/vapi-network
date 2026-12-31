@@ -75,7 +75,7 @@ type PostOptions = TaskPostOptions &
     PostInput["order"],
     "title" | "description" | "invitedProviderAddress" | "listingDeliveryTimeSeconds"
   > &
-  Partial<Pick<PostInput["order"], "policyFamily">> &
+  Partial<Pick<PostInput["order"], "policyFamily" | "category">> &
   Pick<PostInput, "draft" | "maxAwards" | "webhook" | "onFeeUnavailable"> & {
     market?: Omit<NonNullable<PostInput["order"]["market"]>, "budget" | "deadlineAt">;
   };
@@ -356,13 +356,12 @@ export function createVapiTasks(options: TasksOptions): VapiTasks {
       const maxAwards = input.maxAwards ?? market?.maxAwards;
       const { audience, proofKinds } = market ?? {};
       const prepared = prepareTaskPost({ ...input, intake }, now());
-      const includeTerms =
-        input.shape !== undefined || input.milestones || input.proofSpec || input.checkin;
       const order = createOrderInputSchema.parse({
         title: input.title,
         description: input.description,
         policyFamily: input.policyFamily ?? "general-digital",
-        ...(includeTerms ? prepared.terms : {}),
+        ...(input.category === undefined ? {} : { category: input.category }),
+        ...prepared.orderFields,
         invitedProviderAddress: input.invitedProviderAddress,
         listingDeliveryTimeSeconds: input.listingDeliveryTimeSeconds,
         market: {
@@ -385,7 +384,7 @@ export function createVapiTasks(options: TasksOptions): VapiTasks {
       if ("action" in result) return result;
       // A legacy submissions post uses the market's award count as its bounty winner count.
       const expectedGrossBaseUnits =
-        !includeTerms && intake === "submissions"
+        order.shape === undefined && intake === "submissions"
           ? prepared.escrowAmount * BigInt(maxAwards ?? 1)
           : prepared.escrowAmount;
       return {

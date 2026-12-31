@@ -12,7 +12,7 @@ vapi accounts caps poster --approve-above 1 --yes
 
 ```sh
 node --experimental-strip-types examples/tasks/mcp-call.ts tasks.post \
-  '{"wallet":"poster","title":"Starter kit task","brief":"Reply with a link to a public page that says hello from the vAPI starter kit.","shape":"task","amountUsd":"1","deadline":"2d","fund":true}'
+  '{"wallet":"poster","title":"Starter kit task","brief":"Reply with a link to a public page that says hello from the vAPI starter kit.","deliverable":"A public link to a page that says hello from the vAPI starter kit.","amountUsd":"1","deadline":"2d","fund":true}'
 ```
 
 ## Worker sends an offer

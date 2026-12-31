@@ -1085,6 +1085,133 @@ describe("pool claim cutoff and evidence", () => {
 });
 
 describe("vapi task", () => {
+  it.each(["task", "draft", "bounty"] as const)("sends deliverable for a %s post", async (kind) => {
+    const { client, dependencies } = await fixture();
+    dependencies.readStdin = async () => BRIEF;
+    if (kind === "draft")
+      vi.mocked(client.createOrder).mockResolvedValueOnce({
+        action: "draft_saved",
+        draftId: ID,
+        url: "https://tasks.example/orders/" + ID,
+      });
+    const args =
+      kind === "draft"
+        ? ["--draft", "--category", "design_content"]
+        : kind === "bounty"
+          ? ["--shape", "bounty"]
+          : [];
+    const result = await invoke(
+      [...postArgs, "--deliverable", "  A public page  ", ...args],
+      dependencies,
+    );
+    expect(result.code).toBe(0);
+    const order = vi.mocked(client.createOrder).mock.calls[0]?.[0];
+    const deadlineAt = "2026-10-10T12:00:00.000Z";
+    expect(order?.market?.deadlineAt).toBe(deadlineAt);
+    if (kind === "bounty") {
+      expect(order).toMatchObject({ shape: "bounty", deliverable: "A public page" });
+      expect(order).not.toHaveProperty("milestones");
+    } else {
+      expect(order).toMatchObject({
+        shape: "task",
+        milestones: [
+          { index: 1, amountBaseUnits: "100000000", acceptance: "A public page", deadlineAt },
+        ],
+      });
+      expect(order?.milestones).toHaveLength(1);
+      expect(order).not.toHaveProperty("deliverable");
+    }
+    if (kind === "draft")
+      expect(order).toMatchObject({
+        draft: true,
+        policyFamily: "design-content",
+        category: "design_content",
+      });
+    else {
+      expect(order).toMatchObject({ policyFamily: "general-digital" });
+      expect(order).not.toHaveProperty("category");
+    }
+  });
+
+  it.each(["design-content", "design_content"])(
+    "sends the order category for %s",
+    async (category) => {
+      const { client, dependencies } = await fixture();
+      dependencies.readStdin = async () => BRIEF;
+      expect((await invoke([...postArgs, "--category", category], dependencies)).code).toBe(0);
+      expect(vi.mocked(client.createOrder).mock.calls[0]?.[0]).toMatchObject({
+        category: "design_content",
+        policyFamily: "design-content",
+      });
+    },
+  );
+
+  it.each([true, false])("explains the server milestone refusal (JSON: %s)", async (json) => {
+    const { client, dependencies } = await fixture();
+    dependencies.readStdin = async () => BRIEF;
+    vi.mocked(client.createOrder).mockRejectedValueOnce(
+      new TasksClientError(
+        "http",
+        "Declare at least one milestone.",
+        400,
+        "task_milestones_required",
+      ),
+    );
+    const result = await invoke(postArgs, dependencies, json);
+    const message =
+      'Say what you get back: add --deliverable "<text>". For several payments use --milestone. Nothing was posted.';
+    expect(result.code).toBe(1);
+    if (json)
+      expect(result.value).toMatchObject({ error: { code: "task_milestones_required", message } });
+    else expect(result.stderr).toEqual([`task_milestones_required: ${message}`]);
+    expect(client.createOrder).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false])("reports post warnings with exit zero (JSON: %s)", async (json) => {
+    const { client, dependencies } = await fixture();
+    dependencies.readStdin = async () => BRIEF;
+    const warnings = [
+      "vague_title",
+      "no_deliverable",
+      "deliverable_repeats_title",
+      "future\ncode",
+      "toString",
+    ];
+    vi.mocked(client.createOrder).mockResolvedValueOnce({ ...order(), warnings });
+    const result = await invoke(postArgs, dependencies, json);
+    expect(result.code).toBe(0);
+    if (json) {
+      expect(result.value).toMatchObject({ warnings });
+      expect(result.stderr).toEqual([]);
+    } else {
+      expect(result.stderr).toEqual([
+        "Short titles get questions instead of work. Say what you need, e.g. “Logo for a DeFi app”.",
+        "Say what you get back, so workers know when they are done.",
+        "This repeats the title. Describe the finished result: what, how many, in what form.",
+        "future\\ncode",
+        "toString",
+      ]);
+    }
+  });
+
+  it("refuses deliverable with manual milestones before sending any request", async () => {
+    const { client, dependencies } = await fixture();
+    const result = await invoke(
+      [...postArgs, "--deliverable", "A public page", "--milestone", "100|A public page|48h"],
+      dependencies,
+    );
+    expect(result.code).toBe(1);
+    expect(result.value).toMatchObject({
+      error: {
+        message:
+          "Use --deliverable for a task with one payment, or --milestone for several. Not both.",
+      },
+    });
+    expect(client.deployment).not.toHaveBeenCalled();
+    expect(client.createOrder).not.toHaveBeenCalled();
+    expect(dependencies.fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("documents implemented verbs and the exit codes without opening a wallet", async () => {
     const result = await invoke(["--help"], {});
     expect(result.code).toBe(0);

@@ -35,6 +35,8 @@ node --experimental-strip-types examples/tasks/task/sdk.ts ask-to-sign <id> <wor
 
 Step 3 is required unless the poster invited that worker directly. It moves no money.
 
+Set `DELIVERABLE` in the CLI or SDK example to change what you get back. See [how a task payment is posted](../../../docs/tasks.md#post-a-task).
+
 ## Timing
 
 - The task deadline must be at least 181 minutes ahead when vAPI receives the post. The default is `DEADLINE=2d`.
