@@ -327,7 +327,9 @@ const WALLETS_DIRECTORY = "wallets";
 const TRASH_DIRECTORY = ".trash";
 const REGISTRY_FILE = "wallets.json";
 const VAULT_FILE = "vault.json";
-const TRASHED_NAME_PATTERN = /^(.+)-(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\.json$/;
+const TRASHED_NAME_PATTERN =
+  /^(.+)-(\d{4}-\d{2}-\d{2}T(?:\d{2}:\d{2}:\d{2}|\d{2}-\d{2}-\d{2})\.\d{3}Z)\.json$/u;
+const PORTABLE_TRASH_TIMESTAMP = /^(\d{4}-\d{2}-\d{2}T)(\d{2})-(\d{2})-(\d{2})(\.\d{3}Z)$/u;
 
 export const VAULT_LOCKED_MESSAGE =
   "The vault is locked. Run vapi vault unlock, or set VAPI_VAULT_PASSWORD.";
@@ -1361,7 +1363,7 @@ export class WalletStore {
     }
 
     const removedAt = this.now().toISOString();
-    const trash = join(this.trashDirectory, `${account}-${removedAt}.json`);
+    const trash = join(this.trashDirectory, trashFileName(account, removedAt));
     const sidecar = entrySidecarPath(trash);
     const stored = (await this.readVaultUnlocked())?.accounts.find((a) => a.name === account);
     const legacy = stored ? legacyTrashPath(trash) : trash;
@@ -1486,7 +1488,7 @@ export class WalletStore {
 
   private async recoverRemoval(intent: Removal): Promise<void> {
     const { name, removedAt, address, createdAt, vaultCreatedAt } = intent;
-    const trash = join(this.trashDirectory, `${name}-${removedAt}.json`);
+    const trash = join(this.trashDirectory, trashFileName(name, removedAt));
     const path = this.pathFor(name);
     const pending = this.pendingPath(name);
     const registry = await this.readRegistry();
@@ -1611,11 +1613,16 @@ export class WalletStore {
     for (const file of files.sort()) {
       const match = TRASHED_NAME_PATTERN.exec(file);
       if (!match) continue;
-      const [, name, removedAt] = match;
-      if (name === undefined || removedAt === undefined || !isWalletName(name)) continue;
+      const [, name, timestamp] = match;
+      if (name === undefined || timestamp === undefined || !isWalletName(name)) continue;
       const path = join(this.trashDirectory, file);
       const entry = await readEntrySidecar(entrySidecarPath(path));
-      trashed.push({ name, removedAt, path, ...(entry ? { entry } : {}) });
+      trashed.push({
+        name,
+        removedAt: isoFromTrashTimestamp(timestamp),
+        path,
+        ...(entry ? { entry } : {}),
+      });
     }
     return trashed.reverse();
   }
@@ -1772,14 +1779,19 @@ export class WalletStore {
     const { name, entry, operation, address, vaultCreatedAt, removedAt } = intent;
     const path = this.pathFor(name);
     const trash =
+      removedAt === undefined
+        ? undefined
+        : join(this.trashDirectory, trashFileName(name, removedAt));
+    const legacyTimestampTrash =
       removedAt === undefined ? undefined : join(this.trashDirectory, `${name}-${removedAt}.json`);
     const account = (await this.readVaultUnlocked())?.accounts.find((a) => a.name === name);
     if (vaultCreatedAt !== undefined) {
       if (!account || account.address !== address || account.createdAt !== vaultCreatedAt) {
         return false;
       }
-      if (trash !== undefined) {
-        const legacy = legacyTrashPath(trash);
+      for (const trashPath of [trash, legacyTimestampTrash]) {
+        if (trashPath === undefined) continue;
+        const legacy = legacyTrashPath(trashPath);
         if ((await pathExists(legacy)) && !(await pathExists(path))) {
           await rename(legacy, path);
           if (!(await lstat(path)).isSymbolicLink()) await chmod(path, 0o600);
@@ -1812,9 +1824,10 @@ export class WalletStore {
         });
       }
     });
-    if (trash !== undefined) {
-      await removeIfPresent(trash);
-      await removeIfPresent(entrySidecarPath(trash));
+    for (const trashPath of [trash, legacyTimestampTrash]) {
+      if (trashPath === undefined) continue;
+      await removeIfPresent(trashPath);
+      await removeIfPresent(entrySidecarPath(trashPath));
     }
     return true;
   }
@@ -2319,6 +2332,14 @@ function storedCeilingAtomic(entry: WalletEntry): bigint | null {
 
 function entrySidecarPath(trashedPath: string): string {
   return `${trashedPath.slice(0, -".json".length)}.entry.json`;
+}
+
+function trashFileName(name: string, removedAt: string): string {
+  return `${name}-${removedAt.replace(/:/gu, "-")}.json`;
+}
+
+function isoFromTrashTimestamp(timestamp: string): string {
+  return timestamp.replace(PORTABLE_TRASH_TIMESTAMP, "$1$2:$3:$4$5");
 }
 
 function defaultPassphraseResolver(

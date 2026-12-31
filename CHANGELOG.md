@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Fixed
+
+- Removing an account on Windows saves its trash file with a portable timestamp, so `vapi accounts remove` no longer fails with `ENOENT` and `vapi accounts restore` still reads both new and older trash files.
+
 ## 0.24.0 - 2026-12-30
 
 This release adds `vapi.tasks` to the SDK, saves tasks as private drafts, tells bounty entrants how to finish an entry on chain, and works on machines that only reach the internet through an HTTPS proxy.

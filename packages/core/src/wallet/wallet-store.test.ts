@@ -12,7 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Hex } from "viem";
@@ -2330,7 +2330,10 @@ describe("wallet store", () => {
         ),
       ).toEqual(["main"]);
       expect((await readdir(join(home, "wallets", ".trash"))).sort()).toEqual(
-        [`agent-${removed.removedAt}.json`, `agent-${removed.removedAt}.entry.json`].sort(),
+        [
+          `agent-${removed.removedAt.replace(/:/gu, "-")}.json`,
+          `agent-${removed.removedAt.replace(/:/gu, "-")}.entry.json`,
+        ].sort(),
       );
       expect((await store.listTrash()).map((item) => item.name)).toEqual(["agent"]);
       await expect(store.unlock("agent", PASSPHRASE)).rejects.toThrow(/No wallet named agent/);
@@ -2346,6 +2349,42 @@ describe("wallet store", () => {
       const unfunded = await store.remove("agent", { balanceReader: async () => 0n });
       expect(unfunded.entry).toEqual(entry);
       expect(await temporaryFiles(join(home, "wallets", ".trash"))).toEqual([]);
+    },
+    SLOW,
+  );
+
+  it(
+    "writes portable trash filenames and still restores the legacy colon form",
+    async () => {
+      const home = await makeHome();
+      const now = new Date("2026-12-31T02:59:41.613Z");
+      const store = await openStore(home, { now: () => now });
+      await store.create("main");
+      await store.importKey("agent", PRIVATE_KEY);
+
+      const removed = await store.remove("agent", { force: true });
+
+      expect(removed.removedAt).toBe(now.toISOString());
+      expect(basename(removed.path)).toBe("agent-2026-12-31T02-59-41.613Z.json");
+      expect(basename(removed.path)).not.toContain(":");
+      expect(await store.listTrash()).toEqual([
+        expect.objectContaining({ name: "agent", removedAt: now.toISOString() }),
+      ]);
+
+      const trashDirectory = join(home, "wallets", ".trash");
+      const legacyName = `agent-${now.toISOString()}.json`;
+      await realRename(removed.path, join(trashDirectory, legacyName));
+      await realRename(
+        join(trashDirectory, basename(removed.path).replace(/\.json$/u, ".entry.json")),
+        join(trashDirectory, legacyName.replace(/\.json$/u, ".entry.json")),
+      );
+
+      expect(await store.listTrash()).toEqual([
+        expect.objectContaining({ name: "agent", removedAt: now.toISOString() }),
+      ]);
+      await expect(store.restore("agent")).resolves.toMatchObject({ name: "agent" });
+      expect((await store.unlock("agent", PASSPHRASE)).address).toBe(LEGACY_ADDRESS);
+      expect(await store.listTrash()).toEqual([]);
     },
     SLOW,
   );
@@ -2716,7 +2755,12 @@ describe("wallet store", () => {
       const store = await openStore(home, { now: () => now });
       await store.create("main");
       await store.importKey("agent", PRIVATE_KEY);
-      const blockedPath = join(home, "wallets", ".trash", `agent-${now.toISOString()}.json`);
+      const blockedPath = join(
+        home,
+        "wallets",
+        ".trash",
+        `agent-${now.toISOString().replace(/:/gu, "-")}.json`,
+      );
       await mkdir(blockedPath, { recursive: true });
 
       await expect(store.remove("agent", { force: true })).rejects.toBeDefined();
