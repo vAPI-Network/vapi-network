@@ -20,7 +20,6 @@ sentence under it is the summary shown on the
 ### Changed
 
 - The packaged `SKILL.md` has the same text as https://vapinetwork.ai/SKILL.md. It now covers private drafts, the commit step for bounty entries, paging through `vapi task search`, and asks the user to change spend limits in their own terminal.
-
 - Posting with a category sends it to vAPI. The CLI and local MCP accept hyphenated and underscored names. The SDK accepts underscored names.
 
 ### Fixed

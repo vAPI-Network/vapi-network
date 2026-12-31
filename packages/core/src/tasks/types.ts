@@ -1257,7 +1257,15 @@ export const tasksResponseSchemas = {
   }),
   createOrder: z.looseObject({
     workOrder: privateOrderSchema,
-    warnings: z.array(z.string()).optional(),
+    // Advice about a post that is already published: keep the strings and never fail on the rest.
+    warnings: z
+      .unknown()
+      .transform((value): string[] | undefined =>
+        Array.isArray(value)
+          ? value.filter((item): item is string => typeof item === "string")
+          : undefined,
+      )
+      .optional(),
   }),
   propose: proposalMutationResponseSchema,
   submit: proposalMutationResponseSchema,

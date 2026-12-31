@@ -361,11 +361,15 @@ describe("tasks client recorded HTTP contract", () => {
     expectTypeOf(result.warnings).toEqualTypeOf<string[] | undefined>();
   });
 
-  it("rejects malformed create-order warnings", () => {
-    expect(
-      tasksResponseSchemas.createOrder.safeParse({ workOrder: privateOrder, warnings: [3] })
-        .success,
-    ).toBe(false);
+  // The order is already published when warnings arrive. A parse error here would look like a
+  // failed post and invite a second one.
+  it.each([
+    [[3, "vague_title", null], ["vague_title"]],
+    ["vague_title", undefined],
+    [null, undefined],
+  ])("keeps a published order when its warnings are %j", (warnings, expected) => {
+    const parsed = tasksResponseSchemas.createOrder.parse({ workOrder: privateOrder, warnings });
+    expect(parsed.warnings).toEqual(expected);
   });
 
   it("accepts CUID message ids from list and send responses", async () => {
