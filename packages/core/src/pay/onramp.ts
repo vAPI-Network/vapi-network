@@ -20,11 +20,13 @@ export function resolveRegistryUrl(env: NodeJS.ProcessEnv = process.env): string
   return env.VAPI_REGISTRY_URL?.trim() || DEFAULT_REGISTRY_URL;
 }
 
-const DISCOVERY_PATH = "/api/call/discovery";
+const DISCOVERY_PATHS = ["/api/call/discovery", "/api/marketplace/discovery"] as const;
 
 /**
  * The registry behind a configured discovery URL (`config.marketplaceDiscoveryUrl`), so a
  * self-hosted registry set only in config.json is used for sign-in and Tasks as well.
+ * Accepts both the canonical `/api/call/discovery` path and the legacy
+ * `/api/marketplace/discovery` path kept for self-hosted registries.
  * A URL that is not a discovery endpoint falls back to resolveRegistryUrl.
  */
 export function registryUrlFromDiscovery(
@@ -34,10 +36,11 @@ export function registryUrlFromDiscovery(
   try {
     const url = new URL(discoveryUrl);
     const path = url.pathname.replace(/\/+$/u, "");
-    if (!path.endsWith(DISCOVERY_PATH)) return resolveRegistryUrl(env);
+    const suffix = DISCOVERY_PATHS.find((candidate) => path.endsWith(candidate));
+    if (!suffix) return resolveRegistryUrl(env);
     url.search = "";
     url.hash = "";
-    url.pathname = path.slice(0, path.length - DISCOVERY_PATH.length) || "/";
+    url.pathname = path.slice(0, path.length - suffix.length) || "/";
     return url.href;
   } catch {
     return resolveRegistryUrl(env);

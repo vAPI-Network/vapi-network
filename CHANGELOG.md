@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Fixed
+
+- `registryUrlFromDiscovery` accepts the legacy `/api/marketplace/discovery` path alongside `/api/call/discovery`, so self-hosted registries configured on the old path are used for sign-in, Tasks, and SDK calls instead of falling back to the default registry.
+
 ## 0.24.0 - 2026-12-30
 
 This release adds `vapi.tasks` to the SDK, saves tasks as private drafts, tells bounty entrants how to finish an entry on chain, and works on machines that only reach the internet through an HTTPS proxy.
