@@ -31,6 +31,7 @@ This release adds `vapi.tasks` to the SDK, saves tasks as private drafts, tells 
 - `vapi task submit`, `tasks.submit` and the SDK say that a stored bounty entry still has to be committed on chain to be eligible for an award. The CLI prints the command and the results carry `nextStep`. Before, the CLI only said that the proof was submitted.
 - `vapi.tasks.commitEntry` in the SDK commits a stored bounty entry on chain with the local spend checks.
 - `vapi task post`, local `tasks.post` and the SDK accept a draft request (`--draft`, `draft`). The CLI and MCP tool also accept a category (`--category`, `category`), the same as hire. A draft cannot be funded or have a webhook. If a server publishes the task instead of saving a draft, the client reports an error with the task ID.
+- `bazaarSource` accepts `maxPages` to read past the first page of a Bazaar catalogue. It defaults to 1, so existing callers still make one request.
 
 ### Changed
 
