@@ -60,6 +60,12 @@ describe("registryUrlFromDiscovery", () => {
     expect(registryUrlFromDiscovery("https://example.org/vapi/api/call/discovery", {})).toBe(
       "https://example.org/vapi",
     );
+    expect(
+      registryUrlFromDiscovery("https://registry.example/api/marketplace/discovery/?q=1#x", {}),
+    ).toBe("https://registry.example/");
+    expect(registryUrlFromDiscovery("https://example.org/vapi/api/marketplace/discovery", {})).toBe(
+      "https://example.org/vapi",
+    );
   });
 
   it("falls back to the environment or the default for anything else", () => {
