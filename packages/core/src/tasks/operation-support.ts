@@ -123,8 +123,15 @@ export function taskSignInRefusal(
         ? "This sign-in lacks Tasks access. Call auth.link again."
         : "This sign-in lacks Tasks access. Run vapi login again.",
     );
-  if (!publicRoute && (error.status === 401 || (error.status === 403 && !error.serverCode)))
+  if (publicRoute) return undefined;
+  if (error.status === 401)
     return new TaskOperationError("not_signed_in", `${verb} needs sign-in. ${signInHint}`);
+  // A 403 does not show that the sign-in is missing, so signing in again may not help.
+  if (error.status === 403 && !error.serverCode)
+    return new TaskOperationError(
+      "http_403",
+      `vAPI refused ${verb} without giving a reason (HTTP 403).`,
+    );
 }
 
 function taskRetryDetails(retryAfter: unknown, details?: Record<string, unknown>) {

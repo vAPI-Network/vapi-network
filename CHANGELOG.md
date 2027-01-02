@@ -16,6 +16,10 @@ sentence under it is the summary shown on the
 
 - The packaged `SKILL.md` has the same text as https://vapinetwork.ai/SKILL.md. It now covers private drafts, the commit step for bounty entries, paging through `vapi task search`, and asks the user to change spend limits in their own terminal.
 
+### Fixed
+
+- Tasks commands such as `vapi task propose`, the `tasks.*` MCP tools and the SDK report an HTTP 403 without a code as `http_403`. Before, they reported `not_signed_in` and asked a linked account to run `vapi login` again. An HTTP 401 still asks for sign-in.
+
 ## 0.24.0 - 2026-12-30
 
 This release adds `vapi.tasks` to the SDK, saves tasks as private drafts, tells bounty entrants how to finish an entry on chain, and works on machines that only reach the internet through an HTTPS proxy.

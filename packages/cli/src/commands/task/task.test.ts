@@ -1873,12 +1873,12 @@ describe("vapi task", () => {
     expect(short.code, short.stdout.join(" ") + short.stderr.join(" ")).not.toBe(0);
   });
 
-  it.each([401, 403])("explains sign-in for participant HTTP %s", async (status) => {
+  it("explains sign-in for participant HTTP 401", async () => {
     const { dependencies } = await fixture(
       true,
       fakeClient({
         sendMessage: async () => {
-          throw new TasksClientError("http", "Denied", status);
+          throw new TasksClientError("http", "Denied", 401);
         },
       }),
     );
@@ -1928,6 +1928,34 @@ describe("vapi task", () => {
         message: "signature does not match providerAddress",
       },
     });
+  });
+
+  it("does not ask a linked account to sign in when a proposal is refused without a code", async () => {
+    const { dependencies } = await fixture(true);
+    delete dependencies.tasks!.client;
+    const deployment = await fakeClient().deployment();
+    const proposals: (string | null)[] = [];
+    dependencies.fetchImpl = vi.fn(async (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      if (url.pathname === "/api/tasks/readiness") return Response.json(deployment);
+      if (request.method === "GET") return Response.json(order());
+      proposals.push(request.headers.get("Authorization"));
+      return new Response("Forbidden", { status: 403 });
+    });
+    const result = await invoke(
+      ["propose", ID, "--price", "1", "--duration", "1h", "--note", BRIEF],
+      dependencies,
+    );
+    expect(result.code).toBe(1);
+    expect(result.value).toEqual({
+      ok: false,
+      error: {
+        code: "http_403",
+        message: "vAPI refused propose without giving a reason (HTTP 403).",
+      },
+    });
+    expect(proposals).toEqual(["Bearer test-bearer"]);
   });
 
   it("prints vAPI's own sentence when it does not accept a shape on this network", async () => {
@@ -2332,8 +2360,8 @@ describe("vapi task", () => {
       403,
       undefined,
       "private detail",
-      "not_signed_in",
-      "reply needs sign-in. Not linked to a vAPI account. Run vapi login.",
+      "http_403",
+      "vAPI refused reply without giving a reason (HTTP 403).",
     ],
     [
       401,
@@ -2369,13 +2397,13 @@ describe("vapi task", () => {
         Response.json({ error: { code: serverCode, message: "Hosted detail" } }, { status: 403 }),
       );
       const args = ["reply", ID, KEY, "Thanks!"];
-      const message = "reply needs sign-in. Not linked to a vAPI account. Run vapi login.";
+      const message = "vAPI refused reply without giving a reason (HTTP 403).";
       expect((await invoke(args, dependencies)).value).toMatchObject({
         ok: false,
-        error: { code: "not_signed_in", message },
+        error: { code: "http_403", message },
       });
       const human = await invoke(args, dependencies, false);
-      expect(human.stderr).toContain(`not_signed_in: ${message}`);
+      expect(human.stderr).toContain(`http_403: ${message}`);
       expect(human.stderr.join("\n")).not.toContain(serverCode);
     },
   );
@@ -2403,7 +2431,10 @@ describe("vapi task", () => {
     },
   );
 
-  it.each([401, 403])("characterizes non-V2 JSON sign-in refusal for HTTP %s", async (status) => {
+  it.each([
+    [401, "not_signed_in", "reply needs sign-in. Not linked to a vAPI account. Run vapi login."],
+    [403, "http_403", "vAPI refused reply without giving a reason (HTTP 403)."],
+  ])("characterizes non-V2 JSON uncoded refusal for HTTP %s", async (status, code, message) => {
     const { dependencies } = await fixture();
     delete dependencies.tasks!.client;
     dependencies.fetchImpl = vi.fn(async () =>
@@ -2412,10 +2443,7 @@ describe("vapi task", () => {
     const result = await invoke(["reply", ID, KEY, "Thanks!"], dependencies);
     expect(result.value).toEqual({
       ok: false,
-      error: {
-        code: "not_signed_in",
-        message: "reply needs sign-in. Not linked to a vAPI account. Run vapi login.",
-      },
+      error: { code, message },
     });
   });
 
@@ -2725,7 +2753,7 @@ describe("vapi task", () => {
       dependencies,
     );
     expect(failed.code).toBe(1);
-    expect((failed.value!.error as { message: string }).message).toContain("Run vapi login");
+    expect(failed.value).toMatchObject({ error: { code: "http_403" } });
     expect(client.submit).not.toHaveBeenCalled();
   });
 

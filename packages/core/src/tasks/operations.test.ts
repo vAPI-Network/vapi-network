@@ -172,7 +172,10 @@ describe("taskRequest", () => {
     });
   });
 
-  it.each([401, 403])("characterizes the non-V2 HTTP %s sign-in refusal", async (status) => {
+  it.each([
+    [401, "not_signed_in", "ask needs sign-in. Run vapi login."],
+    [403, "http_403", "vAPI refused ask without giving a reason (HTTP 403)."],
+  ])("characterizes the non-V2 uncoded HTTP %s refusal", async (status, code, message) => {
     const result = taskRequest(
       "ask",
       "ask",
@@ -181,10 +184,7 @@ describe("taskRequest", () => {
       },
       { signInHint: "Run vapi login." },
     );
-    await expect(result).rejects.toMatchObject({
-      code: "not_signed_in",
-      message: "ask needs sign-in. Run vapi login.",
-    });
+    await expect(result).rejects.toMatchObject({ code, message });
     await expect(result).rejects.not.toHaveProperty("status");
     await expect(result).rejects.toHaveProperty("details", undefined);
   });
@@ -237,7 +237,8 @@ describe("taskRequest", () => {
     await expect(
       invoke("createOrder", new TasksClientError("http", "denied", 403)),
     ).rejects.toMatchObject({
-      message: "verb needs sign-in. Sign in here.",
+      code: "http_403",
+      message: "vAPI refused verb without giving a reason (HTTP 403).",
     });
     await expect(
       invoke("createOrder", new TasksClientError("http", "denied", 401)),
@@ -1959,7 +1960,7 @@ describe("claimPoolTask", () => {
     [
       "a forbidden response without a code",
       () => new Response("Forbidden", { status: 403 }),
-      { code: "not_signed_in" },
+      { code: "http_403" },
     ],
     [
       "another plain-text conflict",
