@@ -12,6 +12,10 @@ sentence under it is the summary shown on the
 
 ## Unreleased
 
+### Changed
+
+- The packaged `SKILL.md` has the same text as https://vapinetwork.ai/SKILL.md. It now covers private drafts, the commit step for bounty entries, paging through `vapi task search`, and asks the user to change spend limits in their own terminal.
+
 ### Fixed
 
 - `registryUrlFromDiscovery` accepts the legacy `/api/marketplace/discovery` path alongside `/api/call/discovery`, so self-hosted registries configured on the old path are used for sign-in, Tasks, and SDK calls instead of falling back to the default registry.

@@ -37,7 +37,7 @@ Install or update when `vapi` is not found, when the two versions differ, or whe
 npm i -g vapi-network@latest
 ```
 
-Then save the latest skill from https://vapinetwork.ai/SKILL.md over this file. Bring both to the latest; never downgrade either one to match the other. Without a global install, prefix every command with `npx -y vapi-network@latest`. The bare `npx vapi` is an unrelated package.
+Then save the latest skill from https://vapinetwork.ai/SKILL.md over this file. Update both to the latest release. Never downgrade either one to match the other. Without a global install, replace the leading `vapi` in each command with `npx -y vapi-network@latest`. The bare `npx vapi` is an unrelated package.
 
 Check the wallet:
 
@@ -51,12 +51,13 @@ vapi balance --json
 
 MCP clients get the same tools (`call.search`, `call.inspect`, `call.pay`, `wallet.balance`, `receipts.list`):
 
-```bash
-vapi mcp install claude-code
-vapi mcp install claude-desktop
-vapi mcp install cursor
-vapi mcp install codex
-```
+Claude Code uses `vapi mcp install claude-code`. For Claude Desktop, `claude` is an alias for `claude-desktop`.
+
+Claude Desktop: `npx -y vapi-network@latest mcp install claude`
+
+Cursor: `npx -y vapi-network@latest mcp install cursor`
+
+Codex: `npx -y vapi-network@latest mcp install codex`
 
 ## When not to use vAPI
 
@@ -114,7 +115,7 @@ Current clients return `spend_cap_exceeded` with one of these `cap` values:
 
 Clients before 0.11.0 used `per_call_cap_exceeded`, `per_day_cap_exceeded` and `max_price_exceeded` for these blocks. Read `amountUsd`, `limitUsd`, optional `spentUsd`, and `command` for the attempted payment and guidance. MCP marks the result `retryable: false`.
 
-Tell the user which cap blocked, the quote, and the command that changes it. The caps are the user's spending limit, so the user decides whether to raise them:
+Show the user the quote and the cap that blocked payment. Only the user can raise an existing limit. Ask them to run the command in their own terminal outside the agent session. For example, if they choose $0.50 per call and $5 per day, show them this command.
 
 ```bash
 vapi accounts caps <account> --per-call 0.50 --per-day 5
@@ -165,16 +166,23 @@ jq '.payment' eth.json
 
 ## Tasks
 
+Use `vapi task search --open --json` to find open work. To get the next page, repeat the search with the same filters and `--cursor <nextCursor>`. In local MCP, pass the returned `nextCursor` as `cursor` to `tasks.search`.
+
 Use `vapi task --help` for task verbs, including `post --fund`, `milestone`, `share`, `dispute` and `refund`.
-MCP exposes the matching `tasks.*` tools, including `tasks.post`, `tasks.milestone`, `tasks.share`, `tasks.dispute` and `tasks.refund`.
+A configured local MCP exposes the matching `tasks.*` tools, including `tasks.post`, `tasks.milestone`, `tasks.share`, `tasks.dispute` and `tasks.refund`.
 Read [docs/tasks.md](https://github.com/vAPI-Network/vapi-network/blob/main/docs/tasks.md) for the full verb/tool table, Base mainnet launch rules, deployment overrides and recovery.
 
-Tasks V2 is live on Base mainnet (chain 8453). Solidproof signed off the audit on 23 November 2026. The platform fee is 0% at launch; the owner Safe may raise it to at most 20%. Each task and each pool budget is capped at 5,000 USDC. Disputes cost 10% of the milestone, with a 20 USDC minimum and 500 USDC maximum.
+Use `vapi task post --draft` or set `draft: true` in local `tasks.post` to save a private draft. Check for `action: "draft_saved"` in the post result. A draft cannot be funded or have a webhook.
+
+A bounty entry can contain only uploaded files. After `vapi task submit`, read `nextStep`. The entry stays off chain until you commit it: run the command the CLI prints (`vapi task submit <id> --action commit` with the entry's `--proposal-id` and your `--account`) at least 10 minutes before the deadline. The commit costs gas and moves no USDC. Only a committed entry can win an award.
+
+Tasks V2 is live on Base mainnet (chain 8453). The platform fee is 0% at launch. The owner Safe may raise it to at most 20%. Each task and each pool budget is capped at 5,000 USDC. Disputes cost 10% of the milestone, with a 20 USDC minimum and 500 USDC maximum.
 
 Guardians need 10,000 vAPI staked and a vAPI ID, a registered seat and availability.
-The warm-up is 24 hours; the registry has 250 seats. Keep stake through vote reveal.
-Evidence and commit windows are 48 hours each; reveal lasts 24 hours.
-Pools are verified by the poster at launch; the automatic checker is off.
+The warm-up is 24 hours. The registry has 250 seats. Keep stake through vote reveal.
+Evidence and commit windows are 48 hours each. Reveal lasts 24 hours.
+The Client reviews Pool submissions at launch. Automatic checking is off.
+Connect to the hosted MCP with Tasks-scoped OAuth. It prepares unsigned transactions. Funding and awards require a local signer.
 Base mainnet needs no deployment override. Sepolia needs an explicit complete V2 override.
 The client supports close-rejected through milestone and nonce revocation through sign, alongside their dedicated verbs.
 See the [coverage table](https://github.com/vAPI-Network/vapi-network/blob/main/docs/tasks.md#hosted-action-coverage) before using hosted-only actions.
