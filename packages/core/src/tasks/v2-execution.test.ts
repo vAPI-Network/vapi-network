@@ -1861,16 +1861,16 @@ describe("review: settlement and refund previews", () => {
   );
 });
 
-it.each([401, 403])("matches the non-V2 sign-in refusal for HTTP %s", async (status) => {
+it.each([
+  [401, "not_signed_in", "read task needs sign-in. Sign in with the acting wallet."],
+  [403, "http_403", "vAPI refused read task without giving a reason (HTTP 403)."],
+])("matches the non-V2 uncoded refusal for HTTP %s", async (status, code, message) => {
   const client = {
     prepareV2: vi.fn(),
     getOrder: vi.fn().mockRejectedValue(new TasksClientError("http", "Private detail", status)),
   } as unknown as TasksClient;
   const result = taskUsesV2({ client }, V2_WRITE_ORDER);
-  await expect(result).rejects.toMatchObject({
-    code: "not_signed_in",
-    message: "read task needs sign-in. Sign in with the acting wallet.",
-  });
+  await expect(result).rejects.toMatchObject({ code, message });
   await expect(result).rejects.not.toHaveProperty("status");
   await expect(result).rejects.toHaveProperty("details", undefined);
 });
@@ -4361,11 +4361,11 @@ describe("a rerun of an operation that already signed something", () => {
     f.client.operationV2.mock.calls.map(([, mode, body]) => [mode, body]);
 
   it.each([
-    [401, "token_expired", "token_expired"],
-    [403, undefined, "http"],
+    [401, "token_expired", "token_expired", "fund needs sign-in. Run vapi login."],
+    [403, undefined, "http", "vAPI refused fund without giving a reason (HTTP 403)."],
   ] as const)(
     "keeps the signed recovery warning after HTTP %i",
-    async (status, serverCode, code) => {
+    async (status, serverCode, code, reason) => {
       const { f, journal } = await signedFunding(true);
       expect(journal.signed).toBe(true);
       replayFunding(f, journal.idempotencyKey, () => f.prepared);
@@ -4376,8 +4376,7 @@ describe("a rerun of an operation that already signed something", () => {
         twoHoursLater(f)({ ...fund(f), signInHint: "Run vapi login." }),
       ).rejects.toMatchObject({
         code,
-        message:
-          "Could not confirm the earlier funding authorization expired unused. Nothing new was signed. Try again later. fund needs sign-in. Run vapi login.",
+        message: `Could not confirm the earlier funding authorization expired unused. Nothing new was signed. Try again later. ${reason}`,
       });
       expect(f.typedSign).not.toHaveBeenCalled();
     },
